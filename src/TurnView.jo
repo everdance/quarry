@@ -1,0 +1,102 @@
+//[ TurnView.jo — identical to harpe web template (namespace changed to admin).
+  !
+  ! Renders one turn as chat page message rows. Used both for live streaming
+  ! (turnFinish event) and history reload (/api/history).
+//]
+
+namespace admin
+
+import harpe.ffi.os
+import harpe.util.File
+
+import harpe.TurnData
+import harpe.transcript.Journal
+import harpe.logging.Value
+import harpe.Model.*
+import harpe.turns.*
+
+section TurnView
+  def rows(record: Journal.TurnRecord, dataDir: Option[String]): py.List =
+    val arr = py.list()
+
+    arr.append: py.dict:
+      "role"     ~ "user"
+      "text"     ~ requestText(record.request)
+      "received" ~ requestFiles(record.request)
+
+    val turn    = record.data
+    val steps   = py.list()
+    val pending = py.dict()
+
+    for m in turn.messages do
+      if m is Assistant(_, calls) then
+        for c in calls if c.name == "runCode" do
+          pending.set(c.id, c.input.string("code"))
+
+      else if m is ToolResults(results) then
+        for r in results if pending.contains(r.id) do
+          steps.append: py.dict("code" ~ pending.get(r.id).asString, "output" ~ r.content)
+
+    if turn.result is TurnResult.Success then
+      var trace = steps
+      for part in items(record.response, "reply") do
+        val sent = py.list()
+        for name in items(part, "files") do
+          sent.append: sentFileJson(dataDir, asString(name))
+
+        arr.append: py.dict:
+          "role"  ~ "agent"
+          "text"  ~ asString(field(part, "text"))
+          "steps" ~ trace
+          "sent"  ~ sent
+
+        trace = py.list()
+
+    if turn.result is TurnResult.Failed(detail) then
+      val message = if detail == "" then "Please try again." else detail
+      arr.append: py.dict("role" ~ "error", "text" ~ message)
+
+    arr
+
+  private def field(payload: Value, key: String): Value =
+    match payload
+    case m: Map[String, Value] => m.getOrElse(key, "")
+    case _                     => ""
+
+  def requestText(request: Value): String = asString(field(request, "text"))
+
+  def requestFiles(request: Value): py.List =
+    val arr = py.list()
+    for f in items(request, "files") do arr.append(Value.toJson(f))
+    arr
+
+  private def items(payload: Value, key: String): List[Value] =
+    match field(payload, key)
+    case xs: List[Value] => xs
+    case _               => []
+
+  private def asString(v: Value): String =
+    match v
+    case s: String => s
+    case _         => ""
+
+  def sentFileJson(dir: Option[String], fileName: String): py.Dict =
+    val base = os.path.basename(fileName.replace("\\", "/"))
+    val name = if base == "" || base == "." || base == ".." then "" else base
+
+    val found: Option[String] =
+      match dir
+      case Some(d) =>
+        val p = os.path.join(d, name)
+        if name != "" && os.path.isfile(p) then Some(p) else None
+      case None => None
+
+    match found
+    case Some(p) =>
+      py.dict(
+        "name" ~ name,
+        "size" ~ os.path.getsize(p),
+        "mime" ~ File.mimeType(name).getOrElse("application/octet-stream"))
+    case None =>
+      py.dict("name" ~ (if name != "" then name else fileName), "missing" ~ true)
+end

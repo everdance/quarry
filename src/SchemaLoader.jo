@@ -1,0 +1,44 @@
+//[ SchemaLoader.jo
+  !
+  ! Introspects the target database at startup and caches the business-table
+  ! schema (all tables whose names don't start with _sa_).
+  !
+  ! Called once from Main.jo after Bootstrap.ensureDb(). Results are used by:
+  !   - AdminApi   — to list available tables and set default privileges
+  !   - SandboxRuntime — tableSchema() already fetches live from DB, but
+  !                      businessTables() drives the default privilege grant
+//]
+
+namespace admin
+
+section SchemaLoader
+  private val cache = py.dict()   // table_name → DDL string
+  private var tableList: List[String] = []
+
+  //[ Introspect the target DB and populate the in-memory cache.
+    ! Excludes all _sa_* tables. Safe to call multiple times (overwrites cache).
+  //]
+  def load(dbPath: String): Unit =
+    val sqlite3 = py.module("sqlite3")
+    match py.try(sqlite3.connect(dbPath))
+    case Err(e) => abort "SchemaLoader: cannot open DB: " + e
+    case Ok(conn) =>
+      val cur = conn.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name")
+      var names: List[String] = []
+      for row in py.iter(cur.fetchall()) do
+        val name = row.getitem(0).asString
+        val ddl  = if row.getitem(1).asBool then row.getitem(1).asString else ""
+        cache.set(name, ddl)
+        names = names + name
+      tableList = names
+      conn.close()
+
+  //[ All discovered business table names (excludes _sa_* tables). //]
+  def businessTables(): List[String] = tableList
+
+  //[ DDL string for one business table, or None if not in cache. //]
+  def tableSchema(table: String): Option[String] =
+    if cache.contains(table) then Some(cache.get(table).asString)
+    else None
+end

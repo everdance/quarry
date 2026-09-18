@@ -1,0 +1,89 @@
+//[ Privilege.jo
+  !
+  ! Thin CRUD helpers for _sa_table_privileges. Used by AdminApi when
+  ! creating users or updating privilege assignments.
+  !
+  ! Auth.jo reads privileges inline during login (fetchUser). This module
+  ! handles writes only, keeping the two concerns separate.
+//]
+
+namespace admin
+
+section Privilege
+
+  //[ Grant read access to every current business table for a user.
+    ! Used when creating a new user (default: read-all). //]
+  def grantAllRead(userId: Int, dbPath: String): Unit =
+    val sqlite3 = py.module("sqlite3")
+    match py.try(sqlite3.connect(dbPath))
+    case Err(_) => pass
+    case Ok(conn) =>
+      val cur = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%'")
+      for row in py.iter(cur.fetchall()) do
+        val tbl = row.getitem(0).asString
+        conn.execute(
+          "INSERT OR IGNORE INTO _sa_table_privileges (user_id, table_name, can_read, can_write) VALUES (?, ?, 1, 0)",
+          pyArgs2(userId, tbl))
+      conn.commit()
+      conn.close()
+
+  //[ Replace all privileges for a user with the given list.
+    ! Each entry in rows is a py.Dict with keys: table_name, can_read, can_write //]
+  def setPrivileges(userId: Int, dbPath: String, rows: py.List): Unit =
+    val sqlite3 = py.module("sqlite3")
+    match py.try(sqlite3.connect(dbPath))
+    case Err(_) => pass
+    case Ok(conn) =>
+      conn.execute("DELETE FROM _sa_table_privileges WHERE user_id = ?", pyArgs1(userId))
+      for rowDyn in rows do
+        val row      = rowDyn.cast[py.Dict]
+        val tbl      = row.get("table_name", "").asString
+        val canRead  = row.get("can_read", 0).asInt
+        val canWrite = row.get("can_write", 0).asInt
+        if tbl != "" then
+          conn.execute(
+            "INSERT INTO _sa_table_privileges (user_id, table_name, can_read, can_write) VALUES (?, ?, ?, ?)",
+            pyArgs4(userId, tbl, canRead, canWrite))
+      conn.commit()
+      conn.close()
+
+  //[ Fetch all privilege rows for a user as a list of py.Dict. //]
+  def forUser(userId: Int, dbPath: String): py.List =
+    val sqlite3 = py.module("sqlite3")
+    val arr = py.list()
+    match py.try(sqlite3.connect(dbPath))
+    case Err(_) => arr
+    case Ok(conn) =>
+      val cur = conn.execute(
+        "SELECT table_name, can_read, can_write FROM _sa_table_privileges WHERE user_id = ? ORDER BY table_name",
+        pyArgs1(userId))
+      for row in py.iter(cur.fetchall()) do
+        arr.append(py.dict:
+          "table_name" ~ row.getitem(0).asString
+          "can_read"   ~ row.getitem(1).asInt
+          "can_write"  ~ row.getitem(2).asInt)
+      conn.close()
+      arr
+
+  // ── private ──────────────────────────────────────────────────────────────
+
+  private def pyArgs1(a: py.Dynamic): py.Dynamic =
+    val l = py.list()
+    l.append(a)
+    l
+
+  private def pyArgs2(a: py.Dynamic, b: py.Dynamic): py.Dynamic =
+    val l = py.list()
+    l.append(a)
+    l.append(b)
+    l
+
+  private def pyArgs4(a: py.Dynamic, b: py.Dynamic, c: py.Dynamic, d: py.Dynamic): py.Dynamic =
+    val l = py.list()
+    l.append(a)
+    l.append(b)
+    l.append(c)
+    l.append(d)
+    l
+end

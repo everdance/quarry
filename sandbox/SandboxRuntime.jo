@@ -1,0 +1,254 @@
+//[ SandboxRuntime.jo
+  !
+  ! The trusted runtime that constructs SqlCapImpl and grants it to the guest.
+  ! This module has FFI enabled and can use Python (sqlglot, sqlite3). The guest
+  ! only ever receives the SqlCap interface — never this implementation.
+  !
+  ! Privilege data is passed from the driver via environment variables:
+  !   HARPE_DB_PATH       absolute path to the target DB
+  !   HARPE_SQL_READ      comma-separated list of tables the user may SELECT from
+  !   HARPE_SQL_WRITE     comma-separated list of tables the user may INSERT/UPDATE
+  !
+  ! SQL enforcement (Layer 2 — runtime defence in depth):
+  !   1. Parse with sqlglot — reject malformed SQL immediately
+  !   2. Detect DDL (CREATE/DROP/ALTER/PRAGMA) — always blocked
+  !   3. Check statement type matches the method (query=SELECT, mutate=INSERT/UPDATE)
+  !   4. Extract ALL table references including subqueries, CTEs, UNIONs
+  !   5. Reject any reference not in the user's allowed set
+  !   6. Execute via sqlite3 only if all checks pass
+//]
+
+namespace sandbox.runtime
+
+import jo.IO.stdout
+import harpe.logging.*
+import harpe.ffi.os
+import harpe.interact.BrokerApprovals
+import harpe.approvals
+import sandbox.api
+import sandbox.caps.*
+
+def main(): Unit receives stdout =
+  with approvals = BrokerApprovals.connect() in
+    Logging.withLogger: auditLogger(), () => run()
+
+private def run(): Unit receives stdout =
+  val dbPath = os.getenv("HARPE_DB_PATH", "")
+  if dbPath == "" then abort "sandbox: HARPE_DB_PATH was not set by the driver"
+
+  val readStr  = os.getenv("HARPE_SQL_READ", "")
+  val writeStr = os.getenv("HARPE_SQL_WRITE", "")
+
+  val readTables  = parseTableList(readStr)
+  val writeTables = parseTableList(writeStr)
+
+  val sqlCap = new SqlCapImpl(dbPath, readTables, writeTables)
+
+  with sql = sqlCap in sandbox.api.runTask()
+
+private def parseTableList(s: String): List[String] =
+  if s.trim == "" then []
+  else s.split(",").map(t => t.trim).select(t => t != "")
+
+// ── SqlCapImpl ────────────────────────────────────────────────────────────────
+
+private class SqlCapImpl(
+    dbPath: String,
+    readTables: List[String],
+    writeTables: List[String])
+  view SqlCap
+
+  def allowedTables(): List[String] =
+    var all: List[String] = []
+    for t in readTables  do if !all.contains(t) then all = all + t
+    for t in writeTables do if !all.contains(t) then all = all + t
+    all.sortBy(t => t)
+
+  def tableSchema(table: String): String =
+    val lower = table.toLower()
+    val accessible = readTables.map(t => t.toLower()).contains(lower) ||
+                     writeTables.map(t => t.toLower()).contains(lower)
+    if !accessible then
+      "Error: table '" + table + "' is not in your accessible set"
+    else
+      match py.try(fetchSchema(table))
+      case Err(e) => "Error fetching schema: " + e
+      case Ok(s)  => if s == "" then "Table '" + table + "' not found" else s
+
+  def query(sql: String): SqlResult =
+    runSql(sql, readTables, false)
+
+  def mutate(sql: String): SqlResult =
+    runSql(sql, writeTables, true)
+
+  def printResult(result: SqlResult): Unit =
+    val json = py.module("json")
+    match result
+    case SqlOk(columns, rows, rowCount) =>
+      val colArr = py.list()
+      for c in columns do colArr.append(c)
+
+      val rowArr = py.list()
+      for row in rows do
+        val cells = py.list()
+        for cell in row do cells.append(cell)
+        rowArr.append(cells)
+
+      val obj = py.dict(
+        "type"     ~ "table",
+        "columns"  ~ colArr,
+        "rows"     ~ rowArr,
+        "rowCount" ~ rowCount)
+      println json.dumps(obj).asString
+
+    case SqlErr(message) =>
+      val obj = py.dict("type" ~ "error", "message" ~ message)
+      println json.dumps(obj).asString
+
+  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String]): Unit =
+    val json = py.module("json")
+    match result
+    case SqlErr(message) =>
+      val obj = py.dict("type" ~ "error", "message" ~ message)
+      println json.dumps(obj).asString
+    case SqlOk(columns, rows, rowCount) =>
+      val colArr = py.list()
+      for c in columns do colArr.append(c)
+
+      val rowArr = py.list()
+      for row in rows do
+        val cells = py.list()
+        for cell in row do cells.append(cell)
+        rowArr.append(cells)
+
+      val yColsArr = py.list()
+      for y in yCols do yColsArr.append(y)
+
+      val obj = py.dict(
+        "type"      ~ "chart",
+        "chartType" ~ chartType,
+        "xCol"      ~ xCol,
+        "yCols"     ~ yColsArr,
+        "columns"   ~ colArr,
+        "rows"      ~ rowArr,
+        "rowCount"  ~ rowCount)
+      println json.dumps(obj).asString
+
+  // ── private ────────────────────────────────────────────────────────────────
+
+  private def fetchSchema(table: String): String =
+    val conn = sqlite3Connect()
+    val args = py.list()
+    args.append(table)
+    val cur = conn.execute(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)", args)
+    val row = cur.fetchone()
+    conn.close()
+    if row.asBool then row.getitem(0).asString else ""
+
+  private def runSql(sql: String, allowed: List[String], isDml: Bool): SqlResult =
+    match guardSql(sql, allowed, isDml)
+    case Some(err) => SqlErr(err)
+    case None =>
+      match py.try(executeSql(sql, isDml))
+      case Err(e)  => SqlErr("Execution error: " + e)
+      case Ok(res) => res
+
+  //[ Two-layer SQL guard: parse → type-check → table-check //]
+  private def guardSql(sql: String, allowed: List[String], isDml: Bool): Option[String] =
+    val sqlglot  = py.module("sqlglot")
+    val expMod   = py.module("sqlglot.expressions")
+    val builtins = py.module("builtins")
+
+    // Layer 1: parse
+    match py.try(sqlglot.parse_one(sql))
+    case Err(_) => Some("SQL parse error: could not parse the statement")
+    case Ok(ast) =>
+
+      // Layer 2: reject DDL
+      val ddlTuple = py.tuple(
+        expMod.Create, expMod.Drop, expMod.AlterTable,
+        expMod.TruncateTable, expMod.Command)
+      match py.try(builtins.isinstance(ast, ddlTuple))
+      case Err(_) => Some("Could not validate SQL statement type")
+      case Ok(isDdlVal) =>
+        if isDdlVal.asBool then
+          Some("DDL statements (CREATE, DROP, ALTER, TRUNCATE) are not permitted")
+        else
+
+          // Layer 3: check SELECT vs DML
+          match py.try(builtins.isinstance(ast, expMod.Select))
+          case Err(_) => Some("Could not determine SQL statement type")
+          case Ok(isSelectVal) =>
+            val isSelect = isSelectVal.asBool
+            if isDml && isSelect then
+              Some("Use query() for SELECT statements; mutate() is for INSERT/UPDATE only")
+            else if !isDml && !isSelect then
+              Some("Only SELECT statements are permitted via query()")
+            else
+
+              // Layer 4: extract all table references and check against allowlist
+              // Also block any _sa_* table reference as defence-in-depth.
+              match py.try(collectTableNames(ast, expMod))
+              case Err(e) => Some("Table reference extraction failed: " + e)
+              case Ok(tables) =>
+                val saBlocked = tables.select(t => t.toLower().startsWith("_sa_"))
+                if !saBlocked.isEmpty then
+                  Some("Access denied: internal tables are not accessible: [" + saBlocked.join(", ") + "]")
+                else
+                  val allowedLower = allowed.map(t => t.toLower())
+                  var blocked: List[String] = []
+                  for t in tables do
+                    if !allowedLower.contains(t.toLower()) then blocked = blocked + t
+                  if !blocked.isEmpty then
+                    Some("Access denied: tables not in your allowed set: [" + blocked.join(", ") + "]")
+                  else None
+
+  //[ Walk the AST and collect every Table node's name (handles subqueries/CTEs/UNIONs) //]
+  private def collectTableNames(ast: py.Dynamic, expMod: py.Dynamic): List[String] =
+    var result: List[String] = []
+    for tableExp in py.iter(ast.find_all(expMod.Table)) do
+      match py.try(tableExp.name)
+      case Ok(nameVal) =>
+        val s = nameVal.asString
+        if s != "" then result = result + s
+      case Err(_) => pass
+    result
+
+  private def executeSql(sql: String, isDml: Bool): SqlResult =
+    val conn = sqlite3Connect()
+    val cur  = conn.execute(sql)
+
+    if isDml then
+      conn.commit()
+      val count = cur.rowcount.asInt
+      conn.close()
+      SqlOk([], [], count)
+    else
+      var cols: List[String] = []
+      var rows: List[List[String]] = []
+
+      val desc = cur.description
+      if desc.asBool then
+        for colDesc in py.iter(desc) do
+          cols = cols + colDesc.getitem(0).asString
+
+        val strFn = py.module("builtins").str
+        for rawRow in py.iter(cur.fetchall()) do
+          var cells: List[String] = []
+          for i in 0 to (cols.size - 1) do
+            cells = cells + strFn(rawRow.getitem(i)).asString
+          rows = rows + cells
+
+      conn.close()
+      SqlOk(cols, rows, rows.size)
+
+  private def sqlite3Connect(): py.Dynamic =
+    py.module("sqlite3").connect(dbPath)
+end
+
+// ── audit logger ─────────────────────────────────────────────────────────────
+
+private def auditLogger(): Logger =
+  val path = os.getenv("HARPE_AUDIT_LOG", "")
+  if path == "" then Logging.discard else new JsonlLogger(path)

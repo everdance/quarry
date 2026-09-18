@@ -1,0 +1,64 @@
+//[ WebInteract.jo — identical to harpe web template.
+  !
+  ! Converts TurnEvents into NDJSON objects streamed to the browser.
+  ! Cancellation, backoff pausing, and approval callbacks flow through here.
+//]
+
+namespace admin
+
+import harpe.Interact
+import harpe.Approvals
+import harpe.turns.TurnEvent
+import harpe.Model
+import harpe.Model.Rendered
+import harpe.Model.ReplyResult
+import harpe.Tool
+
+type Sink = py.Dict => Unit
+type ApprovalHandler = (String, String, String) => Approvals.Decision
+
+private class WebInteract(sink: Sink, stop: py.Dynamic, approvalHandler: ApprovalHandler)
+  view Interact
+
+  def cancelled: Bool = stop.is_set().asBool
+
+  def pause(seconds: Float): Bool = stop.wait(seconds).asBool
+
+  def approve(title: String, detail: String): Approvals.Decision =
+    val id = py.module("uuid").uuid4().toString
+    approvalHandler(id, title, detail)
+
+  def emit(event: TurnEvent): Unit =
+    match event
+    case TurnEvent.ModelRequestStarted(attempt, maxAttempts) =>
+      val label = if attempt == 0 then "thinking" else "retrying \{attempt}/\{maxAttempts}"
+      sink(py.dict("type" ~ "status", "label" ~ label))
+
+    case TurnEvent.ModelRequestEnded =>
+      pass
+
+    case TurnEvent.TransientError(detail, delaySeconds) =>
+      sink(py.dict("type" ~ "status", "label" ~ "transient error; retrying in \{delaySeconds}s"))
+
+    case TurnEvent.AssistantChunk(text) =>
+      sink(py.dict("type" ~ "assistant-chunk", "text" ~ text))
+
+    case TurnEvent.AssistantStreamReset =>
+      sink(py.dict("type" ~ "assistant-stream-reset"))
+
+    case TurnEvent.AssistantMessage(text) =>
+      sink(py.dict("type" ~ "assistant-message", "text" ~ text))
+
+    case TurnEvent.ToolBudgetReached(budget) =>
+      sink(py.dict("type" ~ "status", "label" ~ "tool budget reached (\{budget})"))
+
+    case TurnEvent.ToolCallStarted(name) =>
+      sink(py.dict("type" ~ "status", "label" ~ name))
+
+    case TurnEvent.ToolCallEnded(name, summary) =>
+      sink(py.dict("type" ~ "tool", "name" ~ name, "summary" ~ summary))
+
+    case TurnEvent.ContextCompacted(droppedMessages) =>
+      sink(py.dict("type" ~ "status", "label" ~ "context compacted (\{droppedMessages} messages summarized)"))
+  end
+end

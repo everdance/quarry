@@ -1,0 +1,280 @@
+//[ Session.jo — adapted from harpe web template.
+  !
+  ! Identical to the template except the namespace is `admin`. The auth layer
+  ! lives in Auth.jo; the session object itself is auth-agnostic.
+//]
+
+namespace admin
+
+import harpe.ffi.os
+import harpe.util.Clock
+import harpe.util.File
+import harpe.ffi.time
+import harpe.ffi.json
+import harpe.ffi.threading
+
+import harpe.Agent
+import harpe.Approvals
+import harpe.Toolset
+import harpe.Tool
+import harpe.Tool.ToolInput
+import harpe.Context
+import harpe.Transcript
+import harpe.transcript.Journal
+import harpe.TurnData
+import harpe.logging.JsonlLogger
+import harpe.logging.Logger
+import harpe.logging.logger
+import harpe.logging.Entry
+import harpe.logging.Value
+import harpe.Model
+import harpe.Model.Message
+import harpe.Model.UserInput
+import harpe.Model.Assistant
+import harpe.Model.ToolResults
+import harpe.Model.Attachment
+import harpe.turns.TurnResult
+
+union SessionState = Idle | Active(request: Value)
+
+class Subscriber(id: Int, sink: Sink)
+
+private class PendingApproval(id: String, title: String, detail: String)
+  val ready = threading.Event()
+  var decision = ""
+end
+
+class Session(
+    id: String, log: Logger, brain: Model, tools: Toolset, context: Context)
+  val transcript = new Journal(log)
+  val lock       = threading.Lock()
+  val stop       = threading.Event()
+
+  var lastActive: Float = Clock.now()
+  var state: SessionState = Idle
+  val idle = threading.Event()
+
+  private val sinksLock = threading.Lock()
+  private var subs: List[Subscriber] = []
+  private var nextSubId: Int = 0
+  private val approvalLock = threading.Lock()
+  private var pendingApproval: Option[PendingApproval] = None
+
+  def addSink(sink: Sink): Int =
+    sinksLock.acquire()
+    val id = nextSubId
+    nextSubId = nextSubId + 1
+    subs = subs + new Subscriber(id, sink)
+    sinksLock.release()
+
+    approvalLock.acquire()
+    val pending = pendingApproval
+    approvalLock.release()
+    match pending
+    case Some(item) => sink(approvalEvent(item))
+    case None       => pass
+    id
+
+  def removeSink(id: Int): Unit =
+    sinksLock.acquire()
+    subs = subs.select(s => s.id != id)
+    sinksLock.release()
+
+  def broadcast(obj: py.Dict): Unit =
+    sinksLock.acquire()
+    val current = subs
+    sinksLock.release()
+    for s in current do val _ = py.try(s.sink(obj))
+
+  private def approvalEvent(item: PendingApproval): py.Dict =
+    py.dict("type" ~ "approval", "id" ~ item.id, "title" ~ item.title, "detail" ~ item.detail)
+
+  private def requestApproval(id: String, title: String, detail: String): Approvals.Decision =
+    val item = new PendingApproval(id, title, detail)
+    approvalLock.acquire()
+    pendingApproval = Some(item)
+    approvalLock.release()
+    broadcast(approvalEvent(item))
+
+    val deadline = Clock.now() + 600.0
+    var decision: Approvals.Decision = Approvals.TimedOut
+    var waiting = true
+
+    while waiting do
+      if stop.is_set().asBool then
+        decision = Approvals.Cancelled
+        waiting  = false
+      else if Clock.now() >= deadline then
+        decision = Approvals.TimedOut
+        waiting  = false
+      else if item.ready.wait(0.1).asBool then
+        decision = Approvals.fromWire(item.decision)
+        waiting  = false
+
+    approvalLock.acquire()
+    if pendingApproval is Some(current) && current.id == id then pendingApproval = None
+    approvalLock.release()
+    broadcast(py.dict("type" ~ "approval-ended", "id" ~ id, "decision" ~ Approvals.wire(decision)))
+    decision
+
+  def decideApproval(id: String, decision: String): Bool =
+    approvalLock.acquire()
+    val accepted =
+      match pendingApproval
+      case Some(item) =>
+        if item.id == id && (decision == "approved" || decision == "rejected") then
+          item.decision = decision
+          item.ready.set()
+          true
+        else false
+      case None => false
+    approvalLock.release()
+    accepted
+
+  def runTurn(request: Value, prompt: String, initiatorSink: Sink): Unit =
+    transcript.request(request)
+    lastActive = Clock.now()
+
+    this.lock.acquire()
+    state = Active(request)
+    idle.clear()
+    val subId = addSink(initiatorSink)
+
+    val emit: Sink = obj => this.broadcast(obj)
+    val channel = new WebInteract(emit, this.stop, (id, title, detail) => requestApproval(id, title, detail))
+
+    val turn = with logger = log in
+      Agent.ask:
+        prompt
+        brain      = brain
+        tools      = tools
+        interact   = channel
+        context    = context
+        transcript = transcript
+
+    val response = Journal.payload("reply" ~ Session.reply(turn))
+    val record   = Journal.TurnRecord(request, response, turn)
+
+    match turn.result
+    case TurnResult.Success =>
+      broadcast: py.dict:
+        "type" ~ "turnFinish"
+        "rows" ~ TurnView.rows(record, Session.existingDataDir(this.id))
+
+    case TurnResult.Interrupted =>
+      broadcast(py.dict("type" ~ "interrupted"))
+
+    case TurnResult.Failed(detail) =>
+      broadcast(py.dict("type" ~ "failed", "detail" ~ detail))
+
+    removeSink(subId)
+    state = Idle
+    stop.clear()
+    idle.set()
+    this.lock.release()
+    transcript.response(response)
+
+  def requestStop(): Unit =
+    match state
+    case Active(_) => stop.set()
+    case Idle      => pass
+
+  def close(): Unit = log.close()
+end
+
+class SessionMeta(id: String, title: String, time: Float)
+class SessionFile(name: String, size: Int, mime: String, modified: Float)
+
+section Session
+  def sessionPath(id: String): String receives appHome =
+    os.path.join(appHome, "logs/sessions", id + ".jsonl")
+
+  def dataDir(id: String): String receives appHome =
+    val dir = os.path.join(appHome, "data", id)
+    if !os.path.isdir(dir) then File.ensureDir(dir)
+    dir
+
+  def existingDataDir(id: String): Option[String] receives appHome =
+    val base = os.path.basename(id.replace("\\", "/"))
+    if base == "" || base == "." || base == ".." then None
+    else
+      val dir = os.path.join(appHome, "data", base)
+      if os.path.isdir(dir) then Some(dir) else None
+
+  def listFiles(dir: String): List[SessionFile] =
+    if !os.path.isdir(dir) then []
+    else
+      var files: List[SessionFile] = []
+      for nameDyn in os.listdir(dir) do
+        val name = nameDyn.asString
+        val p    = os.path.join(dir, name)
+        if os.path.isfile(p) then
+          files = files + SessionFile:
+            name
+            os.path.getsize(p)
+            File.mimeType(name).getOrElse("application/octet-stream")
+            os.path.getmtime(p)
+      files.sortBy(f => f.modified).reverse
+
+  def forSession(id: String): Logger receives appHome =
+    new JsonlLogger(sessionPath(id))
+
+  def removeStored(id: String): Unit receives appHome =
+    val transcript = sessionPath(id)
+    val data       = os.path.join(appHome, "data", id)
+    if os.path.isfile(transcript) then os.unlink(transcript)
+    if os.path.isdir(data) then py.module("shutil").rmtree(data)
+
+  def load(id: String): List[Message] receives appHome =
+    Journal.fromEntries(loadEntries(id))
+
+  def loadRecords(id: String): List[Journal.TurnRecord] receives appHome =
+    Journal.records(loadEntries(id))
+
+  def reply(turn: TurnData): Value =
+    var refused = Set.empty[String]
+    for m in turn.messages do
+      if m is ToolResults(results) then
+        for r in results if !r.success do refused = refused + r.id
+
+    var parts: List[Value] = []
+    for m in turn.messages do
+      if m is Assistant(text, calls) then
+        var files: List[Value] = []
+        for c in calls if c.name == "sendFile" && !refused.contains(c.id) do
+          files = files + c.input.string("fileName")
+        if text.trim != "" || !files.isEmpty then
+          parts = parts + Journal.payload("text" ~ text.trim, "files" ~ files)
+    parts
+
+  private def loadEntries(id: String): List[Entry] receives appHome =
+    val path = sessionPath(id)
+    if File.exists(path) then Entry.readJsonl(path) else []
+
+  def listSessions(): List[SessionMeta] receives appHome =
+    val dir   = os.path.join(appHome, "logs/sessions")
+    var metas: List[SessionMeta] = []
+    if os.path.isdir(dir) then
+      for nameDyn in os.listdir(dir) do
+        val name = nameDyn.asString
+        if name.endsWith(".jsonl") then
+          metas = metas + readMeta(os.path.join(dir, name), name.substring(0, name.size - 6))
+    metas.sortBy(m => m.id).reverse
+
+  private def readMeta(path: String, id: String): SessionMeta =
+    var title    = ""
+    var startTime = 0.0
+    var sawFirst = false
+
+    for line in File.read(path).lines do
+      val s = line.trim
+      if s != "" then
+        val d = json.loads(s).cast[py.Dict]
+        if !sawFirst then
+          startTime = Clock.fromRfc3339(d.get("time", "").asString)
+          sawFirst  = true
+        if title == "" && d.get("category", "").asString == Journal.requestCategory then
+          title = TurnView.requestText(Value.fromJson(d.get("data", py.dict())))
+
+    new SessionMeta(id, if title == "" then "New chat" else title, startTime)
+end

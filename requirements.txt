@@ -1,0 +1,9 @@
+# Model providers
+anthropic>=0.40
+openai>=2.21
+
+# SQL security: parse and validate LLM-generated SQL before execution
+sqlglot>=25.0
+
+# Password hashing (for user credentials in admin.db)
+bcrypt>=4.0

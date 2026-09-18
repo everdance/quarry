@@ -1,0 +1,68 @@
+//[ SqlCap.jo
+  !
+  ! The pure capability interface the LLM-generated guest code uses to interact
+  ! with the product catalog database. No FFI, no harpe — just plain Jo types.
+  !
+  ! The driver constructs one SqlCapImpl per authenticated session, scoped to that
+  ! user's allowed tables (read/write). The guest can only call these methods; it
+  ! cannot import sqlite3, touch the filesystem, or bypass privilege checks.
+  !
+  ! Two-layer enforcement:
+  !   1. Compile-time: guest compiled against this interface only — raw DB access
+  !      is not a declared capability and will not compile.
+  !   2. Runtime: SqlCapImpl in SandboxRuntime validates every SQL string via
+  !      sqlglot before execution, rejecting unauthorised tables and DDL.
+//]
+
+namespace sandbox.caps
+
+//[ The result of a SQL operation. //]
+union SqlResult
+  = SqlOk(columns: List[String], rows: List[List[String]], rowCount: Int)
+  | SqlErr(message: String)
+
+//[ The scoped database capability the guest receives. //]
+interface SqlCap
+  //[ The tables this user may access (read or write). //]
+  def allowedTables(): List[String]
+
+  //[ The CREATE TABLE DDL for one allowed table, for schema reference. //]
+  def tableSchema(table: String): String
+
+  //[ Execute a SELECT query. Only SELECT is permitted; complex aggregations are allowed.
+    !
+    ! Returns SqlErr if:
+    !   - The SQL fails to parse
+    !   - The statement is not a SELECT
+    !   - Any referenced table is not in the user's read-allowed set
+    !   - DDL tokens (CREATE, DROP, ALTER) are present
+  //]
+  def query(sql: String): SqlResult
+
+  //[ Execute an INSERT or UPDATE. Only these DML types are permitted.
+    !
+    ! Returns SqlErr if the statement type is not INSERT/UPDATE, or any
+    ! referenced table is not in the user's write-allowed set.
+  //]
+  def mutate(sql: String): SqlResult
+
+  //[ Print a SqlResult as a structured JSON line for the data pane.
+    !
+    ! Always call this after query/mutate so results appear in the UI.
+    ! Prints: {"type":"table","columns":[...],"rows":[[...],...],"rowCount":N}
+    ! or:     {"type":"error","message":"..."}
+  //]
+  def printResult(result: SqlResult): Unit
+
+  //[ Print a SqlResult as a chart in the data pane.
+    !
+    ! chartType — "bar" | "line" | "pie"
+    ! xCol      — column name to use as labels / x-axis
+    ! yCols     — one or more column names to plot as data series
+    !
+    ! Use instead of printResult when the data is naturally visual.
+    ! The user can still toggle to the table view in the UI.
+    ! Falls back to an error panel if result is SqlErr.
+  //]
+  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String]): Unit
+end

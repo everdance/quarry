@@ -1,0 +1,128 @@
+//[ Auth.jo
+  !
+  ! In-memory auth token registry. After a successful login the server mints a
+  ! random 32-byte hex token and stores the user's identity and privilege set
+  ! under it. Every API request presents the token (query param `token`) and
+  ! Auth.verify returns the associated UserAuth — or None if unknown/expired.
+  !
+  ! Passwords are stored as bcrypt hashes in _sa_users.
+//]
+
+namespace admin
+
+import harpe.ffi.threading
+
+//[ The resolved identity and privileges for one authenticated user. //]
+class UserAuth(
+    userId: Int,
+    username: String,
+    role: String,
+    readTables: List[String],
+    writeTables: List[String])
+
+section Auth
+  //[ In-memory registry: token (hex string) → UserAuth.
+    ! Guarded by a lock because the server is multi-threaded.
+  //]
+  private val registry = py.dict()
+  private val lock = threading.Lock()
+
+  //[ Validate a token and return the associated UserAuth, or None. //]
+  def verify(token: String): Option[UserAuth] =
+    if token.trim == "" then None
+    else
+      lock.acquire()
+      val found: Option[UserAuth] =
+        if registry.contains(token) then Some(registry.get(token).cast[UserAuth])
+        else None
+      lock.release()
+      found
+
+  //[ Verify credentials against the database. On success, mint a token and register it.
+    ! Returns the token string, or None on bad credentials.
+  //]
+  def login(username: String, password: String, dbPath: String): Option[String] =
+    match fetchUser(username, dbPath)
+    case None => None
+    case Some(record) =>
+      if checkPassword(password, record.hash) then
+        val token = py.module("secrets").token_hex(32).asString
+        val auth  = new UserAuth(record.userId, username, record.role, record.readTables, record.writeTables)
+        lock.acquire()
+        registry.set(token, auth)
+        lock.release()
+        Some(token)
+      else None
+
+  //[ Remove a token from the registry (logout). Idempotent. //]
+  def logout(token: String): Unit =
+    lock.acquire()
+    if registry.contains(token) then
+      val _ = registry.pop(token)
+    lock.release()
+
+  // ── private ──────────────────────────────────────────────────────────────
+
+  private class UserRecord(
+      userId: Int,
+      hash: String,
+      role: String,
+      readTables: List[String],
+      writeTables: List[String])
+
+  private def fetchUser(username: String, dbPath: String): Option[UserRecord] =
+    val sqlite3 = py.module("sqlite3")
+    match py.try(sqlite3.connect(dbPath))
+    case Err(_) => None
+    case Ok(conn) =>
+      val args = py.list()
+      args.append(username)
+      match py.try(conn.execute("SELECT id, password_hash, role FROM _sa_users WHERE username = ?", args))
+      case Err(_) =>
+        conn.close()
+        None
+      case Ok(cur) =>
+        val row = cur.fetchone()
+        if !row.asBool then
+          conn.close()
+          None
+        else
+          val userId = row.getitem(0).asInt
+          val hash   = row.getitem(1).asString
+          val role   = row.getitem(2).asString
+
+          val privArgs = py.list()
+          privArgs.append(userId)
+          val privCur = conn.execute(
+            "SELECT table_name, can_read, can_write FROM _sa_table_privileges WHERE user_id = ?",
+            privArgs)
+
+          var readTables:  List[String] = []
+          var writeTables: List[String] = []
+
+          for privRow in py.iter(privCur.fetchall()) do
+            val tableName = privRow.getitem(0).asString
+            val canRead   = privRow.getitem(1).asInt
+            val canWrite  = privRow.getitem(2).asInt
+            if canRead  == 1 then readTables  = readTables  + tableName
+            if canWrite == 1 then writeTables = writeTables + tableName
+
+          conn.close()
+          Some(new UserRecord(userId, hash, role, readTables, writeTables))
+
+  //[ bcrypt password verification. //]
+  private def checkPassword(password: String, stored: String): Bool =
+    val bcrypt = py.module("bcrypt")
+    match py.try(bcrypt.checkpw(
+      py.dynamic(password).encode("utf-8"),
+      py.dynamic(stored).encode("utf-8")))
+    case Err(_) => false
+    case Ok(r)  => r.asBool
+
+  //[ Hash a plaintext password with bcrypt for storage. //]
+  def hashPassword(password: String): String =
+    val bcrypt = py.module("bcrypt")
+    bcrypt.hashpw(
+      py.dynamic(password).encode("utf-8"),
+      bcrypt.gensalt()).decode("utf-8").asString
+end

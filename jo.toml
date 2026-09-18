@@ -1,0 +1,30 @@
+jo = "0.13"
+
+[module.agent]
+kind = "app"
+platform = "python"
+enable-ffi = true
+src = ["src/"]
+depth = 2
+
+packages = [{ name = "harpe", version = "0.9" }]
+
+links = [
+  { from = "jo.main", to = "admin.main" },
+]
+
+[module.view]
+kind = "app"
+platform = "python"
+enable-ffi = true
+src = []
+depth = 2
+
+packages = [{ name = "harpe", version = "0.9" }]
+
+links = [
+  { from = "jo.main", to = "harpe.transcript.serve" },
+]
+
+[commands]
+start = "jo build --spec sandbox/jo.toml guest && jo run"
