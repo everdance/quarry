@@ -1,0 +1,57 @@
+//[ DbAdapter.jo
+  !
+  ! Interface for a live database connection. Abstracts the underlying driver
+  ! (SQLite, PostgreSQL).
+  !
+  ! Obtain an instance via DbConfig.open(dsn).
+  ! Always call close() when done — connections are held open until explicitly closed.
+  !
+  ! Transaction model: exec() does NOT auto-commit. Call commit() explicitly
+  ! after a logical unit of work. script() auto-commits (DDL is self-contained).
+  !
+  ! Parameter placeholders: always use ? in SQL passed to query() and exec().
+  ! Each driver translates to its own native style internally.
+//]
+
+namespace admin
+
+//[ Result of a SELECT query.
+  ! rows — Python list of Python row objects; access cells via row.getitem(i).asString / .asInt
+//]
+class QueryResult(columns: List[String], rows: py.List)
+
+//[ Abstraction over a live SQL database connection. //]
+interface DbAdapter
+  //[ Execute a parameterized SELECT query. Use ? placeholders. //]
+  def query(sql: String, params: py.List): QueryResult
+
+  //[ Execute a parameterized INSERT / UPDATE / DELETE. Use ? placeholders.
+    ! Does NOT auto-commit — call commit() when ready.
+  //]
+  def exec(sql: String, params: py.List): Int
+
+  //[ Execute a multi-statement DDL / seed script. Auto-commits.
+    ! Use ? placeholders; driver substitutes CURRENT_TIMESTAMP for now() expressions.
+  //]
+  def script(ddl: String): Unit
+
+  //[ Commit the current transaction. //]
+  def commit(): Unit
+
+  //[ Return the row ID inserted by the most recent INSERT on this connection. //]
+  def lastId(): Int
+
+  //[ List all non-app user tables. Excludes _sa_* and any driver system tables. //]
+  def tables(): List[String]
+
+  //[ Return a CREATE TABLE–style schema description for the named table, or "" if not found. //]
+  def tableSchema(name: String): String
+
+  //[ DDL fragment for an auto-increment integer primary key column definition.
+    ! SQLite: "INTEGER PRIMARY KEY"   PostgreSQL: "BIGSERIAL PRIMARY KEY"
+  //]
+  def primaryKeyType(): String
+
+  //[ Close the connection. //]
+  def close(): Unit
+end

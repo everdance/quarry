@@ -1,0 +1,111 @@
+//[ PostgresDriver.jo
+  !
+  ! PostgreSQL implementation of Driver via psycopg2.
+  ! Constructed with the full postgresql:// DSN.
+  ! Opens a fresh connection per operation and closes it immediately after.
+  !
+  ! Placeholder translation: the SQL guard in Runtime.jo passes SQL with no
+  ! placeholders (LLM-generated, validated verbatim). translateSql() is kept
+  ! for correctness in case literals contain ? characters, but in practice all
+  ! SQL here is parameter-free.
+  !
+  ! fetchSchema() reconstructs a CREATE TABLE–style description from
+  ! information_schema so the output format matches the SQLite driver.
+//]
+
+namespace sandbox.runtime
+
+import sandbox.api.*
+
+class PostgresDriver(dsn: String)
+  view Driver
+
+  def fetchSchema(table: String): String =
+    val conn = connect()
+    val cur  = conn.cursor()
+
+    val colArgs = py.list()
+    colArgs.append(table)
+    colArgs.append("public")
+    cur.execute("""
+      SELECT column_name, data_type, character_maximum_length, is_nullable, column_default
+      FROM information_schema.columns
+      WHERE table_name = %s AND table_schema = %s
+      ORDER BY ordinal_position
+    """, colArgs)
+    val colRows = cur.fetchall()
+
+    if !colRows.asBool || colRows.len().asInt == 0 then
+      conn.close()
+      ""
+    else
+      val pkArgs = py.list()
+      pkArgs.append(table)
+      pkArgs.append("public")
+      cur.execute("""
+        SELECT kcu.column_name
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+          ON tc.constraint_name = kcu.constraint_name
+         AND tc.table_schema    = kcu.table_schema
+        WHERE tc.constraint_type = 'PRIMARY KEY'
+          AND tc.table_name   = %s
+          AND tc.table_schema = %s
+      """, pkArgs)
+      var pkCols: List[String] = []
+      for pkRow in py.iter(cur.fetchall()) do
+        pkCols = pkCols + pkRow.getitem(0).asString
+
+      var lines: List[String] = []
+      for row in py.iter(colRows) do
+        val colName    = row.getitem(0).asString
+        val dataType   = row.getitem(1).asString
+        val charLen    = row.getitem(2)
+        val isNullable = row.getitem(3).asString
+        val colDefault = row.getitem(4)
+
+        var colType = dataType
+        if charLen.asBool then colType = colType + "(" + charLen.asString + ")"
+        var colDef = "  " + colName + " " + colType
+        if pkCols.contains(colName) then colDef = colDef + " PRIMARY KEY"
+        if isNullable == "NO" && !pkCols.contains(colName) then colDef = colDef + " NOT NULL"
+        if colDefault.asBool then colDef = colDef + " DEFAULT " + colDefault.asString
+        lines = lines + colDef
+
+      conn.close()
+      "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
+
+  def executeSql(sql: String, isDml: Bool): SqlResult =
+    val conn = connect()
+    val cur  = conn.cursor()
+    cur.execute(translateSql(sql))
+
+    if isDml then
+      conn.commit()
+      val count = cur.rowcount.asInt
+      conn.close()
+      SqlOk([], [], count)
+    else
+      var cols: List[String] = []
+      var rows: List[List[String]] = []
+      val desc = cur.description
+      if desc.asBool then
+        for colDesc in py.iter(desc) do
+          cols = cols + colDesc.getitem(0).asString
+        val strFn = py.module("builtins").str
+        for rawRow in py.iter(cur.fetchall()) do
+          var cells: List[String] = []
+          for i in 0 to (cols.size - 1) do
+            cells = cells + rawRow.getitem(i).asString
+          rows = rows + cells
+      conn.close()
+      SqlOk(cols, rows, rows.size)
+
+  // ── private ────────────────────────────────────────────────────────────────
+
+  private def connect(): py.Dynamic =
+    py.module("psycopg2").connect(dsn)
+
+  private def translateSql(sql: String): String =
+    sql.replace("?", "%s")
+end

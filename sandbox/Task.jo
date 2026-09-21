@@ -7,8 +7,7 @@
 namespace sandbox.guest
 
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val tables = sql.allowedTables()
-  println "Accessible tables: " + tables.join(", ")
+  println ("Accessible tables: " + tables.join(", "))

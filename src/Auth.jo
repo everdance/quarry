@@ -41,8 +41,8 @@ section Auth
   //[ Verify credentials against the database. On success, mint a token and register it.
     ! Returns the token string, or None on bad credentials.
   //]
-  def login(username: String, password: String, dbPath: String): Option[String] =
-    match fetchUser(username, dbPath)
+  def login(username: String, password: String, dbDsn: String): Option[String] =
+    match fetchUser(username, dbDsn)
     case None => None
     case Some(record) =>
       if checkPassword(password, record.hash) then
@@ -70,45 +70,45 @@ section Auth
       readTables: List[String],
       writeTables: List[String])
 
-  private def fetchUser(username: String, dbPath: String): Option[UserRecord] =
-    val sqlite3 = py.module("sqlite3")
-    match py.try(sqlite3.connect(dbPath))
-    case Err(_) => None
-    case Ok(conn) =>
-      val args = py.list()
-      args.append(username)
-      match py.try(conn.execute("SELECT id, password_hash, role FROM _sa_users WHERE username = ?", args))
+  private def fetchUser(username: String, dbDsn: String): Option[UserRecord] =
+    val db = DbConfig.open(dbDsn)
+
+    val userArgs = py.list()
+    userArgs.append(username)
+    val userResult = db.query(
+      "SELECT id, password_hash, role FROM _sa_users WHERE username = ?", userArgs)
+
+    if userResult.rows.asBool && userResult.rows.len().asInt == 0 then
+      db.close()
+      None
+    else
+      match py.try(userResult.rows.getitem(0))
       case Err(_) =>
-        conn.close()
+        db.close()
         None
-      case Ok(cur) =>
-        val row = cur.fetchone()
-        if !row.asBool then
-          conn.close()
-          None
-        else
-          val userId = row.getitem(0).asInt
-          val hash   = row.getitem(1).asString
-          val role   = row.getitem(2).asString
+      case Ok(row) =>
+        val userId = row.getitem(0).asInt
+        val hash   = row.getitem(1).asString
+        val role   = row.getitem(2).asString
 
-          val privArgs = py.list()
-          privArgs.append(userId)
-          val privCur = conn.execute(
-            "SELECT table_name, can_read, can_write FROM _sa_table_privileges WHERE user_id = ?",
-            privArgs)
+        val privArgs = py.list()
+        privArgs.append(userId)
+        val privResult = db.query(
+          "SELECT table_name, can_read, can_write FROM _sa_table_privileges WHERE user_id = ?",
+          privArgs)
 
-          var readTables:  List[String] = []
-          var writeTables: List[String] = []
+        var readTables:  List[String] = []
+        var writeTables: List[String] = []
 
-          for privRow in py.iter(privCur.fetchall()) do
-            val tableName = privRow.getitem(0).asString
-            val canRead   = privRow.getitem(1).asInt
-            val canWrite  = privRow.getitem(2).asInt
-            if canRead  == 1 then readTables  = readTables  + tableName
-            if canWrite == 1 then writeTables = writeTables + tableName
+        for privRow in py.iter(privResult.rows) do
+          val tableName = privRow.getitem(0).asString
+          val canRead   = privRow.getitem(1).asInt
+          val canWrite  = privRow.getitem(2).asInt
+          if canRead  == 1 then readTables  = readTables  + tableName
+          if canWrite == 1 then writeTables = writeTables + tableName
 
-          conn.close()
-          Some(new UserRecord(userId, hash, role, readTables, writeTables))
+        db.close()
+        Some(new UserRecord(userId, hash, role, readTables, writeTables))
 
   //[ bcrypt password verification. //]
   private def checkPassword(password: String, stored: String): Bool =

@@ -1,0 +1,27 @@
+//[ Driver.jo
+  !
+  ! Internal driver interface for the sandbox runtime.
+  ! Each backend (SQLite, PostgreSQL) provides its own implementation.
+  !
+  ! Driver is intentionally narrow: it only covers the two operations
+  ! that differ by database engine — schema introspection and SQL execution.
+  ! All other logic (SQL guard, privilege checks, output formatting) lives in
+  ! Runtime.jo and is shared across drivers.
+//]
+
+namespace sandbox.runtime
+
+import sandbox.api.*
+
+interface Driver
+  //[ Return a CREATE TABLE–style schema description for the named table,
+    ! or "" if the table does not exist.
+  //]
+  def fetchSchema(table: String): String
+
+  //[ Execute a pre-validated SQL statement.
+    ! isDml = true  → INSERT / UPDATE: commits and returns affected row count
+    ! isDml = false → SELECT: returns columns + rows as string lists
+  //]
+  def executeSql(sql: String, isDml: Bool): SqlResult
+end

@@ -1,20 +1,13 @@
-//[ SqlCap.jo
+//[ API.jo
   !
-  ! The pure capability interface the LLM-generated guest code uses to interact
-  ! with the product catalog database. No FFI, no harpe — just plain Jo types.
-  !
-  ! The driver constructs one SqlCapImpl per authenticated session, scoped to that
-  ! user's allowed tables (read/write). The guest can only call these methods; it
-  ! cannot import sqlite3, touch the filesystem, or bypass privilege checks.
-  !
-  ! Two-layer enforcement:
-  !   1. Compile-time: guest compiled against this interface only — raw DB access
-  !      is not a declared capability and will not compile.
-  !   2. Runtime: SqlCapImpl in SandboxRuntime validates every SQL string via
-  !      sqlglot before execution, rejecting unauthorised tables and DDL.
+  ! The sandbox contract: the types, capability interface, and entry point the
+  ! LLM uses each turn. The guest sees only this module — it cannot reach the
+  ! harpe implementation or the host filesystem.
 //]
 
-namespace sandbox.caps
+namespace sandbox.api
+
+import jo.IO.stdout
 
 //[ The result of a SQL operation. //]
 union SqlResult
@@ -52,7 +45,7 @@ interface SqlCap
     ! Prints: {"type":"table","columns":[...],"rows":[[...],...],"rowCount":N}
     ! or:     {"type":"error","message":"..."}
   //]
-  def printResult(result: SqlResult): Unit
+  def printResult(result: SqlResult): Unit receives stdout
 
   //[ Print a SqlResult as a chart in the data pane.
     !
@@ -64,5 +57,14 @@ interface SqlCap
     ! The user can still toggle to the table view in the UI.
     ! Falls back to an error panel if result is SqlErr.
   //]
-  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String]): Unit
+  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String]): Unit receives stdout
 end
+
+//[ The scoped SQL capability for this authenticated user's session. //]
+param sql: SqlCap
+
+//[ The entry point the LLM writes. Receives stdout for printing and
+  ! sql for database access. All other capabilities (filesystem, network,
+  ! direct DB access) are not declared and will not compile.
+//]
+defer def runTask(): Unit receives stdout, sql

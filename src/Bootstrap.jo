@@ -2,7 +2,7 @@
   !
   ! First-run database setup. Called from Main.jo before the server starts.
   !
-  !   1. Resolve the target DB path from DB_DSN in .env (sqlite:/// only in v1)
+  !   1. Resolve DB_DSN from the environment to a canonical DSN string
   !   2. Create _sa_* tables if they don't exist
   !   3. Seed the admin account from SA_ADMIN_USERNAME / SA_ADMIN_PASSWORD
   !      (only when _sa_users is empty — truly first run)
@@ -12,106 +12,80 @@
 namespace admin
 
 import harpe.ffi.os
-import harpe.util.File
 
 section Bootstrap
 
-  //[ Resolve DB path, bootstrap schema, seed admin. Returns the DB file path. //]
+  //[ Resolve DSN, bootstrap schema, seed admin. Returns the canonical DSN. //]
   def ensureDb(appHome: String): String =
-    val dbPath = resolveDbPath(appHome)
-    bootstrapSchema(dbPath)
-    seedAdmin(dbPath)
-    dbPath
-
-  //[ Parse DB_DSN and return an absolute file path. SQLite only in v1. //]
-  def resolveDbPath(appHome: String): String =
-    val dsn = os.getenv("DB_DSN", "sqlite:///data/local.db")
-    if dsn.startsWith("sqlite:///") then
-      val rel = dsn.substring(10)
-      if rel.startsWith("/") then rel
-      else
-        val dir = os.path.join(appHome, os.path.dirname(rel))
-        if !os.path.isdir(dir) then File.ensureDir(dir)
-        os.path.join(appHome, rel)
-    else
-      abort "Unsupported DB_DSN (v1 supports sqlite:/// only): " + dsn
+    val dbDsn = DbConfig.resolveDsn(appHome)
+    bootstrapSchema(dbDsn)
+    seedAdmin(dbDsn)
+    dbDsn
 
   // ── private ──────────────────────────────────────────────────────────────
 
-  private def bootstrapSchema(dbPath: String): Unit =
-    val sqlite3 = py.module("sqlite3")
-    match py.try(sqlite3.connect(dbPath))
-    case Err(e) => abort "Bootstrap: cannot open DB at " + dbPath + ": " + e
-    case Ok(conn) =>
-      conn.executescript("""
-        CREATE TABLE IF NOT EXISTS _sa_users (
-          id            INTEGER PRIMARY KEY,
-          username      TEXT UNIQUE NOT NULL,
-          password_hash TEXT NOT NULL,
-          role          TEXT NOT NULL DEFAULT 'viewer'
-        );
+  private def bootstrapSchema(dbDsn: String): Unit =
+    val db  = DbConfig.open(dbDsn)
+    val pk  = db.primaryKeyType()
+    db.script("
+      CREATE TABLE IF NOT EXISTS _sa_users (
+        id            " + pk + ",
+        username      TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        role          TEXT NOT NULL DEFAULT 'viewer'
+      );
 
-        CREATE TABLE IF NOT EXISTS _sa_table_privileges (
-          user_id    INTEGER REFERENCES _sa_users(id) ON DELETE CASCADE,
-          table_name TEXT NOT NULL,
-          can_read   INTEGER NOT NULL DEFAULT 1,
-          can_write  INTEGER NOT NULL DEFAULT 0,
-          PRIMARY KEY (user_id, table_name)
-        );
+      CREATE TABLE IF NOT EXISTS _sa_table_privileges (
+        user_id    INTEGER REFERENCES _sa_users(id) ON DELETE CASCADE,
+        table_name TEXT NOT NULL,
+        can_read   INTEGER NOT NULL DEFAULT 1,
+        can_write  INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, table_name)
+      );
 
-        CREATE TABLE IF NOT EXISTS _sa_audit_log (
-          id          INTEGER PRIMARY KEY,
-          user_id     INTEGER REFERENCES _sa_users(id),
-          session_id  TEXT,
-          sql_text    TEXT NOT NULL,
-          op_type     TEXT,
-          tables_used TEXT,
-          executed_at TEXT DEFAULT (datetime('now')),
-          success     INTEGER,
-          row_count   INTEGER,
-          error_text  TEXT
-        );
-      """)
-      conn.commit()
-      conn.close()
+      CREATE TABLE IF NOT EXISTS _sa_audit_log (
+        id          " + pk + ",
+        user_id     INTEGER REFERENCES _sa_users(id),
+        session_id  TEXT,
+        sql_text    TEXT NOT NULL,
+        op_type     TEXT,
+        tables_used TEXT,
+        executed_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        success     INTEGER,
+        row_count   INTEGER,
+        error_text  TEXT
+      );
+    ")
+    db.close()
 
-  private def seedAdmin(dbPath: String): Unit =
-    val sqlite3 = py.module("sqlite3")
-    match py.try(sqlite3.connect(dbPath))
-    case Err(_) => pass
-    case Ok(conn) =>
-      val countRow = conn.execute("SELECT COUNT(*) FROM _sa_users").fetchone()
-      if countRow.getitem(0).asInt == 0 then
-        val username = os.getenv("SA_ADMIN_USERNAME", "admin")
-        val password = os.getenv("SA_ADMIN_PASSWORD", "admin")
-        val hash     = Auth.hashPassword(password)
-        conn.execute(
-          "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, 'admin')",
-          pyArgs2(username, hash))
-        conn.commit()
+  private def seedAdmin(dbDsn: String): Unit =
+    val db = DbConfig.open(dbDsn)
 
-        val adminRow = conn.execute(
-          "SELECT id FROM _sa_users WHERE username = ?", pyArgs1(username)).fetchone()
-        if adminRow.asBool then
-          val adminId = adminRow.getitem(0).asInt
-          val cur = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%'")
-          for row in py.iter(cur.fetchall()) do
-            val tbl = row.getitem(0).asString
-            conn.execute(
-              "INSERT OR IGNORE INTO _sa_table_privileges (user_id, table_name, can_read, can_write) VALUES (?, ?, 1, 1)",
-              pyArgs2(adminId, tbl))
-          conn.commit()
-      conn.close()
+    val countResult = db.query("SELECT COUNT(*) FROM _sa_users", py.list())
+    val count = countResult.rows.getitem(0).getitem(0).asInt
 
-  private def pyArgs1(a: py.Dynamic): py.Dynamic =
-    val l = py.list()
-    l.append(a)
-    l
+    if count == 0 then
+      val username = os.getenv("SA_ADMIN_USERNAME", "admin")
+      val password = os.getenv("SA_ADMIN_PASSWORD", "admin")
+      val hash     = Auth.hashPassword(password)
 
-  private def pyArgs2(a: py.Dynamic, b: py.Dynamic): py.Dynamic =
-    val l = py.list()
-    l.append(a)
-    l.append(b)
-    l
+      val insertArgs = py.list()
+      insertArgs.append(username)
+      insertArgs.append(hash)
+      db.exec(
+        "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, 'admin')",
+        insertArgs)
+      db.commit()
+      val adminId = db.lastId()
+
+      for tbl in db.tables() do
+        val privArgs = py.list()
+        privArgs.append(adminId)
+        privArgs.append(tbl)
+        db.exec(
+          "INSERT OR IGNORE INTO _sa_table_privileges (user_id, table_name, can_read, can_write) VALUES (?, ?, 1, 1)",
+          privArgs)
+      db.commit()
+
+    db.close()
 end

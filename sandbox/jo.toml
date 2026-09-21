@@ -1,33 +1,21 @@
 jo = "0.13"
 
-# caps: pure SqlCap interface — the guest only sees this, never the harpe implementation.
-# No harpe dependency: just plain Jo types (List, String, Int).
-[module.caps]
-kind = "lib"
-platform = "python"
-src = ["caps/SqlCap.jo"]
-depth = 1
-
-packages = [{ name = "harpe-caps", version = "0.9" }]
-
 # api: the sandbox contract — the entry point signature the LLM implements.
 [module.api]
 kind = "lib"
 platform = "python"
-src = ["SandboxAPI.jo"]
+src = ["API.jo"]
 depth = 1
-
-modules = ["caps"]
 
 # runtime: SqlCapImpl + main entry. Has FFI for sqlglot and sqlite3.
 [module.runtime]
 kind = "lib"
 platform = "python"
 enable-ffi = true
-src = ["SandboxRuntime.jo"]
+src = ["Runtime.jo", "Driver.jo", "PostgresDriver.jo", "SqliteDriver.jo"]
 depth = 2
 
-modules = ["caps", "api"]
+modules = ["api"]
 packages = [
   { name = "harpe", version = "0.9" },
 ]
@@ -39,8 +27,7 @@ platform = "python"
 src = ["Task.jo"]
 depth = 2
 
-modules = ["caps", "api", { id = "runtime", link = true }]
-packages = [{ name = "harpe-caps", version = "0.9" }]
+modules = ["api", { id = "runtime", link = true }]
 
 links = [
   { from = "jo.main", to = "sandbox.runtime.main" },

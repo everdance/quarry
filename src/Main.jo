@@ -28,12 +28,12 @@ private def serve(): Unit receives stdout, appHome =
     sys.exit(1)
 
   // Resolve DB_DSN, create _sa_* tables, seed admin account on first run.
-  val dbPath = Bootstrap.ensureDb(appHome)
+  val dbDsn = Bootstrap.ensureDb(appHome)
   // Introspect business tables from the target DB (excludes _sa_* tables).
-  SchemaLoader.load(dbPath)
+  SchemaLoader.load(dbDsn)
 
   val brain  = Model.default()
-  val server = new ChatServer(brain, "Smart Admin", appHome, dbPath)
+  val server = new ChatServer(brain, "Smart Admin", appHome, dbDsn)
 
   val host = os.getenv("HOST", "127.0.0.1")
   val port = Int.parse(os.getenv("PORT", "8765")) rescue None => 8765

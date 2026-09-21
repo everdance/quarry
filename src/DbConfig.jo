@@ -1,0 +1,57 @@
+//[ DbConfig.jo
+  !
+  ! Factory for DbAdapter instances and DSN resolution.
+  !
+  !   DbConfig.open(dsn)         — open a connection for the given DSN
+  !   DbConfig.resolveDsn(appHome) — resolve DB_DSN env var to a canonical DSN
+  !
+  ! Supported DSN schemes:
+  !   sqlite:///relative/path     relative to appHome
+  !   sqlite:////absolute/path    absolute path
+  !   postgresql://user:pass@host/db
+  !   postgres://user:pass@host/db   (alias for postgresql)
+//]
+
+namespace admin
+
+import harpe.ffi.os
+import harpe.util.File
+
+section DbConfig
+
+  //[ Open a connection for the given DSN and return a DbAdapter. //]
+  def open(dsn: String): DbAdapter =
+    if dsn.startsWith("sqlite:///") then
+      val sqlite3 = py.module("sqlite3")
+      val path = dsn.substring(10)
+      match py.try(sqlite3.connect(path))
+      case Err(e) => abort "DbConfig.open: cannot connect to " + dsn + ": " + e
+      case Ok(conn) => new SqliteDbAdapter(conn)
+
+    else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
+      val psycopg2 = py.module("psycopg2")
+      match py.try(psycopg2.connect(dsn))
+      case Err(e) => abort "DbConfig.open: cannot connect to PostgreSQL: " + e
+      case Ok(conn) => new PostgresDbAdapter(conn)
+
+    else
+      abort "DbConfig.open: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + dsn
+
+  //[ Read DB_DSN from the environment and return a canonical DSN string.
+    ! For SQLite, resolves relative paths against appHome and returns sqlite:///abs/path.
+    ! For other schemes, returns the DSN as-is.
+  //]
+  def resolveDsn(appHome: String): String =
+    val raw = os.getenv("DB_DSN", "sqlite:///data/local.db")
+    if raw.startsWith("sqlite:///") then
+      val rel = raw.substring(10)
+      val absPath =
+        if rel.startsWith("/") then rel
+        else
+          val dir = os.path.join(appHome, os.path.dirname(rel))
+          if !os.path.isdir(dir) then File.ensureDir(dir)
+          os.path.join(appHome, rel)
+      "sqlite:///" + absPath
+    else
+      raw
+end

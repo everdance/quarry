@@ -1,0 +1,9 @@
+/Users/xiaoleiliu/.jo/compilers/0.13.2/bin/jo
+compile
+--sast
+/Users/xiaoleiliu/Code/github/typescope/smart-admin/sandbox/.build/guest/jo-0.13/sast
+--source-root
+/Users/xiaoleiliu/Code/github/typescope/smart-admin/sandbox
+/Users/xiaoleiliu/Code/github/typescope/smart-admin/sandbox/Task.jo
+--lib
+/Users/xiaoleiliu/Code/github/typescope/smart-admin/sandbox/.build/api/jo-0.13/sast

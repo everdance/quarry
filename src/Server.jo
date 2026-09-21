@@ -20,7 +20,7 @@
   !   Unknown or missing tokens get a 401.
   !
   !   SQL privilege scoping
-  !     Each session's runCode tool receives HARPE_DB_PATH, HARPE_SQL_READ, and
+  !     Each session's runCode tool receives HARPE_DB_DSN, HARPE_SQL_READ, and
   !     HARPE_SQL_WRITE env vars derived from the authenticated user's row in
   !     table_privileges. The sandbox runtime reads these and constructs a
   !     SqlCapImpl scoped to exactly those tables.
@@ -107,7 +107,7 @@ section SendFileTool
 
 // ── ChatServer ────────────────────────────────────────────────────────────────
 
-class ChatServer(brain: Model, name: String, home: String, dbPath: String)
+class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
   private val registry     = py.dict()
   private val registryLock = threading.Lock()
   private val runTool: RunCodeTool =
@@ -131,12 +131,12 @@ class ChatServer(brain: Model, name: String, home: String, dbPath: String)
     case Http.Post("/api/logout")             => handleLogout()
 
     // Admin endpoints — require role = 'admin'
-    case Http.Get("/admin/users")             => withAdmin(u => AdminApi.listUsers(dbPath))
-    case Http.Post("/admin/users")            => withAdminPost(u => AdminApi.createUser(dbPath))
-    case Http.Post("/admin/users/delete")     => withAdminPost(u => AdminApi.deleteUser(dbPath))
+    case Http.Get("/admin/users")             => withAdmin(u => AdminApi.listUsers(dbDsn))
+    case Http.Post("/admin/users")            => withAdminPost(u => AdminApi.createUser(dbDsn))
+    case Http.Post("/admin/users/delete")     => withAdminPost(u => AdminApi.deleteUser(dbDsn))
     case Http.Get("/admin/tables")            => withAdmin(u => AdminApi.listTables())
-    case Http.Get("/admin/privileges")        => withAdmin(u => AdminApi.getPrivileges(dbPath))
-    case Http.Post("/admin/privileges")       => withAdminPost(u => AdminApi.setPrivileges(dbPath))
+    case Http.Get("/admin/privileges")        => withAdmin(u => AdminApi.getPrivileges(dbDsn))
+    case Http.Post("/admin/privileges")       => withAdminPost(u => AdminApi.setPrivileges(dbDsn))
 
     // Protected endpoints — require valid token
     case Http.Get("/api/info")                => withAuth(u => Http.respondJson(py.dict("name" ~ name, "user" ~ u.username)))
@@ -218,7 +218,7 @@ class ChatServer(brain: Model, name: String, home: String, dbPath: String)
     if username == "" || password == "" then
       Http.respond("400 Bad Request", "application/json", "{\"error\":\"username and password required\"}")
     else
-      match Auth.login(username, password, dbPath)
+      match Auth.login(username, password, dbDsn)
       case None =>
         Http.respond("401 Unauthorized", "application/json", "{\"error\":\"invalid credentials\"}")
       case Some(token) =>
@@ -361,7 +361,7 @@ class ChatServer(brain: Model, name: String, home: String, dbPath: String)
 
   //[ Environment variables handed to every guest program for this user.
     !
-    ! HARPE_DB_PATH       — absolute path to the target DB (read-only from guest POV)
+    ! HARPE_DB_DSN        — canonical DSN for the target DB (sqlite:/// or postgresql://)
     ! HARPE_SQL_READ      — comma-separated tables the user may SELECT
     ! HARPE_SQL_WRITE     — comma-separated tables the user may INSERT/UPDATE
     !
@@ -370,9 +370,9 @@ class ChatServer(brain: Model, name: String, home: String, dbPath: String)
   //]
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     Map(
-      "HARPE_DATA_DIR" ~ dataDir,
-      "HARPE_DB_PATH"  ~ dbPath,
-      "HARPE_SQL_READ" ~ user.readTables.join(","),
+      "HARPE_DATA_DIR"  ~ dataDir,
+      "HARPE_DB_DSN"    ~ dbDsn,
+      "HARPE_SQL_READ"  ~ user.readTables.join(","),
       "HARPE_SQL_WRITE" ~ user.writeTables.join(","))
 
   private def createSession(user: UserAuth): Session receives appHome =

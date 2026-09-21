@@ -18,22 +18,19 @@ import harpe.Http.request
 
 section AdminApi
 
-  def listUsers(dbPath: String): py.List receives request =
-    val sqlite3 = py.module("sqlite3")
-    match py.try(sqlite3.connect(dbPath))
-    case Err(_) => Http.respond("500 Internal Server Error", "application/json", "{\"error\":\"db error\"}")
-    case Ok(conn) =>
-      val cur = conn.execute("SELECT id, username, role FROM _sa_users ORDER BY username")
-      val arr = py.list()
-      for row in py.iter(cur.fetchall()) do
-        arr.append(py.dict:
-          "id"       ~ row.getitem(0).asInt
-          "username" ~ row.getitem(1).asString
-          "role"     ~ row.getitem(2).asString)
-      conn.close()
-      Http.respondJson(py.dict("users" ~ arr))
+  def listUsers(dbDsn: String): py.List receives request =
+    val db = DbConfig.open(dbDsn)
+    val result = db.query("SELECT id, username, role FROM _sa_users ORDER BY username", py.list())
+    val arr = py.list()
+    for row in py.iter(result.rows) do
+      arr.append(py.dict:
+        "id"       ~ row.getitem(0).asInt
+        "username" ~ row.getitem(1).asString
+        "role"     ~ row.getitem(2).asString)
+    db.close()
+    Http.respondJson(py.dict("users" ~ arr))
 
-  def createUser(dbPath: String): py.List receives request =
+  def createUser(dbDsn: String): py.List receives request =
     val body     = Http.readJson()
     val username = body.get("username", "").asString.trim
     val password = body.get("password", "").asString
@@ -44,45 +41,44 @@ section AdminApi
     else if role != "viewer" && role != "editor" && role != "admin" then
       Http.respond("400 Bad Request", "application/json", "{\"error\":\"role must be viewer, editor, or admin\"}")
     else
-      val sqlite3 = py.module("sqlite3")
-      match py.try(sqlite3.connect(dbPath))
-      case Err(_) => Http.respond("500 Internal Server Error", "application/json", "{\"error\":\"db error\"}")
-      case Ok(conn) =>
-        val hash = Auth.hashPassword(password)
-        match py.try(conn.execute(
-          "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, ?)",
-          pyArgs3(username, hash, role)))
-        case Err(_) =>
-          conn.close()
-          Http.respond("409 Conflict", "application/json", "{\"error\":\"username already exists\"}")
-        case Ok(_) =>
-          conn.commit()
-          val userId = conn.execute("SELECT last_insert_rowid()").fetchone().getitem(0).asInt
-          conn.close()
-          Privilege.grantAllRead(userId, dbPath)
-          Http.respondJson(py.dict("id" ~ userId, "username" ~ username, "role" ~ role))
+      val db   = DbConfig.open(dbDsn)
+      val hash = Auth.hashPassword(password)
+      val args = py.list()
+      args.append(username)
+      args.append(hash)
+      args.append(role)
+      match py.try(db.exec(
+        "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, ?)", args))
+      case Err(_) =>
+        db.close()
+        Http.respond("409 Conflict", "application/json", "{\"error\":\"username already exists\"}")
+      case Ok(_) =>
+        db.commit()
+        val userId = db.lastId()
+        db.close()
+        Privilege.grantAllRead(userId, dbDsn)
+        Http.respondJson(py.dict("id" ~ userId, "username" ~ username, "role" ~ role))
 
-  def deleteUser(dbPath: String): py.List receives request =
+  def deleteUser(dbDsn: String): py.List receives request =
     val body   = Http.readJson()
     val userId = body.get("id", 0).asInt
     if userId == 0 then
       Http.respond("400 Bad Request", "application/json", "{\"error\":\"id required\"}")
     else
-      val sqlite3 = py.module("sqlite3")
-      match py.try(sqlite3.connect(dbPath))
-      case Err(_) => Http.respond("500 Internal Server Error", "application/json", "{\"error\":\"db error\"}")
-      case Ok(conn) =>
-        conn.execute("DELETE FROM _sa_users WHERE id = ?", pyArgs1(userId))
-        conn.commit()
-        conn.close()
-        Http.respondJson(py.dict("ok" ~ true))
+      val db   = DbConfig.open(dbDsn)
+      val args = py.list()
+      args.append(userId)
+      db.exec("DELETE FROM _sa_users WHERE id = ?", args)
+      db.commit()
+      db.close()
+      Http.respondJson(py.dict("ok" ~ true))
 
   def listTables(): py.List receives request =
     val arr = py.list()
     for t in SchemaLoader.businessTables() do arr.append(t)
     Http.respondJson(py.dict("tables" ~ arr))
 
-  def getPrivileges(dbPath: String): py.List receives request =
+  def getPrivileges(dbDsn: String): py.List receives request =
     val userId = Http.queryParam("user").trim
     if userId == "" then
       Http.respond("400 Bad Request", "application/json", "{\"error\":\"user query param required\"}")
@@ -90,30 +86,16 @@ section AdminApi
       match Int.parse(userId)
       case None => Http.respond("400 Bad Request", "application/json", "{\"error\":\"invalid user id\"}")
       case Some(id) =>
-        val rows = Privilege.forUser(id, dbPath)
+        val rows = Privilege.forUser(id, dbDsn)
         Http.respondJson(py.dict("user_id" ~ id, "privileges" ~ rows))
 
-  def setPrivileges(dbPath: String): py.List receives request =
+  def setPrivileges(dbDsn: String): py.List receives request =
     val body   = Http.readJson()
     val userId = body.get("user_id", 0).asInt
     val rows   = body.get("privileges", py.list()).cast[py.List]
     if userId == 0 then
       Http.respond("400 Bad Request", "application/json", "{\"error\":\"user_id required\"}")
     else
-      Privilege.setPrivileges(userId, dbPath, rows)
+      Privilege.setPrivileges(userId, dbDsn, rows)
       Http.respondJson(py.dict("ok" ~ true))
-
-  // ── private ──────────────────────────────────────────────────────────────
-
-  private def pyArgs1(a: py.Dynamic): py.Dynamic =
-    val l = py.list()
-    l.append(a)
-    l
-
-  private def pyArgs3(a: py.Dynamic, b: py.Dynamic, c: py.Dynamic): py.Dynamic =
-    val l = py.list()
-    l.append(a)
-    l.append(b)
-    l.append(c)
-    l
 end

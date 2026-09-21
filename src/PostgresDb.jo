@@ -1,0 +1,132 @@
+//[ PostgresDbAdapter.jo
+  !
+  ! PostgreSQL implementation of DbAdapter via psycopg2.
+  ! Obtain via DbConfig.open("postgresql://user:pass@host/dbname").
+  !
+  ! Placeholder translation: ? in caller SQL → %s for psycopg2.
+  ! tables()      — queries information_schema (public schema only, excludes _sa_*)
+  ! tableSchema() — reconstructs CREATE TABLE DDL from information_schema
+  ! script()      — splits on ";", executes each statement, then commits
+  ! lastId()      — SELECT lastval() (valid after INSERT into a serial/sequence column)
+//]
+
+namespace admin
+
+class PostgresDbAdapter(conn: py.Dynamic)
+  view DbAdapter
+
+  def query(sql: String, params: py.List): QueryResult =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    val desc = cur.description
+    var cols: List[String] = []
+    var rows = py.list()
+    if desc.asBool then
+      for colDesc in py.iter(desc) do
+        cols = cols + colDesc.getitem(0).asString
+      rows = cur.fetchall()
+    new QueryResult(cols, rows)
+
+  def exec(sql: String, params: py.List): Int =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    cur.rowcount.asInt
+
+  def script(ddl: String): Unit =
+    val cur = conn.cursor()
+    val builtins = py.module("builtins")
+    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
+      val stmt = builtins.str(rawStmt).strip().asString
+      if stmt != "" then cur.execute(stmt)
+    conn.commit()
+
+  def commit(): Unit =
+    conn.commit()
+
+  def lastId(): Int =
+    val cur = conn.cursor()
+    cur.execute("SELECT lastval()")
+    cur.fetchone().getitem(0).asInt
+
+  def tables(): List[String] =
+    val cur = conn.cursor()
+    cur.execute("""
+      SELECT table_name
+      FROM information_schema.tables
+      WHERE table_schema = 'public'
+        AND table_type = 'BASE TABLE'
+        AND table_name NOT LIKE '_sa_%'
+      ORDER BY table_name
+    """)
+    var result: List[String] = []
+    for row in py.iter(cur.fetchall()) do
+      result = result + row.getitem(0).asString
+    result
+
+  def tableSchema(name: String): String =
+    // Fetch column definitions
+    val colCur = conn.cursor()
+    val colArgs = py.list()
+    colArgs.append(name)
+    colArgs.append("public")
+    colCur.execute("""
+      SELECT column_name, data_type, character_maximum_length,
+             is_nullable, column_default
+      FROM information_schema.columns
+      WHERE table_name = %s AND table_schema = %s
+      ORDER BY ordinal_position
+    """, colArgs)
+    val colRows = colCur.fetchall()
+    if !colRows.asBool || colRows.len().asInt == 0 then ""
+    else
+      // Fetch primary key columns
+      val pkCur = conn.cursor()
+      val pkArgs = py.list()
+      pkArgs.append(name)
+      pkArgs.append("public")
+      pkCur.execute("""
+        SELECT kcu.column_name
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+          ON tc.constraint_name = kcu.constraint_name
+         AND tc.table_schema    = kcu.table_schema
+        WHERE tc.constraint_type = 'PRIMARY KEY'
+          AND tc.table_name   = %s
+          AND tc.table_schema = %s
+      """, pkArgs)
+      var pkCols: List[String] = []
+      for pkRow in py.iter(pkCur.fetchall()) do
+        pkCols = pkCols + pkRow.getitem(0).asString
+
+      // Build DDL string
+      var lines: List[String] = []
+      for row in py.iter(colRows) do
+        val colName    = row.getitem(0).asString
+        val dataType   = row.getitem(1).asString
+        val charLen    = row.getitem(2)
+        val isNullable = row.getitem(3).asString
+        val colDefault = row.getitem(4)
+
+        var colType = dataType
+        if charLen.asBool then colType = colType + "(" + charLen.asString + ")"
+
+        var colDef = "  " + colName + " " + colType
+        if pkCols.contains(colName) then colDef = colDef + " PRIMARY KEY"
+        if isNullable == "NO" && !pkCols.contains(colName) then colDef = colDef + " NOT NULL"
+        if colDefault.asBool then colDef = colDef + " DEFAULT " + colDefault.asString
+
+        lines = lines + colDef
+
+      "CREATE TABLE " + name + " (\n" + lines.join(",\n") + "\n)"
+
+  def primaryKeyType(): String = "BIGSERIAL PRIMARY KEY"
+
+  def close(): Unit =
+    conn.close()
+
+  // ── private ────────────────────────────────────────────────────────────────
+
+  //[ Translate ? placeholders to %s for psycopg2. //]
+  private def translatePlaceholders(sql: String): String =
+    sql.replace("?", "%s")
+end

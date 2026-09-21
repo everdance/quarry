@@ -5,7 +5,6 @@
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   println "Accessible tables: " + sql.allowedTables().join(", ")
@@ -16,7 +15,6 @@ def runTask(): Unit receives IO.stdout, sql =
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val result = sql.query("""
@@ -36,7 +34,6 @@ def runTask(): Unit receives IO.stdout, sql =
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val result = sql.query("""
@@ -62,7 +59,6 @@ def runTask(): Unit receives IO.stdout, sql =
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val result = sql.query("""
@@ -89,7 +85,6 @@ def runTask(): Unit receives IO.stdout, sql =
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val threshold = 20
@@ -112,7 +107,6 @@ def runTask(): Unit receives IO.stdout, sql =
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val result = sql.mutate("""
@@ -131,7 +125,6 @@ def runTask(): Unit receives IO.stdout, sql =
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   println sql.tableSchema("products")
@@ -143,7 +136,6 @@ def runTask(): Unit receives IO.stdout, sql =
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val result = sql.query("""
@@ -167,7 +159,6 @@ def runTask(): Unit receives IO.stdout, sql =
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val result = sql.query("""
@@ -187,7 +178,6 @@ def runTask(): Unit receives IO.stdout, sql =
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
-import sandbox.caps.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val result = sql.query("""
