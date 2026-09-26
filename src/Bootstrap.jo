@@ -27,7 +27,7 @@ section Bootstrap
   private def bootstrapSchema(dbDsn: String): Unit =
     val db  = DbConfig.open(dbDsn)
     val pk  = db.primaryKeyType()
-    db.script("
+    db.script("""
       CREATE TABLE IF NOT EXISTS _sa_users (
         id            " + pk + ",
         username      TEXT UNIQUE NOT NULL,
@@ -55,7 +55,7 @@ section Bootstrap
         row_count   INTEGER,
         error_text  TEXT
       );
-    ")
+    """)
     db.close()
 
   private def seedAdmin(dbDsn: String): Unit =

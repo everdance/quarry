@@ -25,17 +25,17 @@ section DbConfig
       val sqlite3 = py.module("sqlite3")
       val path = dsn.substring(10)
       match py.try(sqlite3.connect(path))
-      case Err(e) => abort "DbConfig.open: cannot connect to " + dsn + ": " + e
+      case Err(e) => abort("DbConfig.open: cannot connect to " + dsn + ": " + e.message)
       case Ok(conn) => new SqliteDbAdapter(conn)
 
     else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
       val psycopg2 = py.module("psycopg2")
       match py.try(psycopg2.connect(dsn))
-      case Err(e) => abort "DbConfig.open: cannot connect to PostgreSQL: " + e
+      case Err(e) => abort("DbConfig.open: cannot connect to PostgreSQL: " + e.message)
       case Ok(conn) => new PostgresDbAdapter(conn)
 
     else
-      abort "DbConfig.open: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + dsn
+      abort("DbConfig.open: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + dsn)
 
   //[ Read DB_DSN from the environment and return a canonical DSN string.
     ! For SQLite, resolves relative paths against appHome and returns sqlite:///abs/path.

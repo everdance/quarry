@@ -20,7 +20,7 @@ class UserAuth(
     readTables: List[String],
     writeTables: List[String])
 
-section Auth
+class Auth
   //[ In-memory registry: token (hex string) → UserAuth.
     ! Guarded by a lock because the server is multi-threaded.
   //]
@@ -125,4 +125,3 @@ section Auth
     bcrypt.hashpw(
       py.dynamic(password).encode("utf-8"),
       bcrypt.gensalt()).decode("utf-8").asString
-end

@@ -11,7 +11,7 @@
 
 namespace admin
 
-section SchemaLoader
+class SchemaLoader
   private val cache = py.dict()   // table_name → DDL string
   private var tableList: List[String] = []
 
@@ -39,4 +39,3 @@ section SchemaLoader
   def tableSchema(table: String): Option[String] =
     if cache.contains(table) then Some(cache.get(table).asString)
     else None
-end

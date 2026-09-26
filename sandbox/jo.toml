@@ -17,7 +17,7 @@ depth = 2
 
 modules = ["api"]
 packages = [
-  { name = "harpe", version = "0.9" },
+  { name = "harpe", version = "0.12" },
 ]
 
 # guest: the LLM-generated program. Sees only caps + api interfaces, no FFI.

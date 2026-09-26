@@ -13,13 +13,14 @@
 
 namespace admin
 
-import harpe.Http
-import harpe.Http.request
+import harpe.server.Http
+import harpe.server.request
 
-section AdminApi
+class AdminApi(dbDsn: String)
+  private val auth = new Auth
+  private val db = DbConfig.open(dbDsn)
 
-  def listUsers(dbDsn: String): py.List receives request =
-    val db = DbConfig.open(dbDsn)
+  def listUsers: py.List receives request =
     val result = db.query("SELECT id, username, role FROM _sa_users ORDER BY username", py.list())
     val arr = py.list()
     for row in py.iter(result.rows) do
@@ -30,8 +31,8 @@ section AdminApi
     db.close()
     Http.respondJson(py.dict("users" ~ arr))
 
-  def createUser(dbDsn: String): py.List receives request =
-    val body     = Http.readJson()
+  def createUser: py.List receives request =
+    val body     = request.json()
     val username = body.get("username", "").asString.trim
     val password = body.get("password", "").asString
     val role     = body.get("role", "viewer").asString
@@ -41,8 +42,7 @@ section AdminApi
     else if role != "viewer" && role != "editor" && role != "admin" then
       Http.respond("400 Bad Request", "application/json", "{\"error\":\"role must be viewer, editor, or admin\"}")
     else
-      val db   = DbConfig.open(dbDsn)
-      val hash = Auth.hashPassword(password)
+      val hash = auth.hashPassword(password)
       val args = py.list()
       args.append(username)
       args.append(hash)
@@ -50,35 +50,31 @@ section AdminApi
       match py.try(db.exec(
         "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, ?)", args))
       case Err(_) =>
-        db.close()
         Http.respond("409 Conflict", "application/json", "{\"error\":\"username already exists\"}")
       case Ok(_) =>
         db.commit()
         val userId = db.lastId()
-        db.close()
         Privilege.grantAllRead(userId, dbDsn)
         Http.respondJson(py.dict("id" ~ userId, "username" ~ username, "role" ~ role))
 
-  def deleteUser(dbDsn: String): py.List receives request =
+  def deleteUser: py.List receives request =
     val body   = Http.readJson()
     val userId = body.get("id", 0).asInt
     if userId == 0 then
       Http.respond("400 Bad Request", "application/json", "{\"error\":\"id required\"}")
     else
-      val db   = DbConfig.open(dbDsn)
       val args = py.list()
       args.append(userId)
       db.exec("DELETE FROM _sa_users WHERE id = ?", args)
       db.commit()
-      db.close()
       Http.respondJson(py.dict("ok" ~ true))
 
-  def listTables(): py.List receives request =
+  def listTables: py.List receives request =
     val arr = py.list()
     for t in SchemaLoader.businessTables() do arr.append(t)
     Http.respondJson(py.dict("tables" ~ arr))
 
-  def getPrivileges(dbDsn: String): py.List receives request =
+  def getPrivileges: py.List receives request =
     val userId = Http.queryParam("user").trim
     if userId == "" then
       Http.respond("400 Bad Request", "application/json", "{\"error\":\"user query param required\"}")
@@ -89,7 +85,7 @@ section AdminApi
         val rows = Privilege.forUser(id, dbDsn)
         Http.respondJson(py.dict("user_id" ~ id, "privileges" ~ rows))
 
-  def setPrivileges(dbDsn: String): py.List receives request =
+  def setPrivileges: py.List receives request =
     val body   = Http.readJson()
     val userId = body.get("user_id", 0).asInt
     val rows   = body.get("privileges", py.list()).cast[py.List]
@@ -98,4 +94,3 @@ section AdminApi
     else
       Privilege.setPrivileges(userId, dbDsn, rows)
       Http.respondJson(py.dict("ok" ~ true))
-end

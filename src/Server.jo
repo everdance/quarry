@@ -32,9 +32,14 @@
   !     GET  /api/sessions       persisted sessions
   !     DELETE /api/session      remove idle session
   !     GET  /api/history        one session's messages
-  !     GET  /api/subscribe      live turn events
-  !     POST /api/message        run one turn (streaming NDJSON)
+  !     GET  /api/subscribe      live turn events (buffered — arrives when turn ends)
+  !     POST /api/message        run one turn (buffered NDJSON)
   !     POST /api/stop           cancel a turn
+  !
+  !   Note on streaming: the harpe 0.13 server returns typed `Response` values and
+  !   does not expose a streaming write handle. /api/message and /api/subscribe
+  !   buffer all NDJSON events and return them in one response when the turn ends.
+  !
 //]
 
 namespace admin
@@ -63,9 +68,12 @@ import harpe.Tool
 import harpe.Handler
 import harpe.Toolset
 import harpe.Tool.ToolInput
-import harpe.Http
-import harpe.Http.request
-import harpe.Transcript
+import harpe.server.Http
+import harpe.server.Http.Status
+import harpe.server.Http.Mime
+import harpe.server.request
+import harpe.server.Request
+import harpe.server.Response
 import harpe.transcript.Journal
 import harpe.TurnData
 import harpe.logging.Value
@@ -110,134 +118,134 @@ section SendFileTool
 class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
   private val registry     = py.dict()
   private val registryLock = threading.Lock()
+  private val admin = new AdminApi(dbDsn)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
-  def route(): py.List receives request =
+  def route(): Response receives request =
     with appHome = home in dispatch()
 
-  private def dispatch(): py.List receives request, appHome =
+  private def dispatch(): Response receives request, appHome =
     match request
     // Public pages — no auth required (JS checks auth on load)
-    case Http.Get("/")                        => page()
-    case Http.Get(Http.Segments ["c", _])     => page()
-    case Http.Get("/login")                   => page()
-    case Http.Get("/app.css")                 => staticAsset("app.css")
-    case Http.Get("/app.js")                  => staticAsset("app.js")
+    case Request.Get("/")                              => page()
+    case Request.Get(path) if path.startsWith("/c/")  => page()
+    case Request.Get("/login")                         => page()
+    case Request.Get("/app.css")                       => staticAsset("app.css")
+    case Request.Get("/app.js")                        => staticAsset("app.js")
 
     // Auth endpoints — no token required
-    case Http.Get("/api/auth")                => handleAuth()
-    case Http.Post("/api/login")              => handleLogin()
-    case Http.Post("/api/logout")             => handleLogout()
+    case Request.Get("/api/auth")                      => handleAuth()
+    case Request.Post("/api/login")                    => handleLogin()
+    case Request.Post("/api/logout")                   => handleLogout()
 
     // Admin endpoints — require role = 'admin'
-    case Http.Get("/admin/users")             => withAdmin(u => AdminApi.listUsers(dbDsn))
-    case Http.Post("/admin/users")            => withAdminPost(u => AdminApi.createUser(dbDsn))
-    case Http.Post("/admin/users/delete")     => withAdminPost(u => AdminApi.deleteUser(dbDsn))
-    case Http.Get("/admin/tables")            => withAdmin(u => AdminApi.listTables())
-    case Http.Get("/admin/privileges")        => withAdmin(u => AdminApi.getPrivileges(dbDsn))
-    case Http.Post("/admin/privileges")       => withAdminPost(u => AdminApi.setPrivileges(dbDsn))
+    case Request.Get("/admin/users")                   => withAdmin(u => admin.listUsers(dbDsn))
+    case Request.Post("/admin/users")                  => withAdminPost(u => admin.createUser(dbDsn))
+    case Request.Post("/admin/users/delete")           => withAdminPost(u => admin.deleteUser(dbDsn))
+    case Request.Get("/admin/tables")                  => withAdmin(u => admin.listTables())
+    case Request.Get("/admin/privileges")              => withAdmin(u => admin.getPrivileges(dbDsn))
+    case Request.Post("/admin/privileges")             => withAdminPost(u => admin.setPrivileges(dbDsn))
 
     // Protected endpoints — require valid token
-    case Http.Get("/api/info")                => withAuth(u => Http.respondJson(py.dict("name" ~ name, "user" ~ u.username)))
-    case Http.Get("/api/sessions")            => withAuth(u => handleSessions())
-    case Http.Get("/api/history")             => withAuth(u => handleHistory())
-    case Http.Get("/api/subscribe")           => withAuth(u => handleSubscribe())
-    case Http.Get("/api/file")                => withAuth(u => handleFile())
+    case Request.Get("/api/info")                      => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
+    case Request.Get("/api/sessions")                  => withAuth(u => handleSessions())
+    case Request.Get("/api/history")                   => withAuth(u => handleHistory())
+    case Request.Get("/api/subscribe")                 => withAuth(u => handleSubscribe())
+    case Request.Get("/api/file")                      => withAuth(u => handleFile())
 
-    case Http.Post("/api/message")            => withAuthPost(u => handleMessage(u))
-    case Http.Post("/api/stop")               => withAuthPost(u => handleStop())
-    case Http.Post("/api/approval")           => withAuthPost(u => handleApproval())
+    case Request.Post("/api/message")                  => withAuthPost(u => handleMessage(u))
+    case Request.Post("/api/stop")                     => withAuthPost(u => handleStop())
+    case Request.Post("/api/approval")                 => withAuthPost(u => handleApproval())
 
-    case asked if asked.method is Http.Verb.Delete && asked.path == "/api/session" =>
-      withAuth(u => handleDeleteSession())
+    case Request.Delete("/api/session")                => withAuth(u => handleDeleteSession())
 
-    case _ => Http.respond("404 Not Found", "text/plain; charset=utf-8", "not found")
+    case _ => Response.notFound()
 
   // ── auth helpers ──────────────────────────────────────────────────────────
 
   //[ Read the auth token from the `token` query parameter. //]
   private def tokenFromQuery(): String =
-    Http.queryParam("token")
+    request.query("token").getOrElse("")
 
   //[ Wrap a GET handler: validate token or respond 401. //]
-  private def withAuth(handler: UserAuth => py.List): py.List receives request, appHome =
+  private def withAuth(handler: UserAuth => Response): Response receives request, appHome =
     val token = tokenFromQuery()
     match Auth.verify(token)
-    case None       => Http.respond("401 Unauthorized", "application/json", "{\"error\":\"not authenticated\"}")
+    case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) => handler(user)
 
-  //[ Wrap a POST handler: validate token from body or query param. //]
-  private def withAuthPost(handler: UserAuth => py.List): py.List receives request, appHome =
+  //[ Wrap a POST handler: validate token from query param. //]
+  private def withAuthPost(handler: UserAuth => Response): Response receives request, appHome =
     val token = tokenFromQuery()
     match Auth.verify(token)
-    case None       => Http.respond("401 Unauthorized", "application/json", "{\"error\":\"not authenticated\"}")
+    case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) => handler(user)
 
   //[ Wrap a GET handler: require role = 'admin'. //]
-  private def withAdmin(handler: UserAuth => py.List): py.List receives request, appHome =
+  private def withAdmin(handler: UserAuth => Response): Response receives request, appHome =
     val token = tokenFromQuery()
     match Auth.verify(token)
-    case None       => Http.respond("401 Unauthorized", "application/json", "{\"error\":\"not authenticated\"}")
+    case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) =>
       if user.role != "admin" then
-        Http.respond("403 Forbidden", "application/json", "{\"error\":\"admin access required\"}")
+        Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"admin access required\"}")
       else handler(user)
 
   //[ Wrap a POST handler: require role = 'admin'. //]
-  private def withAdminPost(handler: UserAuth => py.List): py.List receives request, appHome =
+  private def withAdminPost(handler: UserAuth => Response): Response receives request, appHome =
     val token = tokenFromQuery()
     match Auth.verify(token)
-    case None       => Http.respond("401 Unauthorized", "application/json", "{\"error\":\"not authenticated\"}")
+    case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) =>
       if user.role != "admin" then
-        Http.respond("403 Forbidden", "application/json", "{\"error\":\"admin access required\"}")
+        Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"admin access required\"}")
       else handler(user)
 
   // ── auth routes ──────────────────────────────────────────────────────────
 
-  private def handleAuth(): py.List receives request, appHome =
+  private def handleAuth(): Response receives request, appHome =
     val token = tokenFromQuery()
     match Auth.verify(token)
     case None =>
-      Http.respondJson(py.dict("authenticated" ~ false))
+      Response.json(py.dict("authenticated" ~ false))
     case Some(user) =>
       val tableArr = py.list()
       for t in user.allowedTables() do tableArr.append(t)
-      Http.respondJson: py.dict:
+      Response.json: py.dict:
         "authenticated"  ~ true
         "username"       ~ user.username
         "role"           ~ user.role
         "allowedTables"  ~ tableArr
 
-  private def handleLogin(): py.List receives request, appHome =
-    val body     = Http.readJson()
+  private def handleLogin(): Response receives request, appHome =
+    val body     = request.json().getOrElse(py.dict())
     val username = body.get("username", "").asString.trim
     val password = body.get("password", "").asString
 
     if username == "" || password == "" then
-      Http.respond("400 Bad Request", "application/json", "{\"error\":\"username and password required\"}")
+      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"username and password required\"}")
     else
       match Auth.login(username, password, dbDsn)
       case None =>
-        Http.respond("401 Unauthorized", "application/json", "{\"error\":\"invalid credentials\"}")
+        Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"invalid credentials\"}")
       case Some(token) =>
         match Auth.verify(token)
-        case None => Http.respond("500 Internal Server Error", "application/json", "{\"error\":\"auth error\"}")
+        case None => Response.complete(Status.ServerError, Mime.Json, "{\"error\":\"auth error\"}")
         case Some(user) =>
           val tableArr = py.list()
           for t in user.allowedTables() do tableArr.append(t)
-          Http.respondJson: py.dict:
+          Response.json: py.dict:
             "token"         ~ token
             "username"      ~ user.username
             "role"          ~ user.role
             "allowedTables" ~ tableArr
 
-  private def handleLogout(): py.List receives request, appHome =
-    val body  = Http.readJson()
+  private def handleLogout(): Response receives request, appHome =
+    val body  = request.json().getOrElse(py.dict())
     val token = body.get("token", "").asString
     Auth.logout(token)
-    Http.respondJson(py.dict("ok" ~ true))
+    Response.json(py.dict("ok" ~ true))
 
   // ── page & static assets ─────────────────────────────────────────────────
 
@@ -246,38 +254,32 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
 
   private val csp = "default-src 'self'; style-src 'self' 'unsafe-inline'"
 
-  private def page(): py.List receives request, appHome =
-    val headers = py.list:
-      py.tuple("Content-Type", "text/html; charset=utf-8")
-      py.tuple("Content-Security-Policy", csp)
-    Http.respondBytes: "200 OK", headers, File.readBytes(indexPath())
+  private def page(): Response receives request, appHome =
+    val headers = [Http.Header("Content-Security-Policy", csp)]
+    Response.html(File.read(indexPath()), headers)
 
-  private def staticAsset(asset: String): py.List receives request, appHome =
-    val name = sanitizeName(asset)
-    val p    = os.path.join(appHome, "assets", name)
-    if name == "" || !os.path.isfile(p) then
-      Http.respond("404 Not Found", "text/plain", "not found")
-    else
-      val ctype = if name.endsWith(".css") then "text/css"
-                  else if name.endsWith(".js") then "application/javascript"
-                  else "text/plain"
-      val headers = py.list:
-        py.tuple("Content-Type", ctype + "; charset=utf-8")
-        py.tuple("Content-Security-Policy", csp)
-      Http.respondBytes: "200 OK", headers, File.readBytes(p)
+  private def staticAsset(asset: String): Response receives request, appHome =
+    val assetsDir = os.path.join(appHome, "assets")
+    val headers   = [Http.Header("Content-Security-Policy", csp)]
+    Response.static(assetsDir, asset, headers)
 
   // ── message / turn ───────────────────────────────────────────────────────
 
-  private def handleMessage(user: UserAuth): py.List receives request, appHome =
-    val body       = Http.readJson()
-    val text       = body.get("text", "").asString
-    val reqId      = body.get("session", "").asString
+  //[ Buffer all NDJSON events for one turn, then return them as one response.
+    !
+    ! harpe 0.13's Response is a complete value — no streaming write handle.
+    ! The client receives the full NDJSON body when the turn finishes.
+  //]
+  private def handleMessage(user: UserAuth): Response receives request, appHome =
+    val body        = request.json().getOrElse(py.dict())
+    val text        = body.get("text", "").asString
+    val reqId       = body.get("session", "").asString
     val requestedId = sanitizeName(reqId)
     val attachmentItems = body.get("attachments", py.list()).cast[py.List]
 
-    val write = Http.beginStream("application/x-ndjson")
+    val chunks = py.list()
     val sink: Sink = (obj: py.Dict) =>
-      py.call(write, py.dynamic(json.dumps(obj) + "\n").encode())
+      chunks.append(py.dynamic(json.dumps(obj) + "\n"))
 
     if reqId != "" && requestedId != reqId then
       sink(py.dict("type" ~ "error", "detail" ~ "invalid session"))
@@ -291,24 +293,25 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
       if minted then sink(py.dict("type" ~ "session", "id" ~ session.id))
 
       val attachments = parseAttachments(attachmentItems, Session.dataDir(session.id))
-      val request     = Journal.payload("text" ~ text, "files" ~ uploadedFiles(attachments))
+      val turnReq     = Journal.payload("text" ~ text, "files" ~ uploadedFiles(attachments))
       val prompt      = Model.userContent(text, attachments)
-      session.runTurn(request, prompt, sink)
+      session.runTurn(turnReq, prompt, sink)
 
-    py.list()
+    val ndjson = py.dynamic("").join(chunks).asString
+    Response.complete(Status.Success, Mime.Ndjson, ndjson)
 
-  private def handleStop(): py.List receives request =
-    val body = Http.readJson()
+  private def handleStop(): Response receives request =
+    val body = request.json().getOrElse(py.dict())
     val id   = body.get("session", "").asString
 
     registryLock.acquire()
     if registry.contains(id) then registry.get(id).cast[Session].requestStop()
     registryLock.release()
 
-    Http.respondJson(py.dict("ok" ~ true))
+    Response.json(py.dict("ok" ~ true))
 
-  private def handleApproval(): py.List receives request =
-    val body       = Http.readJson()
+  private def handleApproval(): Response receives request =
+    val body       = request.json().getOrElse(py.dict())
     val sessionId  = sanitizeName(body.get("session", "").asString)
     val approvalId = body.get("id", "").asString
     val decision   = body.get("decision", "").asString
@@ -318,20 +321,26 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
       case Some(session) => session.decideApproval(approvalId, decision)
       case None          => false
 
-    Http.respondJson(py.dict("ok" ~ accepted))
+    Response.json(py.dict("ok" ~ accepted))
 
-  private def handleSubscribe(): py.List receives request =
-    match residentSession(Http.queryParam("session"))
+  //[ Buffer events from an in-progress turn, returning them when the turn ends.
+    !
+    ! Waits for the session's idle event, then returns everything the sink
+    ! collected. An empty body means the session was not active.
+  //]
+  private def handleSubscribe(): Response receives request =
+    match residentSession(request.query("session").getOrElse(""))
     case Some(session) if session.state is Active(_) =>
-      val write = Http.beginStream("application/x-ndjson")
+      val chunks = py.list()
       val sink: Sink = (obj: py.Dict) =>
-        py.call(write, py.dynamic(json.dumps(obj) + "\n").encode())
+        chunks.append(py.dynamic(json.dumps(obj) + "\n"))
       val subId = session.addSink(sink)
       val _ = session.idle.wait()
       session.removeSink(subId)
-      py.list()
+      val ndjson = py.dynamic("").join(chunks).asString
+      Response.complete(Status.Success, Mime.Ndjson, ndjson)
     case _ =>
-      Http.respond("200 OK", "application/x-ndjson", "")
+      Response.complete(Status.Success, Mime.Ndjson, "")
 
   // ── sessions ─────────────────────────────────────────────────────────────
 
@@ -425,19 +434,19 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
 
   // ── history & sessions listing ────────────────────────────────────────────
 
-  private def handleSessions(): py.List receives request, appHome =
+  private def handleSessions(): Response receives request, appHome =
     val arr = py.list()
     for m in Session.listSessions() do
       arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time))
-    Http.respondJson(py.dict("sessions" ~ arr))
+    Response.json(py.dict("sessions" ~ arr))
 
-  private def handleDeleteSession(): py.List receives request, appHome =
-    val body      = Http.readJson()
+  private def handleDeleteSession(): Response receives request, appHome =
+    val body      = request.json().getOrElse(py.dict())
     val requested = body.get("session", "").asString
     val id        = sanitizeName(requested)
 
     if id == "" || id != requested then
-      Http.respond("400 Bad Request", "application/json", "{\"ok\":false,\"error\":\"invalid session\"}")
+      Response.complete(Status.BadRequest, Mime.Json, "{\"ok\":false,\"error\":\"invalid session\"}")
     else
       registryLock.acquire()
       val resident: Option[Session] =
@@ -450,23 +459,23 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
       registryLock.release()
 
       if active then
-        Http.respond("409 Conflict", "application/json", "{\"ok\":false,\"error\":\"stop the running turn first\"}")
+        Response.complete(Status.Conflict, Mime.Json, "{\"ok\":false,\"error\":\"stop the running turn first\"}")
       else
         match resident
         case Some(session) => session.close()
         case None          => pass
         Session.removeStored(id)
-        Http.respondJson(py.dict("ok" ~ true))
+        Response.json(py.dict("ok" ~ true))
 
-  private def handleHistory(): py.List receives request, appHome =
-    val id      = Http.queryParam("session")
+  private def handleHistory(): Response receives request, appHome =
+    val id      = request.query("session").getOrElse("")
     val dataDir = existingDataDir(id)
 
     val arr = py.list()
     for record in Session.loadRecords(id) do
       for row in py.iter(TurnView.rows(record, dataDir)) do arr.append(row)
 
-    Http.respondJson: py.dict("messages" ~ arr, "state" ~ stateToJson(residentState(id)))
+    Response.json: py.dict("messages" ~ arr, "state" ~ stateToJson(residentState(id)))
 
   private def stateToJson(state: SessionState): py.Dict =
     match state
@@ -479,20 +488,16 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
 
   // ── file serving ──────────────────────────────────────────────────────────
 
-  private def handleFile(): py.List receives request, appHome =
-    val name = sanitizeName(Http.queryParam("name"))
-    match existingDataDir(Http.queryParam("session"))
-    case None => Http.respond("404 Not Found", "text/plain", "not found")
+  private def handleFile(): Response receives request, appHome =
+    val name = sanitizeName(request.query("name").getOrElse(""))
+    match existingDataDir(request.query("session").getOrElse(""))
+    case None => Response.notFound()
     case Some(dir) =>
       val p = os.path.join(dir, name)
       if name == "" || !os.path.isfile(p) || !within(dir, p) then
-        Http.respond("404 Not Found", "text/plain", "not found")
+        Response.notFound()
       else
-        val mime = File.mimeType(name).getOrElse("application/octet-stream")
-        val headers = py.list:
-          py.tuple("Content-Type", mime)
-          py.tuple("Content-Disposition", "inline; filename=\"\{name}\"")
-        Http.respondBytes("200 OK", headers, File.readBytes(p))
+        Response.file(p)
 
   // ── helpers ───────────────────────────────────────────────────────────────
 

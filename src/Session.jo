@@ -19,9 +19,7 @@ import harpe.Toolset
 import harpe.Tool
 import harpe.Tool.ToolInput
 import harpe.Context
-import harpe.Transcript
 import harpe.transcript.Journal
-import harpe.TurnData
 import harpe.logging.JsonlLogger
 import harpe.logging.Logger
 import harpe.logging.logger
@@ -34,6 +32,7 @@ import harpe.Model.Assistant
 import harpe.Model.ToolResults
 import harpe.Model.Attachment
 import harpe.turns.TurnResult
+import harpe.turns.TurnData
 
 union SessionState = Idle | Active(request: Value)
 
@@ -209,11 +208,9 @@ section Session
         val name = nameDyn.asString
         val p    = os.path.join(dir, name)
         if os.path.isfile(p) then
-          files = files + SessionFile:
-            name
-            os.path.getsize(p)
-            File.mimeType(name).getOrElse("application/octet-stream")
-            os.path.getmtime(p)
+          files = files + SessionFile(name, os.path.getsize(p),
+            File.mimeType(name).getOrElse("application/octet-stream"),
+            os.path.getmtime(p))
       files.sortBy(f => f.modified).reverse
 
   def forSession(id: String): Logger receives appHome =
