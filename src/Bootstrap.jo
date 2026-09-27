@@ -62,27 +62,23 @@ section Bootstrap
     val db = DbConfig.open(dbDsn)
 
     val countResult = db.query("SELECT COUNT(*) FROM _sa_users", py.list())
-    val count = countResult.rows.getitem(0).getitem(0).asInt
+    val count = countResult.rows[0].getitem(0).asInt
 
     if count == 0 then
       val username = os.getenv("SA_ADMIN_USERNAME", "admin")
       val password = os.getenv("SA_ADMIN_PASSWORD", "admin")
       val hash     = Auth.hashPassword(password)
 
-      val insertArgs = py.list()
-      insertArgs.append(username)
-      insertArgs.append(hash)
-      db.exec(
+      val insertArgs = py.list(username, hash)
+      val _ = db.exec(
         "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, 'admin')",
         insertArgs)
       db.commit()
       val adminId = db.lastId()
 
       for tbl in db.tables() do
-        val privArgs = py.list()
-        privArgs.append(adminId)
-        privArgs.append(tbl)
-        db.exec(
+        val privArgs = py.list(adminId, tbl)
+        val _ = db.exec(
           "INSERT OR IGNORE INTO _sa_table_privileges (user_id, table_name, can_read, can_write) VALUES (?, ?, 1, 1)",
           privArgs)
       db.commit()

@@ -23,7 +23,7 @@ section DbConfig
   def open(dsn: String): DbAdapter =
     if dsn.startsWith("sqlite:///") then
       val sqlite3 = py.module("sqlite3")
-      val path = dsn.substring(10)
+      val path = dsn.split("///")[1]
       match py.try(sqlite3.connect(path))
       case Err(e) => abort("DbConfig.open: cannot connect to " + dsn + ": " + e.message)
       case Ok(conn) => new SqliteDbAdapter(conn)
@@ -44,7 +44,7 @@ section DbConfig
   def resolveDsn(appHome: String): String =
     val raw = os.getenv("DB_DSN", "sqlite:///data/local.db")
     if raw.startsWith("sqlite:///") then
-      val rel = raw.substring(10)
+      val rel = raw.split("///")[1]
       val absPath =
         if rel.startsWith("/") then rel
         else

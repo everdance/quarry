@@ -75,7 +75,7 @@ import harpe.server.request
 import harpe.server.Request
 import harpe.server.Response
 import harpe.transcript.Journal
-import harpe.TurnData
+import harpe.turns.TurnData
 import harpe.logging.Value
 
 // ── sendFile tool (unchanged from template) ───────────────────────────────────
@@ -118,7 +118,9 @@ section SendFileTool
 class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
   private val registry     = py.dict()
   private val registryLock = threading.Lock()
-  private val admin = new AdminApi(dbDsn)
+  // private val businessTables = (new SchemaLoader(dbDsn)).load()
+  private val admin = new AdminApi(dbDsn, List())
+  private val auth = new Auth(dbDsn)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
@@ -140,12 +142,12 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
     case Request.Post("/api/logout")                   => handleLogout()
 
     // Admin endpoints — require role = 'admin'
-    case Request.Get("/admin/users")                   => withAdmin(u => admin.listUsers(dbDsn))
-    case Request.Post("/admin/users")                  => withAdminPost(u => admin.createUser(dbDsn))
-    case Request.Post("/admin/users/delete")           => withAdminPost(u => admin.deleteUser(dbDsn))
+    case Request.Get("/admin/users")                   => withAdmin(u => admin.listUsers())
+    case Request.Post("/admin/users")                  => withAdminPost(u => admin.createUser())
+    case Request.Post("/admin/users/delete")           => withAdminPost(u => admin.deleteUser())
     case Request.Get("/admin/tables")                  => withAdmin(u => admin.listTables())
-    case Request.Get("/admin/privileges")              => withAdmin(u => admin.getPrivileges(dbDsn))
-    case Request.Post("/admin/privileges")             => withAdminPost(u => admin.setPrivileges(dbDsn))
+    case Request.Get("/admin/privileges")              => withAdmin(u => admin.getPrivileges())
+    case Request.Post("/admin/privileges")             => withAdminPost(u => admin.setPrivileges())
 
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                      => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
@@ -171,21 +173,21 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
   //[ Wrap a GET handler: validate token or respond 401. //]
   private def withAuth(handler: UserAuth => Response): Response receives request, appHome =
     val token = tokenFromQuery()
-    match Auth.verify(token)
+    match auth.verify(token)
     case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) => handler(user)
 
   //[ Wrap a POST handler: validate token from query param. //]
   private def withAuthPost(handler: UserAuth => Response): Response receives request, appHome =
     val token = tokenFromQuery()
-    match Auth.verify(token)
+    match auth.verify(token)
     case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) => handler(user)
 
   //[ Wrap a GET handler: require role = 'admin'. //]
   private def withAdmin(handler: UserAuth => Response): Response receives request, appHome =
     val token = tokenFromQuery()
-    match Auth.verify(token)
+    match auth.verify(token)
     case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) =>
       if user.role != "admin" then
@@ -195,7 +197,7 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
   //[ Wrap a POST handler: require role = 'admin'. //]
   private def withAdminPost(handler: UserAuth => Response): Response receives request, appHome =
     val token = tokenFromQuery()
-    match Auth.verify(token)
+    match auth.verify(token)
     case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) =>
       if user.role != "admin" then
@@ -206,12 +208,12 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
 
   private def handleAuth(): Response receives request, appHome =
     val token = tokenFromQuery()
-    match Auth.verify(token)
+    match auth.verify(token)
     case None =>
       Response.json(py.dict("authenticated" ~ false))
     case Some(user) =>
-      val tableArr = py.list()
-      for t in user.allowedTables() do tableArr.append(t)
+      // TODO: deduplicate
+      val tableArr = user.readTables ++ user.writeTables
       Response.json: py.dict:
         "authenticated"  ~ true
         "username"       ~ user.username
@@ -226,15 +228,14 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
     if username == "" || password == "" then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"username and password required\"}")
     else
-      match Auth.login(username, password, dbDsn)
+      match auth.login(username, password)
       case None =>
         Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"invalid credentials\"}")
       case Some(token) =>
-        match Auth.verify(token)
+        match auth.verify(token)
         case None => Response.complete(Status.ServerError, Mime.Json, "{\"error\":\"auth error\"}")
         case Some(user) =>
-          val tableArr = py.list()
-          for t in user.allowedTables() do tableArr.append(t)
+          val tableArr = user.readTables ++ user.writeTables
           Response.json: py.dict:
             "token"         ~ token
             "username"      ~ user.username
@@ -244,7 +245,7 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
   private def handleLogout(): Response receives request, appHome =
     val body  = request.json().getOrElse(py.dict())
     val token = body.get("token", "").asString
-    Auth.logout(token)
+    auth.logout(token)
     Response.json(py.dict("ok" ~ true))
 
   // ── page & static assets ─────────────────────────────────────────────────

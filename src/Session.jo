@@ -149,7 +149,6 @@ class Session(
         tools      = tools
         interact   = channel
         context    = context
-        transcript = transcript
 
     val response = Journal.payload("reply" ~ Session.reply(turn))
     val record   = Journal.TurnRecord(request, response, turn)
@@ -270,7 +269,7 @@ section Session
         if !sawFirst then
           startTime = Clock.fromRfc3339(d.get("time", "").asString)
           sawFirst  = true
-        if title == "" && d.get("category", "").asString == Journal.requestCategory then
+        if title == "" && d.get("category", "").asString == Journal.requestEvent then
           title = TurnView.requestText(Value.fromJson(d.get("data", py.dict())))
 
     new SessionMeta(id, if title == "" then "New chat" else title, startTime)

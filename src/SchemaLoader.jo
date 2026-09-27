@@ -11,14 +11,13 @@
 
 namespace admin
 
-class SchemaLoader
+class SchemaLoader(dbDsn: String)
   private val cache = py.dict()   // table_name → DDL string
   private var tableList: List[String] = []
-
   //[ Introspect the target DB and populate the in-memory cache.
     ! Excludes all _sa_* tables. Safe to call multiple times (overwrites cache).
   //]
-  def load(dbDsn: String): Unit =
+  def load(): Unit =
     val db = DbConfig.open(dbDsn)
     var names: List[String] = []
     val result = db.query(

@@ -20,12 +20,20 @@ class UserAuth(
     readTables: List[String],
     writeTables: List[String])
 
-class Auth
+private class UserRecord(
+    userId: Int,
+    hash: String,
+    role: String,
+    readTables: List[String],
+    writeTables: List[String])
+
+class Auth(db: String)
   //[ In-memory registry: token (hex string) → UserAuth.
     ! Guarded by a lock because the server is multi-threaded.
   //]
   private val registry = py.dict()
   private val lock = threading.Lock()
+  private val dbDsn = db
 
   //[ Validate a token and return the associated UserAuth, or None. //]
   def verify(token: String): Option[UserAuth] =
@@ -41,8 +49,8 @@ class Auth
   //[ Verify credentials against the database. On success, mint a token and register it.
     ! Returns the token string, or None on bad credentials.
   //]
-  def login(username: String, password: String, dbDsn: String): Option[String] =
-    match fetchUser(username, dbDsn)
+  def login(username: String, password: String): Option[String] =
+    match fetchUser(username)
     case None => None
     case Some(record) =>
       if checkPassword(password, record.hash) then
@@ -63,52 +71,38 @@ class Auth
 
   // ── private ──────────────────────────────────────────────────────────────
 
-  private class UserRecord(
-      userId: Int,
-      hash: String,
-      role: String,
-      readTables: List[String],
-      writeTables: List[String])
-
-  private def fetchUser(username: String, dbDsn: String): Option[UserRecord] =
+  private def fetchUser(username: String): Option[UserRecord] =
     val db = DbConfig.open(dbDsn)
-
-    val userArgs = py.list()
-    userArgs.append(username)
+    val userArgs = py.list(username)
     val userResult = db.query(
       "SELECT id, password_hash, role FROM _sa_users WHERE username = ?", userArgs)
 
-    if userResult.rows.asBool && userResult.rows.len().asInt == 0 then
+    if userResult.rows.size == 0 then
       db.close()
       None
     else
-      match py.try(userResult.rows.getitem(0))
-      case Err(_) =>
-        db.close()
-        None
-      case Ok(row) =>
-        val userId = row.getitem(0).asInt
-        val hash   = row.getitem(1).asString
-        val role   = row.getitem(2).asString
+      val row = userResult.rows[0]
+      val userId = row.getitem(0).asInt
+      val hash   = row.getitem(1).asString
+      val role   = row.getitem(2).asString
 
-        val privArgs = py.list()
-        privArgs.append(userId)
-        val privResult = db.query(
-          "SELECT table_name, can_read, can_write FROM _sa_table_privileges WHERE user_id = ?",
-          privArgs)
+      val privArgs = py.list(userId)
+      val privResult = db.query(
+        "SELECT table_name, can_read, can_write FROM _sa_table_privileges WHERE user_id = ?",
+        privArgs)
 
-        var readTables:  List[String] = []
-        var writeTables: List[String] = []
+      var readTables:  List[String] = []
+      var writeTables: List[String] = []
 
-        for privRow in py.iter(privResult.rows) do
-          val tableName = privRow.getitem(0).asString
-          val canRead   = privRow.getitem(1).asInt
-          val canWrite  = privRow.getitem(2).asInt
-          if canRead  == 1 then readTables  = readTables  + tableName
-          if canWrite == 1 then writeTables = writeTables + tableName
+      for privRow in py.iter(privResult.rows) do
+        val tableName = privRow.getitem(0).asString
+        val canRead   = privRow.getitem(1).asInt
+        val canWrite  = privRow.getitem(2).asInt
+        if canRead  == 1 then readTables  = readTables  + tableName
+        if canWrite == 1 then writeTables = writeTables + tableName
 
-        db.close()
-        Some(new UserRecord(userId, hash, role, readTables, writeTables))
+      db.close()
+      Some(new UserRecord(userId, hash, role, readTables, writeTables))
 
   //[ bcrypt password verification. //]
   private def checkPassword(password: String, stored: String): Bool =
@@ -119,9 +113,11 @@ class Auth
     case Err(_) => false
     case Ok(r)  => r.asBool
 
+section Auth
   //[ Hash a plaintext password with bcrypt for storage. //]
   def hashPassword(password: String): String =
     val bcrypt = py.module("bcrypt")
     bcrypt.hashpw(
       py.dynamic(password).encode("utf-8"),
       bcrypt.gensalt()).decode("utf-8").asString
+end

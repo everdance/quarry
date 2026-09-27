@@ -19,7 +19,7 @@ section Privilege
       val args = py.list()
       args.append(userId)
       args.append(tbl)
-      db.exec(
+      val _ = db.exec(
         "INSERT OR IGNORE INTO _sa_table_privileges (user_id, table_name, can_read, can_write) VALUES (?, ?, 1, 0)",
         args)
     db.commit()
@@ -32,7 +32,7 @@ section Privilege
 
     val deleteArgs = py.list()
     deleteArgs.append(userId)
-    db.exec("DELETE FROM _sa_table_privileges WHERE user_id = ?", deleteArgs)
+    val _ = db.exec("DELETE FROM _sa_table_privileges WHERE user_id = ?", deleteArgs)
 
     for rowDyn in rows do
       val row      = rowDyn.cast[py.Dict]
@@ -45,7 +45,7 @@ section Privilege
         args.append(tbl)
         args.append(canRead)
         args.append(canWrite)
-        db.exec(
+        val _ = db.exec(
           "INSERT INTO _sa_table_privileges (user_id, table_name, can_read, can_write) VALUES (?, ?, ?, ?)",
           args)
 

@@ -16,3 +16,4 @@ __pycache__/
 # Jo build artefacts
 .jo-build/
 sandbox/.build/
+.build

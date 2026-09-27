@@ -18,13 +18,12 @@ class SqliteDbAdapter(conn: py.Dynamic)
   def query(sql: String, params: py.List): QueryResult =
     val cur = conn.execute(sql, params)
     val desc = cur.description
+    var rows = cur.fetchall()
     var cols: List[String] = []
-    var rows = py.list()
     if desc.asBool then
       for colDesc in py.iter(desc) do
         cols = cols + colDesc.getitem(0).asString
-      rows = cur.fetchall()
-    new QueryResult(cols, rows)
+    new QueryResult(cols, rows.cast[py.List])
 
   def exec(sql: String, params: py.List): Int =
     val cur = conn.execute(sql, params)
