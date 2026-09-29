@@ -26,9 +26,9 @@ class AdminApi(dbDsn: String, businessTables: List[String])
     val arr = py.list()
     for row in py.iter(result.rows) do
       arr.append(py.dict:
-        "id"       ~ row.getitem(0).asInt
-        "username" ~ row.getitem(1).asString
-        "role"     ~ row.getitem(2).asString)
+        "id"       ~ row[0].asInt
+        "username" ~ row[1].asString
+        "role"     ~ row[2].asString)
     Response.json(py.dict("users" ~ arr))
 
   def createUser(): Response receives request =

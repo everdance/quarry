@@ -35,7 +35,7 @@ class PostgresDriver(dsn: String)
     """, colArgs)
     val colRows = cur.fetchall()
 
-    if !colRows.asBool || colRows.len().asInt == 0 then
+    if py.len(colRows) == 0 then
       conn.close()
       ""
     else
@@ -54,22 +54,22 @@ class PostgresDriver(dsn: String)
       """, pkArgs)
       var pkCols: List[String] = []
       for pkRow in py.iter(cur.fetchall()) do
-        pkCols = pkCols + pkRow.getitem(0).asString
+        pkCols = pkCols + pkRow[0].asString
 
       var lines: List[String] = []
       for row in py.iter(colRows) do
-        val colName    = row.getitem(0).asString
-        val dataType   = row.getitem(1).asString
-        val charLen    = row.getitem(2)
-        val isNullable = row.getitem(3).asString
-        val colDefault = row.getitem(4)
+        val colName    = row[0].asString
+        val dataType   = row[1].asString
+        val charLen    = row[2].asInt
+        val isNullable = row[3].asBool
+        val colDefault = row[4]
 
         var colType = dataType
-        if charLen.asBool then colType = colType + "(" + charLen.asString + ")"
+        if charLen > 0 then colType = colType + "(" + charLen.toString + ")"
         var colDef = "  " + colName + " " + colType
         if pkCols.contains(colName) then colDef = colDef + " PRIMARY KEY"
-        if isNullable == "NO" && !pkCols.contains(colName) then colDef = colDef + " NOT NULL"
-        if colDefault.asBool then colDef = colDef + " DEFAULT " + colDefault.asString
+        if isNullable == false && !pkCols.contains(colName) then colDef = colDef + " NOT NULL"
+        // if colDefault.asBool then colDef = colDef + " DEFAULT " + colDefault.asString
         lines = lines + colDef
 
       conn.close()
@@ -89,15 +89,14 @@ class PostgresDriver(dsn: String)
       var cols: List[String] = []
       var rows: List[List[String]] = []
       val desc = cur.description
-      if desc.asBool then
-        for colDesc in py.iter(desc) do
-          cols = cols + colDesc.getitem(0).asString
-        val strFn = py.module("builtins").str
-        for rawRow in py.iter(cur.fetchall()) do
-          var cells: List[String] = []
-          for i in 0 to (cols.size - 1) do
-            cells = cells + rawRow.getitem(i).asString
-          rows = rows + cells
+      for colDesc in py.iter(desc) do
+        cols = cols + colDesc[0].asString
+      val strFn = py.module("builtins").str
+      for rawRow in py.iter(cur.fetchall()) do
+        var cells: List[String] = []
+        for i in 0 to (cols.size - 1) do
+          cells = cells + rawRow[i].asString
+        rows = rows + cells
       conn.close()
       SqlOk(cols, rows, rows.size)
 

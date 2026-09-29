@@ -16,7 +16,7 @@
 namespace admin
 
 //[ Result of a SELECT query.
-  ! rows — Python list of Python row objects; access cells via row.getitem(i).asString / .asInt
+  ! rows — Python list of Python row objects; access cells via row[i].asString / .asInt
 //]
 class QueryResult(columns: List[String], rows: py.List)
 

@@ -21,9 +21,8 @@ class PostgresDbAdapter(conn: py.Dynamic)
     val desc = cur.description
     var cols: List[String] = []
     var rows = cur.fetchall()
-    if desc.asBool then
-      for colDesc in py.iter(desc) do
-        cols = cols + colDesc.getitem(0).asString
+    for colDesc in py.iter(desc) do
+      cols = cols + colDesc[0].asString
     new QueryResult(cols, rows.cast[py.List])
 
   def exec(sql: String, params: py.List): Int =
@@ -45,7 +44,7 @@ class PostgresDbAdapter(conn: py.Dynamic)
   def lastId(): Int =
     val cur = conn.cursor()
     cur.execute("SELECT lastval()")
-    cur.fetchone().getitem(0).asInt
+    cur.fetchone()[0].asInt
 
   def tables(): List[String] =
     val cur = conn.cursor()
@@ -59,7 +58,7 @@ class PostgresDbAdapter(conn: py.Dynamic)
     """)
     var result: List[String] = []
     for row in py.iter(cur.fetchall()) do
-      result = result + row.getitem(0).asString
+      result = result + row[0].asString
     result
 
   def tableSchema(name: String): String =
@@ -76,7 +75,7 @@ class PostgresDbAdapter(conn: py.Dynamic)
       ORDER BY ordinal_position
     """, colArgs)
     val colRows = colCur.fetchall()
-    if !colRows.asBool || colRows.len().asInt == 0 then ""
+    if py.len(colRows) == 0 then ""
     else
       // Fetch primary key columns
       val pkCur = conn.cursor()
@@ -95,24 +94,24 @@ class PostgresDbAdapter(conn: py.Dynamic)
       """, pkArgs)
       var pkCols: List[String] = []
       for pkRow in py.iter(pkCur.fetchall()) do
-        pkCols = pkCols + pkRow.getitem(0).asString
+        pkCols = pkCols + pkRow[0].asString
 
       // Build DDL string
       var lines: List[String] = []
       for row in py.iter(colRows) do
-        val colName    = row.getitem(0).asString
-        val dataType   = row.getitem(1).asString
-        val charLen    = row.getitem(2)
-        val isNullable = row.getitem(3).asString
-        val colDefault = row.getitem(4)
+        val colName    = row[0].asString
+        val dataType   = row[1].asString
+        val charLen    = row[2].asInt
+        val isNullable = row[3].asString
+        val colDefault = row[4]
 
         var colType = dataType
-        if charLen.asBool then colType = colType + "(" + charLen.asString + ")"
+        if charLen > 0 then colType = colType + "(" + charLen.toString + ")"
 
         var colDef = "  " + colName + " " + colType
         if pkCols.contains(colName) then colDef = colDef + " PRIMARY KEY"
         if isNullable == "NO" && !pkCols.contains(colName) then colDef = colDef + " NOT NULL"
-        if colDefault.asBool then colDef = colDef + " DEFAULT " + colDefault.asString
+        // if colDefault.asBool then colDef = colDef + " DEFAULT " + colDefault.asString
 
         lines = lines + colDef
 

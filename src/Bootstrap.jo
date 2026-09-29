@@ -62,7 +62,7 @@ section Bootstrap
     val db = DbConfig.open(dbDsn)
 
     val countResult = db.query("SELECT COUNT(*) FROM _sa_users", py.list())
-    val count = countResult.rows[0].getitem(0).asInt
+    val count = countResult.rows[0].asInt
 
     if count == 0 then
       val username = os.getenv("SA_ADMIN_USERNAME", "admin")

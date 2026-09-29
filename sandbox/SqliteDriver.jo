@@ -21,7 +21,7 @@ class SqliteDriver(path: String)
       "SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)", args)
     val row = cur.fetchone()
     conn.close()
-    if row.asBool then row.getitem(0).asString else ""
+    if py.len(row) > 0 then row[0].asString else ""
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
     val conn = connect()
@@ -36,15 +36,14 @@ class SqliteDriver(path: String)
       var cols: List[String] = []
       var rows: List[List[String]] = []
       val desc = cur.description
-      if desc.asBool then
-        for colDesc in py.iter(desc) do
-          cols = cols + colDesc.getitem(0).asString
-        val strFn = py.module("builtins").str
-        for rawRow in py.iter(cur.fetchall()) do
-          var cells: List[String] = []
-          for i in 0 to (cols.size - 1) do
-            cells = cells + rawRow.getitem(i).asString
-          rows = rows + cells
+      for colDesc in py.iter(desc) do
+        cols = cols + colDesc[0].asString
+      val strFn = py.module("builtins").str
+      for rawRow in py.iter(cur.fetchall()) do
+        var cells: List[String] = []
+        for i in 0 to (cols.size - 1) do
+          cells = cells + rawRow[i].asString
+        rows = rows + cells
       conn.close()
       SqlOk(cols, rows, rows.size)
 
