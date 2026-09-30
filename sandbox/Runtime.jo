@@ -159,7 +159,7 @@ private class SqlCapImpl(
     case Ok(ast) =>
 
       val ddlTuple = py.tuple(
-        expMod.Create, expMod.Drop, expMod.AlterTable,
+        expMod.Create, expMod.Drop, expMod.Alter,
         expMod.TruncateTable, expMod.Command)
       match py.try(builtins.isinstance(ast, ddlTuple))
       case Err(_) => Some("Could not validate SQL statement type")

@@ -27,24 +27,26 @@ section Bootstrap
   private def bootstrapSchema(dbDsn: String): Unit =
     val db  = DbConfig.open(dbDsn)
     val pk  = db.primaryKeyType()
-    db.script("""
+    val _ = db.exec("""
       CREATE TABLE IF NOT EXISTS _sa_users (
-        id            " + pk + ",
+        id            \{pk},
         username      TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
         role          TEXT NOT NULL DEFAULT 'viewer'
-      );
-
+      )
+    """, py.list())
+    val _ = db.exec("""
       CREATE TABLE IF NOT EXISTS _sa_table_privileges (
         user_id    INTEGER REFERENCES _sa_users(id) ON DELETE CASCADE,
         table_name TEXT NOT NULL,
         can_read   INTEGER NOT NULL DEFAULT 1,
         can_write  INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (user_id, table_name)
-      );
-
+      )
+    """, py.list())
+    val _ = db.exec("""
       CREATE TABLE IF NOT EXISTS _sa_audit_log (
-        id          " + pk + ",
+        id          \{pk},
         user_id     INTEGER REFERENCES _sa_users(id),
         session_id  TEXT,
         sql_text    TEXT NOT NULL,
@@ -54,15 +56,15 @@ section Bootstrap
         success     INTEGER,
         row_count   INTEGER,
         error_text  TEXT
-      );
-    """)
+      )
+    """, py.list())
     db.close()
 
   private def seedAdmin(dbDsn: String): Unit =
     val db = DbConfig.open(dbDsn)
 
     val countResult = db.query("SELECT COUNT(*) FROM _sa_users", py.list())
-    val count = countResult.rows[0].asInt
+    val count = countResult.rows[0][0].asInt
 
     if count == 0 then
       val username = os.getenv("SA_ADMIN_USERNAME", "admin")

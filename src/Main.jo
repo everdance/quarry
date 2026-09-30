@@ -1,6 +1,6 @@
 //[ Main.jo
   !
-  ! Smart Admin entry point. Bootstraps the database on first run, then starts
+  ! Data Agent entry point. Bootstraps the database on first run, then starts
   ! the web server. The server is threaded (one request per thread) and serves
   ! the split-pane chat + data UI from assets/.
 //]
@@ -11,7 +11,6 @@ import harpe.ffi.sys
 import harpe.util.Process
 import harpe.util.File
 import harpe.ffi.os
-import harpe.ffi.threading
 import harpe.server.WebApp
 import harpe.server.Route
 import harpe.Model
@@ -32,7 +31,7 @@ private def serve(): Unit receives stdout, appHome =
   // Resolve DB_DSN, create _sa_* tables, seed admin account on first run.
   val dbDsn = Bootstrap.ensureDb(appHome)
   val brain  = Model.default()
-  val server = new ChatServer(brain, "Smart Admin", appHome, dbDsn)
+  val server = new ChatServer(brain, "Data Agent", appHome, dbDsn)
 
   val host = os.getenv("HOST", "127.0.0.1")
   val port = Int.parse(os.getenv("PORT", "8765")) rescue None => 8765
@@ -47,9 +46,8 @@ private def serve(): Unit receives stdout, appHome =
 
   println """
 
-         ░▒▓ Smart Admin ▓▒░
+         ░▒▓ Data Agent ▓▒░
 
-      Product catalog agent
       Powered by Harpe · Jo
 
   """
@@ -57,5 +55,5 @@ private def serve(): Unit receives stdout, appHome =
   println "  Admin account set via SA_ADMIN_USERNAME / SA_ADMIN_PASSWORD in .env"
   println "  Ctrl-C to stop"
 
-  Process.shutdownOnSigint("\n  Smart Admin stopped.")
-  threading.Event().wait()
+  Process.shutdownOnSigint("\n  Data Agent stopped.")
+  httpd.run()

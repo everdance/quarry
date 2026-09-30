@@ -1,5 +1,6 @@
 # Environment
 .env
+logs
 
 # Generated database files (see data/seed.sql for schema + test data)
 data/*.db
