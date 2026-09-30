@@ -1,4 +1,4 @@
-// Smart Admin — browser client
+// Data Agent — browser client
 // Handles: auth, session management, turn streaming, data pane, SQL inspector
 
 var msgs        = document.getElementById('messages');

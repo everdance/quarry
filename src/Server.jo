@@ -1,6 +1,6 @@
 //[ Server.jo
   !
-  ! The Smart Admin chat server. Extends the harpe web template with:
+  ! The Data Agent chat server. Extends the harpe web template with:
   !
   !   Authentication
   !     GET  /login              the login page
@@ -135,6 +135,8 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
     case Request.Get("/login")                         => page()
     case Request.Get("/app.css")                       => staticAsset("app.css")
     case Request.Get("/app.js")                        => staticAsset("app.js")
+    case Request.Get("/chart.umd.min.js")              => staticAsset("chart.umd.min.js")
+    case Request.Get("/markdown-it.min.js")            => staticAsset("markdown-it.min.js")
 
     // Auth endpoints — no token required
     case Request.Get("/api/auth")                      => handleAuth()
@@ -213,7 +215,8 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
       Response.json(py.dict("authenticated" ~ false))
     case Some(user) =>
       // TODO: deduplicate
-      val tableArr = user.readTables ++ user.writeTables
+      val tableArr = py.list()
+      for t in user.readTables ++ user.writeTables do tableArr.append(t)
       Response.json: py.dict:
         "authenticated"  ~ true
         "username"       ~ user.username
@@ -235,7 +238,8 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
         match auth.verify(token)
         case None => Response.complete(Status.ServerError, Mime.Json, "{\"error\":\"auth error\"}")
         case Some(user) =>
-          val tableArr = user.readTables ++ user.writeTables
+          val tableArr = py.list()
+          for t in user.readTables ++ user.writeTables do tableArr.append(t)
           Response.json: py.dict:
             "token"         ~ token
             "username"      ~ user.username

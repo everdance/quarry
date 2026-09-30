@@ -82,9 +82,9 @@ class Auth(db: String)
       None
     else
       val row = userResult.rows[0]
-      val userId = row.getitem(0).asInt
-      val hash   = row.getitem(1).asString
-      val role   = row.getitem(2).asString
+      val userId = row[0].asInt
+      val hash   = row[1].asString
+      val role   = row[2].asString
 
       val privArgs = py.list(userId)
       val privResult = db.query(
@@ -95,9 +95,9 @@ class Auth(db: String)
       var writeTables: List[String] = []
 
       for privRow in py.iter(privResult.rows) do
-        val tableName = privRow.getitem(0).asString
-        val canRead   = privRow.getitem(1).asInt
-        val canWrite  = privRow.getitem(2).asInt
+        val tableName = privRow[0].asString
+        val canRead   = privRow[1].asInt
+        val canWrite  = privRow[2].asInt
         if canRead  == 1 then readTables  = readTables  + tableName
         if canWrite == 1 then writeTables = writeTables + tableName
 

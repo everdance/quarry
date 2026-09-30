@@ -65,9 +65,9 @@ section Privilege
 
     for row in py.iter(result.rows) do
       arr.append(py.dict:
-        "table_name" ~ row.getitem(0).asString
-        "can_read"   ~ row.getitem(1).asInt
-        "can_write"  ~ row.getitem(2).asInt)
+        "table_name" ~ row[0].asString
+        "can_read"   ~ row[1].asInt
+        "can_write"  ~ row[2].asInt)
 
     db.close()
     arr

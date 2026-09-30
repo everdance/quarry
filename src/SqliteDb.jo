@@ -20,9 +20,8 @@ class SqliteDbAdapter(conn: py.Dynamic)
     val desc = cur.description
     var rows = cur.fetchall()
     var cols: List[String] = []
-    if desc.asBool then
-      for colDesc in py.iter(desc) do
-        cols = cols + colDesc.getitem(0).asString
+    for colDesc in py.iter(desc) do
+      cols = cols + colDesc[0].asString
     new QueryResult(cols, rows.cast[py.List])
 
   def exec(sql: String, params: py.List): Int =
@@ -36,14 +35,14 @@ class SqliteDbAdapter(conn: py.Dynamic)
     conn.commit()
 
   def lastId(): Int =
-    conn.execute("SELECT last_insert_rowid()").fetchone().getitem(0).asInt
+    conn.execute("SELECT last_insert_rowid()").fetchone()[0].asInt
 
   def tables(): List[String] =
     val cur = conn.execute(
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name")
     var result: List[String] = []
     for row in py.iter(cur.fetchall()) do
-      result = result + row.getitem(0).asString
+      result = result + row[0].asString
     result
 
   def tableSchema(name: String): String =
@@ -52,7 +51,7 @@ class SqliteDbAdapter(conn: py.Dynamic)
     val cur = conn.execute(
       "SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)", args)
     val row = cur.fetchone()
-    if row.asBool then row.getitem(0).asString else ""
+    if py.len(row) > 0 then row[0].asString else ""
 
   def primaryKeyType(): String = "INTEGER PRIMARY KEY"
 
