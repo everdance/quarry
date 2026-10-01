@@ -2,11 +2,13 @@
   !
   ! First-run database setup. Called from Main.jo before the server starts.
   !
-  !   1. Resolve DB_DSN from the environment to a canonical DSN string
-  !   2. Create _sa_* tables if they don't exist
-  !   3. Seed the admin account from SA_ADMIN_USERNAME / SA_ADMIN_PASSWORD
+  !   1. Create _sa_* tables in the admin DB if they don't exist
+  !   2. Seed the admin account from SA_ADMIN_USERNAME / SA_ADMIN_PASSWORD
   !      (only when _sa_users is empty — truly first run)
-  !   4. Grant the seeded admin read+write on all existing business tables
+  !   3. Grant the seeded admin read+write on all existing business tables
+  !
+  ! The admin DB is always local SQLite (admin.db). The caller opens the
+  ! connection and passes it in; Bootstrap does not close it.
 //]
 
 namespace admin
@@ -15,27 +17,26 @@ import harpe.ffi.os
 
 section Bootstrap
 
-  //[ Resolve DSN, bootstrap schema, seed admin. Returns the canonical DSN. //]
-  def ensureDb(appHome: String): String =
-    val dbDsn = DbConfig.resolveDsn(appHome)
-    bootstrapSchema(dbDsn)
-    seedAdmin(dbDsn)
-    dbDsn
+  //[ Bootstrap schema and seed admin into the given admin DB connection.
+    ! dataTables is the list of business tables from the data DB,
+    ! used to grant default privileges to the seeded admin account.
+  //]
+  def ensureDb(adminDb: DbAdapter, dataTables: List[String]): Unit =
+    bootstrapSchema(adminDb)
+    seedAdmin(adminDb, dataTables)
 
   // ── private ──────────────────────────────────────────────────────────────
 
-  private def bootstrapSchema(dbDsn: String): Unit =
-    val db  = DbConfig.open(dbDsn)
-    val pk  = db.primaryKeyType()
-    val _ = db.exec("""
+  private def bootstrapSchema(adminDb: DbAdapter): Unit =
+    val _ = adminDb.exec("""
       CREATE TABLE IF NOT EXISTS _sa_users (
-        id            \{pk},
+        id            INTEGER PRIMARY KEY,
         username      TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
         role          TEXT NOT NULL DEFAULT 'viewer'
       )
     """, py.list())
-    val _ = db.exec("""
+    val _ = adminDb.exec("""
       CREATE TABLE IF NOT EXISTS _sa_table_privileges (
         user_id    INTEGER REFERENCES _sa_users(id) ON DELETE CASCADE,
         table_name TEXT NOT NULL,
@@ -44,9 +45,9 @@ section Bootstrap
         PRIMARY KEY (user_id, table_name)
       )
     """, py.list())
-    val _ = db.exec("""
+    val _ = adminDb.exec("""
       CREATE TABLE IF NOT EXISTS _sa_audit_log (
-        id          \{pk},
+        id          INTEGER PRIMARY KEY,
         user_id     INTEGER REFERENCES _sa_users(id),
         session_id  TEXT,
         sql_text    TEXT NOT NULL,
@@ -58,12 +59,9 @@ section Bootstrap
         error_text  TEXT
       )
     """, py.list())
-    db.close()
 
-  private def seedAdmin(dbDsn: String): Unit =
-    val db = DbConfig.open(dbDsn)
-
-    val countResult = db.query("SELECT COUNT(*) FROM _sa_users", py.list())
+  private def seedAdmin(adminDb: DbAdapter, dataTables: List[String]): Unit =
+    val countResult = adminDb.query("SELECT COUNT(*) FROM _sa_users", py.list())
     val count = countResult.rows[0][0].asInt
 
     if count == 0 then
@@ -72,18 +70,16 @@ section Bootstrap
       val hash     = Auth.hashPassword(password)
 
       val insertArgs = py.list(username, hash)
-      val _ = db.exec(
+      val _ = adminDb.exec(
         "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, 'admin')",
         insertArgs)
-      db.commit()
-      val adminId = db.lastId()
+      adminDb.commit()
+      val adminId = adminDb.lastId()
 
-      for tbl in db.tables() do
+      for tbl in dataTables do
         val privArgs = py.list(adminId, tbl)
-        val _ = db.exec(
+        val _ = adminDb.exec(
           "INSERT OR IGNORE INTO _sa_table_privileges (user_id, table_name, can_read, can_write) VALUES (?, ?, 1, 1)",
           privArgs)
-      db.commit()
-
-    db.close()
+      adminDb.commit()
 end

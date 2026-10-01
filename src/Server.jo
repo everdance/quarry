@@ -115,12 +115,13 @@ section SendFileTool
 
 // ── ChatServer ────────────────────────────────────────────────────────────────
 
-class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
+class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, dataDbDsn: String)
   private val registry     = py.dict()
   private val registryLock = threading.Lock()
-  // private val businessTables = (new SchemaLoader(dbDsn)).load()
-  private val admin = new AdminApi(dbDsn, List())
-  private val auth = new Auth(dbDsn)
+  private val adminDb        = DbConfig.open(adminDbDsn)
+  // private val businessTables = (new SchemaLoader(dataDbDsn)).load()
+  private val admin = new AdminApi(adminDb, List())
+  private val auth  = new Auth(adminDbDsn)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
@@ -375,7 +376,7 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
 
   //[ Environment variables handed to every guest program for this user.
     !
-    ! HARPE_DB_DSN        — canonical DSN for the target DB (sqlite:/// or postgresql://)
+    ! HARPE_DB_DSN        — canonical DSN for the data DB (sqlite:/// or postgresql://)
     ! HARPE_SQL_READ      — comma-separated tables the user may SELECT
     ! HARPE_SQL_WRITE     — comma-separated tables the user may INSERT/UPDATE
     !
@@ -385,7 +386,7 @@ class ChatServer(brain: Model, name: String, home: String, dbDsn: String)
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     Map(
       "HARPE_DATA_DIR"  ~ dataDir,
-      "HARPE_DB_DSN"    ~ dbDsn,
+      "HARPE_DB_DSN"    ~ dataDbDsn,
       "HARPE_SQL_READ"  ~ user.readTables.join(","),
       "HARPE_SQL_WRITE" ~ user.writeTables.join(","))
 

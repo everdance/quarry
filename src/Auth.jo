@@ -27,13 +27,12 @@ private class UserRecord(
     readTables: List[String],
     writeTables: List[String])
 
-class Auth(db: String)
+class Auth(adminDbDsn: String)
   //[ In-memory registry: token (hex string) → UserAuth.
     ! Guarded by a lock because the server is multi-threaded.
   //]
   private val registry = py.dict()
   private val lock = threading.Lock()
-  private val dbDsn = db
 
   //[ Validate a token and return the associated UserAuth, or None. //]
   def verify(token: String): Option[UserAuth] =
@@ -72,7 +71,7 @@ class Auth(db: String)
   // ── private ──────────────────────────────────────────────────────────────
 
   private def fetchUser(username: String): Option[UserRecord] =
-    val db = DbConfig.open(dbDsn)
+    val db = DbConfig.open(adminDbDsn)
     val userArgs = py.list(username)
     val userResult = db.query(
       "SELECT id, password_hash, role FROM _sa_users WHERE username = ?", userArgs)

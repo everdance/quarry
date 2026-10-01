@@ -20,12 +20,8 @@ class SchemaLoader(dbDsn: String)
   def load(): Unit =
     val db = DbConfig.open(dbDsn)
     var names: List[String] = []
-    val result = db.query(
-      "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name",
-      py.list())
-    for row in py.iter(result.rows) do
-      val name = row[0].asString
-      val ddl  = if row[2].asBool then row[1].asString else ""
+    for name in db.tables() do
+      val ddl = db.tableSchema(name)
       cache.set(name, ddl)
       names = names + name
     tableList = names

@@ -62,58 +62,55 @@ class PostgresDbAdapter(conn: py.Dynamic)
     result
 
   def tableSchema(name: String): String =
-    // Fetch column definitions
     val colCur = conn.cursor()
     val colArgs = py.list()
     colArgs.append(name)
     colArgs.append("public")
     colCur.execute("""
-      SELECT column_name, data_type, character_maximum_length,
-             is_nullable, column_default
-      FROM information_schema.columns
-      WHERE table_name = %s AND table_schema = %s
-      ORDER BY ordinal_position
+      SELECT a.attname,
+             format_type(a.atttypid, a.atttypmod),
+             a.attnotnull,
+             pg_get_expr(d.adbin, d.adrelid)
+      FROM pg_catalog.pg_attribute a
+      JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      LEFT JOIN pg_catalog.pg_attrdef d
+        ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+      WHERE c.relname = %s AND n.nspname = %s
+        AND a.attnum > 0 AND NOT a.attisdropped
+      ORDER BY a.attnum
     """, colArgs)
     val colRows = colCur.fetchall()
     if py.len(colRows) == 0 then ""
     else
-      // Fetch primary key columns
-      val pkCur = conn.cursor()
-      val pkArgs = py.list()
-      pkArgs.append(name)
-      pkArgs.append("public")
-      pkCur.execute("""
-        SELECT kcu.column_name
-        FROM information_schema.table_constraints tc
-        JOIN information_schema.key_column_usage kcu
-          ON tc.constraint_name = kcu.constraint_name
-         AND tc.table_schema    = kcu.table_schema
-        WHERE tc.constraint_type = 'PRIMARY KEY'
-          AND tc.table_name   = %s
-          AND tc.table_schema = %s
-      """, pkArgs)
-      var pkCols: List[String] = []
-      for pkRow in py.iter(pkCur.fetchall()) do
-        pkCols = pkCols + pkRow[0].asString
+      val conCur = conn.cursor()
+      val conArgs = py.list()
+      conArgs.append(name)
+      conArgs.append("public")
+      conCur.execute("""
+        SELECT pg_get_constraintdef(c.oid)
+        FROM pg_catalog.pg_constraint c
+        JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+        WHERE t.relname = %s AND n.nspname = %s
+        ORDER BY c.contype
+      """, conArgs)
+      val conRows = conCur.fetchall()
 
-      // Build DDL string
       var lines: List[String] = []
       for row in py.iter(colRows) do
-        val colName    = row[0].asString
-        val dataType   = row[1].asString
-        val charLen    = row[2].asInt
-        val isNullable = row[3].asString
-        val colDefault = row[4]
+        val colName  = row[0].asString
+        val dataType = row[1].asString
+        val notNull  = row[2].asBool
+        val defVal   = row[3]
 
-        var colType = dataType
-        if charLen > 0 then colType = colType + "(" + charLen.toString + ")"
-
-        var colDef = "  " + colName + " " + colType
-        if pkCols.contains(colName) then colDef = colDef + " PRIMARY KEY"
-        if isNullable == "NO" && !pkCols.contains(colName) then colDef = colDef + " NOT NULL"
-        // if colDefault.asBool then colDef = colDef + " DEFAULT " + colDefault.asString
-
+        var colDef = "  " + colName + " " + dataType
+        if notNull then colDef = colDef + " NOT NULL"
+        if defVal.asBool then colDef = colDef + " DEFAULT " + defVal.asString
         lines = lines + colDef
+
+      for row in py.iter(conRows) do
+        lines = lines + "  " + row[0].asString
 
       "CREATE TABLE " + name + " (\n" + lines.join(",\n") + "\n)"
 
