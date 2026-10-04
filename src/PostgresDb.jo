@@ -61,58 +61,36 @@ class PostgresDbAdapter(conn: py.Dynamic)
       result = result + row[0].asString
     result
 
-  def tableSchema(name: String): String =
-    val colCur = conn.cursor()
-    val colArgs = py.list()
-    colArgs.append(name)
-    colArgs.append("public")
-    colCur.execute("""
+  def tableColumns(name: String): py.List =
+    val cur  = conn.cursor()
+    val args = py.list()
+    args.append(name)
+    args.append("public")
+    cur.execute("""
       SELECT a.attname,
              format_type(a.atttypid, a.atttypmod),
              a.attnotnull,
-             pg_get_expr(d.adbin, d.adrelid)
+             EXISTS (
+               SELECT 1 FROM pg_catalog.pg_constraint pk
+               WHERE pk.conrelid = a.attrelid
+                 AND pk.contype  = 'p'
+                 AND a.attnum    = ANY(pk.conkey)
+             )
       FROM pg_catalog.pg_attribute a
       JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-      LEFT JOIN pg_catalog.pg_attrdef d
-        ON d.adrelid = a.attrelid AND d.adnum = a.attnum
       WHERE c.relname = %s AND n.nspname = %s
         AND a.attnum > 0 AND NOT a.attisdropped
       ORDER BY a.attnum
-    """, colArgs)
-    val colRows = colCur.fetchall()
-    if py.len(colRows) == 0 then ""
-    else
-      val conCur = conn.cursor()
-      val conArgs = py.list()
-      conArgs.append(name)
-      conArgs.append("public")
-      conCur.execute("""
-        SELECT pg_get_constraintdef(c.oid)
-        FROM pg_catalog.pg_constraint c
-        JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
-        JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
-        WHERE t.relname = %s AND n.nspname = %s
-        ORDER BY c.contype
-      """, conArgs)
-      val conRows = conCur.fetchall()
-
-      var lines: List[String] = []
-      for row in py.iter(colRows) do
-        val colName  = row[0].asString
-        val dataType = row[1].asString
-        val notNull  = row[2].asBool
-        val defVal   = row[3]
-
-        var colDef = "  " + colName + " " + dataType
-        if notNull then colDef = colDef + " NOT NULL"
-        if defVal.asBool then colDef = colDef + " DEFAULT " + defVal.asString
-        lines = lines + colDef
-
-      for row in py.iter(conRows) do
-        lines = lines + "  " + row[0].asString
-
-      "CREATE TABLE " + name + " (\n" + lines.join(",\n") + "\n)"
+    """, args)
+    val result = py.list()
+    for row in py.iter(cur.fetchall()) do
+      result.append(py.dict:
+        "name"     ~ row[0].asString
+        "type"     ~ row[1].asString
+        "nullable" ~ !row[2].asBool
+        "pk"       ~ row[3].asBool)
+    result
 
   def primaryKeyType(): String = "BIGSERIAL PRIMARY KEY"
 

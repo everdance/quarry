@@ -373,3 +373,185 @@ body.collapsed .opener { display: grid; }
 @media (max-width: 900px) {
   #data-pane { display: none !important; }
 }
+
+/* ── Sidebar: section header with toggle ────────────────────────────────── */
+.section-toggle {
+  cursor: pointer; user-select: none;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.section-toggle:hover { color: var(--ink); }
+.section-chev {
+  width: 12px; height: 12px; flex: none;
+  transition: transform .15s; color: var(--muted);
+}
+
+/* ── Table explorer ──────────────────────────────────────────────────────── */
+.tables-section {
+  display: flex; flex-direction: column; gap: 1px;
+  overflow-y: auto; max-height: 40vh;
+}
+.tbl-empty { font-size: 12px; color: var(--muted); padding: 4px 8px; }
+
+.tbl-item { border-radius: var(--radius); overflow: hidden; }
+
+.tbl-head {
+  display: flex; align-items: center; gap: 5px;
+  padding: 5px 8px; cursor: pointer; border-radius: var(--radius);
+  color: var(--ink);
+}
+.tbl-head:hover { background: var(--agent); }
+
+.tbl-chev {
+  width: 13px; height: 13px; flex: none; color: var(--muted);
+  transition: transform .15s;
+}
+.tbl-chev.open { transform: rotate(90deg); }
+
+.tbl-name {
+  font-size: 12.5px; font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1;
+}
+
+.tbl-detail {
+  margin: 0 4px 4px; padding: 6px 8px;
+  background: var(--bg); border-radius: var(--radius);
+  border: 1px solid var(--line);
+}
+
+/* Column list */
+.tbl-cols { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.tbl-col {
+  display: flex; align-items: baseline; gap: 5px;
+  font-size: 11.5px; line-height: 1.6;
+}
+.tbl-col-name { color: var(--ink); font-family: var(--mono); white-space: nowrap; }
+.tbl-col-type { color: var(--muted); font-family: var(--mono); font-size: 11px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tbl-col-badges { display: flex; gap: 3px; flex: none; }
+.tbl-badge {
+  font-size: 9px; font-weight: 700; letter-spacing: .3px;
+  padding: 1px 4px; border-radius: 3px;
+}
+.tbl-badge.pk { background: rgba(47,109,246,.12); color: var(--accent); }
+.tbl-badge.nn { background: rgba(138,144,153,.1); color: var(--muted); }
+
+/* Action pills */
+.tbl-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.tbl-action-btn {
+  padding: 3px 8px; border: 1px solid var(--line); border-radius: 20px;
+  background: var(--panel); color: var(--muted);
+  font: inherit; font-size: 11px; cursor: pointer;
+  transition: border-color .12s, color .12s, background .12s;
+  white-space: nowrap;
+}
+.tbl-action-btn:hover {
+  border-color: var(--accent); color: var(--accent);
+  background: rgba(47,109,246,.06);
+}
+
+/* ── Admin button ────────────────────────────────────────────────────────── */
+.admin-btn {
+  flex: none; border: none; background: transparent; color: var(--muted);
+  font: inherit; font-size: 12px; cursor: pointer; padding: 4px 6px; border-radius: var(--radius);
+}
+.admin-btn:hover { background: var(--agent); color: var(--accent); }
+
+/* ── Admin modal ─────────────────────────────────────────────────────────── */
+.admin-modal {
+  position: fixed; inset: 0; z-index: 200;
+  background: rgba(0,0,0,.35);
+  display: flex; align-items: center; justify-content: center;
+}
+.admin-box {
+  width: 560px; max-height: 80vh; background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  box-shadow: 0 12px 48px rgba(20,30,50,.18);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.admin-head {
+  flex: none; display: flex; align-items: center;
+  padding: 16px 18px 14px; border-bottom: 1px solid var(--line);
+}
+.admin-title { font-weight: 700; font-size: 15px; flex: 1; }
+.admin-tabs {
+  flex: none; display: flex; gap: 2px;
+  padding: 10px 14px 0; border-bottom: 1px solid var(--line);
+}
+.tab-btn {
+  padding: 6px 14px; border: none; border-bottom: 2px solid transparent;
+  margin-bottom: -1px; background: transparent; color: var(--muted);
+  font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.tab-btn:hover { color: var(--ink); background: var(--agent); }
+.tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+.admin-tab-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.admin-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; }
+
+/* Users list */
+.admin-add-user {
+  flex: none; display: flex; flex-wrap: wrap; gap: 7px;
+  padding: 11px 14px; border-top: 1px solid var(--line); align-items: center;
+}
+.admin-add-user input, .admin-add-user select {
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius);
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); outline: none;
+  transition: border-color .15s;
+}
+.admin-add-user input:focus, .admin-add-user select:focus { border-color: var(--accent); }
+.admin-add-user input[placeholder="Username"] { flex: 1; min-width: 90px; }
+.admin-add-user input[type=password] { flex: 1; min-width: 90px; }
+#add-user-btn {
+  padding: 7px 14px; border: none; border-radius: var(--radius);
+  background: var(--accent); color: #fff; font: inherit; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background .15s; white-space: nowrap;
+}
+#add-user-btn:hover { background: var(--accent-hover); }
+.admin-err { flex: none; font-size: 12px; color: var(--error); padding: 0 14px 10px; }
+
+/* Admin table (shared by users + privileges) */
+.admin-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.admin-table th {
+  text-align: left; padding: 5px 10px;
+  font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .4px;
+  color: var(--muted); border-bottom: 1px solid var(--line);
+}
+.admin-table td { padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.admin-table tr:last-child td { border-bottom: none; }
+.admin-role {
+  font-size: 11px; font-weight: 600; padding: 2px 7px;
+  border-radius: 20px; display: inline-block;
+}
+.admin-role-admin  { background: rgba(47,109,246,.1);  color: var(--accent); }
+.admin-role-editor { background: rgba(47,133,90,.1);   color: var(--success); }
+.admin-role-viewer { background: rgba(138,144,153,.1); color: var(--muted); }
+.admin-actions { text-align: right; }
+.admin-del-btn {
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  font: inherit; font-size: 12px; padding: 3px 8px; border-radius: var(--radius); cursor: pointer;
+  transition: border-color .12s, color .12s, background .12s;
+}
+.admin-del-btn:hover { border-color: var(--error); color: var(--error); background: rgba(192,57,43,.06); }
+.admin-empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
+
+/* Privileges tab */
+.admin-priv-header {
+  flex: none; display: flex; gap: 10px; align-items: center;
+  padding: 12px 14px; border-bottom: 1px solid var(--line);
+}
+#priv-user-sel {
+  flex: 1; padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius);
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--bg);
+  outline: none; transition: border-color .15s;
+}
+#priv-user-sel:focus { border-color: var(--accent); }
+#save-privs-btn {
+  flex: none; padding: 7px 16px; border: none; border-radius: var(--radius);
+  background: var(--accent); color: #fff; font: inherit; font-size: 13px; font-weight: 600;
+  cursor: pointer; transition: background .15s, opacity .15s;
+}
+#save-privs-btn:hover:not(:disabled) { background: var(--accent-hover); }
+#save-privs-btn:disabled { opacity: .4; cursor: default; }
+.priv-table-name { font-family: var(--mono); font-size: 12px; }
+.priv-check { text-align: center; width: 60px; }
+.priv-check input[type=checkbox] { cursor: pointer; accent-color: var(--accent); width: 15px; height: 15px; }

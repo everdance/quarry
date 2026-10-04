@@ -9,6 +9,9 @@
   !   GET    /admin/tables                 list discovered business tables
   !   GET    /admin/privileges?user=:id    get privileges for a user
   !   PUT    /admin/privileges?user=:id    replace privileges for a user
+  !
+  ! A fresh admin DB connection is opened and closed within each request so
+  ! that SQLite connections are never shared across threads.
 //]
 
 namespace admin
@@ -18,16 +21,18 @@ import harpe.server.Http.Mime
 import harpe.server.request
 import harpe.server.Response
 
-class AdminApi(adminDb: DbAdapter, businessTables: List[String])
+class AdminApi(adminDbDsn: String, businessTables: List[String])
 
   def listUsers(): Response receives request =
-    val result = adminDb.query("SELECT id, username, role FROM _sa_users ORDER BY username", py.list())
-    val arr = py.list()
+    val db     = DbConfig.open(adminDbDsn)
+    val result = db.query("SELECT id, username, role FROM _sa_users ORDER BY username", py.list())
+    val arr    = py.list()
     for row in py.iter(result.rows) do
       arr.append(py.dict:
         "id"       ~ row[0].asInt
         "username" ~ row[1].asString
         "role"     ~ row[2].asString)
+    db.close()
     Response.json(py.dict("users" ~ arr))
 
   def createUser(): Response receives request =
@@ -41,19 +46,22 @@ class AdminApi(adminDb: DbAdapter, businessTables: List[String])
     else if role != "viewer" && role != "editor" && role != "admin" then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be viewer, editor, or admin\"}")
     else
+      val db   = DbConfig.open(adminDbDsn)
       val hash = Auth.hashPassword(password)
       val args = py.list()
       args.append(username)
       args.append(hash)
       args.append(role)
-      match py.try(adminDb.exec(
+      match py.try(db.exec(
         "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, ?)", args))
       case Err(_) =>
+        db.close()
         Response.complete(Status.Conflict, Mime.Json, "{\"error\":\"username already exists\"}")
       case Ok(_) =>
-        adminDb.commit()
-        val userId = adminDb.lastId()
-        Privilege.grantAllRead(userId, adminDb, businessTables)
+        db.commit()
+        val userId = db.lastId()
+        Privilege.grantAllRead(userId, db, businessTables)
+        db.close()
         Response.json(py.dict("id" ~ userId, "username" ~ username, "role" ~ role))
 
   def deleteUser(): Response receives request =
@@ -62,10 +70,12 @@ class AdminApi(adminDb: DbAdapter, businessTables: List[String])
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
     else
+      val db   = DbConfig.open(adminDbDsn)
       val args = py.list()
       args.append(userId)
-      val _ = adminDb.exec("DELETE FROM _sa_users WHERE id = ?", args)
-      adminDb.commit()
+      val _ = db.exec("DELETE FROM _sa_users WHERE id = ?", args)
+      db.commit()
+      db.close()
       Response.json(py.dict("ok" ~ true))
 
   def listTables(): Response receives request =
@@ -82,7 +92,9 @@ class AdminApi(adminDb: DbAdapter, businessTables: List[String])
       case None =>
         Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"invalid user id\"}")
       case Some(id) =>
-        val rows = Privilege.forUser(id, adminDb)
+        val db   = DbConfig.open(adminDbDsn)
+        val rows = Privilege.forUser(id, db)
+        db.close()
         Response.json(py.dict("user_id" ~ id, "privileges" ~ rows))
 
   def setPrivileges(): Response receives request =
@@ -92,5 +104,7 @@ class AdminApi(adminDb: DbAdapter, businessTables: List[String])
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"user_id required\"}")
     else
-      Privilege.setPrivileges(userId, adminDb, rows)
+      val db = DbConfig.open(adminDbDsn)
+      Privilege.setPrivileges(userId, db, rows)
+      db.close()
       Response.json(py.dict("ok" ~ true))
