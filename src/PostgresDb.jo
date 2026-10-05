@@ -4,7 +4,7 @@
   ! Obtain via DbConfig.open("postgresql://user:pass@host/dbname").
   !
   ! Placeholder translation: ? in caller SQL → %s for psycopg2.
-  ! tables()      — queries information_schema (public schema only, excludes _sa_*)
+  ! tables()      — queries information_schema (schema from DB_SCHEMA env, default 'public')
   ! tableSchema() — reconstructs CREATE TABLE DDL from information_schema
   ! script()      — splits on ";", executes each statement, then commits
   ! lastId()      — SELECT lastval() (valid after INSERT into a serial/sequence column)
@@ -12,7 +12,7 @@
 
 namespace admin
 
-class PostgresDbAdapter(conn: py.Dynamic)
+class PostgresDbAdapter(conn: py.Dynamic, schema: String)
   view DbAdapter
 
   def query(sql: String, params: py.List): QueryResult =
@@ -47,15 +47,14 @@ class PostgresDbAdapter(conn: py.Dynamic)
     cur.fetchone()[0].asInt
 
   def tables(): List[String] =
-    val cur = conn.cursor()
+    val cur  = conn.cursor()
     cur.execute("""
       SELECT table_name
       FROM information_schema.tables
-      WHERE table_schema = 'public'
+      WHERE table_schema = %s
         AND table_type = 'BASE TABLE'
-        AND table_name NOT LIKE '_sa_%'
       ORDER BY table_name
-    """)
+    """, py.list(schema))
     var result: List[String] = []
     for row in py.iter(cur.fetchall()) do
       result = result + row[0].asString
@@ -63,9 +62,6 @@ class PostgresDbAdapter(conn: py.Dynamic)
 
   def tableColumns(name: String): py.List =
     val cur  = conn.cursor()
-    val args = py.list()
-    args.append(name)
-    args.append("public")
     cur.execute("""
       SELECT a.attname,
              format_type(a.atttypid, a.atttypmod),
@@ -82,7 +78,7 @@ class PostgresDbAdapter(conn: py.Dynamic)
       WHERE c.relname = %s AND n.nspname = %s
         AND a.attnum > 0 AND NOT a.attisdropped
       ORDER BY a.attnum
-    """, args)
+    """, py.list(name, schema))
     val result = py.list()
     for row in py.iter(cur.fetchall()) do
       result.append(py.dict:

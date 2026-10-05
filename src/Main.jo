@@ -28,14 +28,11 @@ private def serve(): Unit receives stdout, appHome =
     println "Error: assets/index.html not found."
     sys.exit(1)
 
-  // Open admin DB (always local SQLite) and data DB, bootstrap on first run.
-  val adminDbDsn    = DbConfig.adminDbDsn(appHome)
-  val dataDbDsn = DbConfig.resolveDsn(appHome)
-  val adminDb       = DbConfig.open(adminDbDsn)
-  val dataDb    = DbConfig.open(dataDbDsn)
-  val dataTables = dataDb.tables()
-  dataDb.close()
-  Bootstrap.ensureDb(adminDb, dataTables)
+  // Open admin DB (always local SQLite), bootstrap on first run.
+  val adminDbDsn = DbConfig.adminDbDsn(appHome)
+  val dataDbDsn  = DbConfig.resolveDsn(appHome)
+  val adminDb    = DbConfig.open(adminDbDsn)
+  Bootstrap.ensureDb(adminDb)
   adminDb.close()
 
   val brain  = Model.default()

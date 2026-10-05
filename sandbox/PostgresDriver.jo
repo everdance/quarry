@@ -18,16 +18,13 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class PostgresDriver(dsn: String)
+class PostgresDriver(dsn: String, schema: String)
   view Driver
 
   def fetchSchema(table: String): String =
     val conn = connect()
     val cur  = conn.cursor()
 
-    val colArgs = py.list()
-    colArgs.append(table)
-    colArgs.append("public")
     cur.execute("""
       SELECT a.attname,
              format_type(a.atttypid, a.atttypmod),
@@ -41,16 +38,13 @@ class PostgresDriver(dsn: String)
       WHERE c.relname = %s AND n.nspname = %s
         AND a.attnum > 0 AND NOT a.attisdropped
       ORDER BY a.attnum
-    """, colArgs)
+    """, py.list(table, schema))
     val colRows = cur.fetchall()
 
     if py.len(colRows) == 0 then
       conn.close()
       ""
     else
-      val conArgs = py.list()
-      conArgs.append(table)
-      conArgs.append("public")
       cur.execute("""
         SELECT pg_get_constraintdef(c.oid)
         FROM pg_catalog.pg_constraint c
@@ -58,7 +52,7 @@ class PostgresDriver(dsn: String)
         JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
         WHERE t.relname = %s AND n.nspname = %s
         ORDER BY c.contype
-      """, conArgs)
+      """, py.list(table, schema))
       val conRows = cur.fetchall()
 
       var lines: List[String] = []
@@ -70,7 +64,9 @@ class PostgresDriver(dsn: String)
 
         var colDef = "  " + colName + " " + dataType
         if notNull then colDef = colDef + " NOT NULL"
-        if defVal.asBool then colDef = colDef + " DEFAULT " + defVal.asString
+        match py.try(defVal.asString)
+        case Ok(dv) => if dv != "None" then colDef = colDef + " DEFAULT " + dv
+        case Err(_) => pass
         lines = lines + colDef
 
       for row in py.iter(conRows) do
@@ -107,7 +103,11 @@ class PostgresDriver(dsn: String)
   // ── private ────────────────────────────────────────────────────────────────
 
   private def connect(): py.Dynamic =
-    py.module("psycopg2").connect(dsn)
+    val conn = py.module("psycopg2").connect(dsn)
+    val cur  = conn.cursor()
+    cur.execute("SET search_path TO " + schema)
+    conn.commit()
+    conn
 
   private def translateSql(sql: String): String =
     sql.replace("?", "%s")

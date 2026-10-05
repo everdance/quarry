@@ -31,9 +31,14 @@ section DbConfig
 
     else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
       val psycopg2 = py.module("psycopg2")
+      val schema   = os.getenv("DB_SCHEMA", "public")
       match py.try(psycopg2.connect(dsn))
       case Err(e) => abort("DbConfig.open: cannot connect to PostgreSQL: " + e.message)
-      case Ok(conn) => new PostgresDbAdapter(conn)
+      case Ok(conn) =>
+        val cur = conn.cursor()
+        cur.execute("SET search_path TO " + schema)
+        conn.commit()
+        new PostgresDbAdapter(conn, schema)
 
     else
       abort("DbConfig.open: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + dsn)

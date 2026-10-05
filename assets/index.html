@@ -108,40 +108,26 @@
   <div id="admin-modal" class="admin-modal" style="display:none">
     <div class="admin-box">
       <div class="admin-head">
-        <span class="admin-title">Admin</span>
+        <span class="admin-title">Users</span>
         <button id="admin-close" class="icon-btn" title="Close">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
-      <div class="admin-tabs">
-        <button class="tab-btn active" data-tab="users">Users</button>
-        <button class="tab-btn" data-tab="privileges">Privileges</button>
+      <div id="admin-users-list" class="admin-scroll"></div>
+      <div class="admin-add-user">
+        <input id="new-username" type="text" placeholder="Username" autocomplete="off">
+        <input id="new-password" type="password" placeholder="Password" autocomplete="new-password">
+        <select id="new-role">
+          <option value="viewer">Viewer</option>
+          <option value="editor">Editor</option>
+          <option value="admin">Admin</option>
+        </select>
+        <label class="admin-write-label">
+          <input id="new-can-write" type="checkbox"> Can write
+        </label>
+        <button id="add-user-btn">Add</button>
       </div>
-
-      <!-- Users tab -->
-      <div id="admin-tab-users" class="admin-tab-panel">
-        <div id="admin-users-list" class="admin-scroll"></div>
-        <div class="admin-add-user">
-          <input id="new-username" type="text" placeholder="Username" autocomplete="off">
-          <input id="new-password" type="password" placeholder="Password" autocomplete="new-password">
-          <select id="new-role">
-            <option value="viewer">Viewer</option>
-            <option value="editor">Editor</option>
-            <option value="admin">Admin</option>
-          </select>
-          <button id="add-user-btn">Add user</button>
-        </div>
-        <div id="admin-user-err" class="admin-err" style="display:none"></div>
-      </div>
-
-      <!-- Privileges tab -->
-      <div id="admin-tab-privileges" class="admin-tab-panel" style="display:none">
-        <div class="admin-priv-header">
-          <select id="priv-user-sel"><option value="">Select user…</option></select>
-          <button id="save-privs-btn" disabled>Save</button>
-        </div>
-        <div id="admin-privs-content" class="admin-scroll"></div>
-      </div>
+      <div id="admin-user-err" class="admin-err" style="display:none"></div>
     </div>
   </div>
 

@@ -1,31 +1,30 @@
 //[ Auth.jo
   !
   ! In-memory auth token registry. After a successful login the server mints a
-  ! random 32-byte hex token and stores the user's identity and privilege set
-  ! under it. Every API request presents the token (query param `token`) and
-  ! Auth.verify returns the associated UserAuth — or None if unknown/expired.
+  ! random 32-byte hex token and stores the user's identity under it. Every API
+  ! request presents the token (query param `token`) and Auth.verify returns the
+  ! associated UserAuth — or None if unknown/expired.
   !
   ! Passwords are stored as bcrypt hashes in _sa_users.
+  ! Write access is a single boolean on the user row (can_write).
 //]
 
 namespace admin
 
 import harpe.ffi.threading
 
-//[ The resolved identity and privileges for one authenticated user. //]
+//[ The resolved identity for one authenticated user. //]
 class UserAuth(
-    userId: Int,
+    userId:   Int,
     username: String,
-    role: String,
-    readTables: List[String],
-    writeTables: List[String])
+    role:     String,
+    canWrite: Bool)
 
 private class UserRecord(
-    userId: Int,
-    hash: String,
-    role: String,
-    readTables: List[String],
-    writeTables: List[String])
+    userId:   Int,
+    hash:     String,
+    role:     String,
+    canWrite: Bool)
 
 class Auth(adminDbDsn: String)
   //[ In-memory registry: token (hex string) → UserAuth.
@@ -54,7 +53,7 @@ class Auth(adminDbDsn: String)
     case Some(record) =>
       if checkPassword(password, record.hash) then
         val token = py.module("secrets").token_hex(32).asString
-        val auth  = new UserAuth(record.userId, username, record.role, record.readTables, record.writeTables)
+        val auth  = new UserAuth(record.userId, username, record.role, record.canWrite)
         lock.acquire()
         registry.set(token, auth)
         lock.release()
@@ -71,37 +70,19 @@ class Auth(adminDbDsn: String)
   // ── private ──────────────────────────────────────────────────────────────
 
   private def fetchUser(username: String): Option[UserRecord] =
-    val db = DbConfig.open(adminDbDsn)
-    val userArgs = py.list(username)
-    val userResult = db.query(
-      "SELECT id, password_hash, role FROM _sa_users WHERE username = ?", userArgs)
-
-    if userResult.rows.size == 0 then
-      db.close()
-      None
+    val db     = DbConfig.open(adminDbDsn)
+    val args   = py.list(username)
+    val result = db.query(
+      "SELECT id, password_hash, role, can_write FROM _sa_users WHERE username = ?", args)
+    db.close()
+    if result.rows.size == 0 then None
     else
-      val row = userResult.rows[0]
-      val userId = row[0].asInt
-      val hash   = row[1].asString
-      val role   = row[2].asString
-
-      val privArgs = py.list(userId)
-      val privResult = db.query(
-        "SELECT table_name, can_read, can_write FROM _sa_table_privileges WHERE user_id = ?",
-        privArgs)
-
-      var readTables:  List[String] = []
-      var writeTables: List[String] = []
-
-      for privRow in py.iter(privResult.rows) do
-        val tableName = privRow[0].asString
-        val canRead   = privRow[1].asInt
-        val canWrite  = privRow[2].asInt
-        if canRead  == 1 then readTables  = readTables  + tableName
-        if canWrite == 1 then writeTables = writeTables + tableName
-
-      db.close()
-      Some(new UserRecord(userId, hash, role, readTables, writeTables))
+      val row = result.rows[0]
+      Some(new UserRecord(
+        row[0].asInt,
+        row[1].asString,
+        row[2].asString,
+        row[3].asInt == 1))
 
   //[ bcrypt password verification. //]
   private def checkPassword(password: String, stored: String): Bool =

@@ -4,26 +4,23 @@
   !
   !   Authentication
   !     GET  /login              the login page
-  !     GET  /api/auth           returns {authenticated, username, role, allowedTables}
-  !     POST /api/login          validates credentials, returns {token, username, role, allowedTables}
+  !     GET  /api/auth           returns {authenticated, username, role, can_write}
+  !     POST /api/login          validates credentials, returns {token, username, role, can_write}
   !     POST /api/logout         removes the token
   !
   !   Admin routes (role = 'admin' required):
   !     GET    /admin/users
   !     POST   /admin/users
-  !     DELETE /admin/users
-  !     GET    /admin/tables
-  !     GET    /admin/privileges
-  !     PUT    /admin/privileges
+  !     POST   /admin/users/delete
+  !     POST   /admin/users/write
   !
   !   All other /api/* routes require a valid `token` query parameter.
   !   Unknown or missing tokens get a 401.
   !
   !   SQL privilege scoping
   !     Each session's runCode tool receives HARPE_DB_DSN, HARPE_SQL_READ, and
-  !     HARPE_SQL_WRITE env vars derived from the authenticated user's row in
-  !     table_privileges. The sandbox runtime reads these and constructs a
-  !     SqlCapImpl scoped to exactly those tables.
+  !     HARPE_SQL_WRITE env vars. All data tables are readable by every user;
+  !     write access is controlled by the user's can_write flag.
   !
   !   Standard routes (unchanged from template):
   !     GET  /                   chat page
@@ -119,7 +116,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, d
   private val registry     = py.dict()
   private val registryLock = threading.Lock()
   // private val businessTables = (new SchemaLoader(dataDbDsn)).load()
-  private val admin = new AdminApi(adminDbDsn, List())
+  private val admin = new AdminApi(adminDbDsn)
   private val auth  = new Auth(adminDbDsn)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
@@ -147,9 +144,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, d
     case Request.Get("/admin/users")                   => withAdmin(u => admin.listUsers())
     case Request.Post("/admin/users")                  => withAdminPost(u => admin.createUser())
     case Request.Post("/admin/users/delete")           => withAdminPost(u => admin.deleteUser())
-    case Request.Get("/admin/tables")                  => withAdmin(u => admin.listTables())
-    case Request.Get("/admin/privileges")              => withAdmin(u => admin.getPrivileges())
-    case Request.Post("/admin/privileges")             => withAdminPost(u => admin.setPrivileges())
+    case Request.Post("/admin/users/write")            => withAdminPost(u => admin.setCanWrite())
 
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                      => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
@@ -209,25 +204,19 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, d
 
   // ── auth routes ──────────────────────────────────────────────────────────
 
-  //[ GET /api/tables — returns all tables accessible to the user with structured
-    ! column info. Privileges (can_read / can_write) come from the auth context;
-    ! column metadata is fetched live from the data DB.
+  //[ GET /api/tables — all data tables with structured column info.
+    ! can_write reflects the user's global write flag.
   //]
   private def handleTablesInfo(user: UserAuth): Response receives request, appHome =
-    val dataDb   = DbConfig.open(dataDbDsn)
-    val arr      = py.list()
-    var seen: List[String] = []
-    for tbl in user.readTables ++ user.writeTables do
-      if !seen.contains(tbl) then
-        seen = seen + tbl
-        val canRead  = user.readTables.contains(tbl)
-        val canWrite = user.writeTables.contains(tbl)
-        val cols     = dataDb.tableColumns(tbl)
-        arr.append(py.dict:
-          "name"      ~ tbl
-          "can_read"  ~ canRead
-          "can_write" ~ canWrite
-          "columns"   ~ cols)
+    val dataDb = DbConfig.open(dataDbDsn)
+    val arr    = py.list()
+    for tbl in dataDb.tables() do
+      val cols = dataDb.tableColumns(tbl)
+      arr.append(py.dict:
+        "name"      ~ tbl
+        "can_read"  ~ true
+        "can_write" ~ user.canWrite
+        "columns"   ~ cols)
     dataDb.close()
     Response.json(py.dict("tables" ~ arr))
 
@@ -237,14 +226,11 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, d
     case None =>
       Response.json(py.dict("authenticated" ~ false))
     case Some(user) =>
-      // TODO: deduplicate
-      val tableArr = py.list()
-      for t in user.readTables ++ user.writeTables do tableArr.append(t)
       Response.json: py.dict:
-        "authenticated"  ~ true
-        "username"       ~ user.username
-        "role"           ~ user.role
-        "allowedTables"  ~ tableArr
+        "authenticated" ~ true
+        "username"      ~ user.username
+        "role"          ~ user.role
+        "can_write"     ~ user.canWrite
 
   private def handleLogin(): Response receives request, appHome =
     val body     = request.json().getOrElse(py.dict())
@@ -261,13 +247,11 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, d
         match auth.verify(token)
         case None => Response.complete(Status.ServerError, Mime.Json, "{\"error\":\"auth error\"}")
         case Some(user) =>
-          val tableArr = py.list()
-          for t in user.readTables ++ user.writeTables do tableArr.append(t)
           Response.json: py.dict:
-            "token"         ~ token
-            "username"      ~ user.username
-            "role"          ~ user.role
-            "allowedTables" ~ tableArr
+            "token"     ~ token
+            "username"  ~ user.username
+            "role"      ~ user.role
+            "can_write" ~ user.canWrite
 
   private def handleLogout(): Response receives request, appHome =
     val body  = request.json().getOrElse(py.dict())
@@ -399,18 +383,24 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, d
   //[ Environment variables handed to every guest program for this user.
     !
     ! HARPE_DB_DSN        — canonical DSN for the data DB (sqlite:/// or postgresql://)
-    ! HARPE_SQL_READ      — comma-separated tables the user may SELECT
-    ! HARPE_SQL_WRITE     — comma-separated tables the user may INSERT/UPDATE
+    ! HARPE_SQL_READ      — all data tables (comma-separated); every user can SELECT
+    ! HARPE_SQL_WRITE     — same tables if user.canWrite, else empty
     !
     ! The sandbox runtime reads these and constructs a SqlCapImpl scoped to
     ! exactly these tables. The guest code cannot see or override them.
   //]
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
+    val dataDb    = DbConfig.open(dataDbDsn)
+    val allTables = dataDb.tables()
+    dataDb.close()
+    val readList  = allTables.join(",")
+    val writeList = if user.canWrite then readList else ""
+    val schemaEnv = Map("HARPE_DB_SCHEMA" ~ os.getenv("DB_SCHEMA", "public"))
     Map(
       "HARPE_DATA_DIR"  ~ dataDir,
       "HARPE_DB_DSN"    ~ dataDbDsn,
-      "HARPE_SQL_READ"  ~ user.readTables.join(","),
-      "HARPE_SQL_WRITE" ~ user.writeTables.join(","))
+      "HARPE_SQL_READ"  ~ readList,
+      "HARPE_SQL_WRITE" ~ writeList) ++ schemaEnv
 
   private def createSession(user: UserAuth): Session receives appHome =
     val id      = time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)

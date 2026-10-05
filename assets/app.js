@@ -27,7 +27,6 @@ var authToken = sessionStorage.getItem('admin_token') || '';
 var authUser  = '';
 var authRole  = '';
 var currentChart = null;
-var adminAllTables = [];
 var tablesOpen = {};          // {tableName: bool}
 var tablesSectionOpen = true;
 
@@ -979,32 +978,9 @@ document.getElementById('admin-btn').addEventListener('click', openAdminPanel);
 document.getElementById('admin-close').addEventListener('click', function() { adminModal.style.display = 'none'; });
 adminModal.addEventListener('click', function(e) { if (e.target === adminModal) adminModal.style.display = 'none'; });
 
-adminModal.querySelectorAll('.tab-btn').forEach(function(btn) {
-  btn.addEventListener('click', function() {
-    adminModal.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
-    btn.classList.add('active');
-    var tab = btn.dataset.tab;
-    document.getElementById('admin-tab-users').style.display      = tab === 'users'      ? '' : 'none';
-    document.getElementById('admin-tab-privileges').style.display = tab === 'privileges' ? '' : 'none';
-    if (tab === 'privileges') loadPrivilegesUserSel();
-  });
-});
-
 function openAdminPanel() {
   adminModal.style.display = 'flex';
-  adminModal.querySelectorAll('.tab-btn').forEach(function(b) { b.classList.remove('active'); });
-  adminModal.querySelector('[data-tab="users"]').classList.add('active');
-  document.getElementById('admin-tab-users').style.display      = '';
-  document.getElementById('admin-tab-privileges').style.display = 'none';
   loadAdminUsers();
-  loadAdminTables();
-}
-
-function loadAdminTables() {
-  fetch(apiUrl('/admin/tables'))
-    .then(function(r) { return r.json(); })
-    .then(function(data) { adminAllTables = data.tables || []; })
-    .catch(function() {});
 }
 
 function loadAdminUsers() {
@@ -1018,43 +994,46 @@ function renderAdminUsers(users) {
   var list = document.getElementById('admin-users-list');
   if (!users.length) {
     list.innerHTML = '<div class="admin-empty">No users yet.</div>';
-  } else {
-    var table = el('table', 'admin-table');
-    var thead = el('thead');
-    var hrow  = el('tr');
-    ['Username', 'Role', ''].forEach(function(h) { hrow.appendChild(el('th', null, h)); });
-    thead.appendChild(hrow);
-    table.appendChild(thead);
-    var tbody = el('tbody');
-    users.forEach(function(u) {
-      var tr   = el('tr');
-      tr.appendChild(el('td', null, u.username));
-      var roleTd = el('td');
-      roleTd.appendChild(el('span', 'admin-role admin-role-' + u.role, u.role));
-      tr.appendChild(roleTd);
-      var td  = el('td', 'admin-actions');
-      var del = el('button', 'admin-del-btn', 'Delete');
-      del.addEventListener('click', function() { deleteAdminUser(u.id, u.username); });
-      td.appendChild(del);
-      tr.appendChild(td);
-      tbody.appendChild(tr);
-    });
-    table.appendChild(tbody);
-    list.innerHTML = '';
-    list.appendChild(table);
+    return;
   }
-
-  // Keep priv-user-sel in sync
-  var sel    = document.getElementById('priv-user-sel');
-  var prevId = sel.value;
-  sel.innerHTML = '<option value="">Select user\u2026</option>';
+  var table = el('table', 'admin-table');
+  var thead = el('thead');
+  var hrow  = el('tr');
+  ['Username', 'Role', 'Write', ''].forEach(function(h) { hrow.appendChild(el('th', null, h)); });
+  thead.appendChild(hrow);
+  table.appendChild(thead);
+  var tbody = el('tbody');
   users.forEach(function(u) {
-    var o = document.createElement('option');
-    o.value = u.id;
-    o.textContent = u.username + ' (' + u.role + ')';
-    sel.appendChild(o);
+    var tr = el('tr');
+    tr.appendChild(el('td', null, u.username));
+    var roleTd = el('td');
+    roleTd.appendChild(el('span', 'admin-role admin-role-' + u.role, u.role));
+    tr.appendChild(roleTd);
+    var writeTd = el('td', 'admin-write-td');
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!u.can_write;
+    cb.addEventListener('change', function() { setUserCanWrite(u.id, cb.checked); });
+    writeTd.appendChild(cb);
+    tr.appendChild(writeTd);
+    var td  = el('td', 'admin-actions');
+    var del = el('button', 'admin-del-btn', 'Delete');
+    del.addEventListener('click', function() { deleteAdminUser(u.id, u.username); });
+    td.appendChild(del);
+    tr.appendChild(td);
+    tbody.appendChild(tr);
   });
-  if (prevId) sel.value = prevId;
+  table.appendChild(tbody);
+  list.innerHTML = '';
+  list.appendChild(table);
+}
+
+function setUserCanWrite(id, canWrite) {
+  fetch(apiUrl('/admin/users/write'), {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({id: id, can_write: canWrite})
+  }).catch(function() {});
 }
 
 document.getElementById('add-user-btn').addEventListener('click', function() {
@@ -1071,7 +1050,7 @@ document.getElementById('add-user-btn').addEventListener('click', function() {
   fetch(apiUrl('/admin/users'), {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({username: username, password: password, role: role})
+    body: JSON.stringify({username: username, password: password, role: role, can_write: document.getElementById('new-can-write').checked})
   })
   .then(function(r) { return r.json(); })
   .then(function(data) {
@@ -1097,95 +1076,6 @@ function deleteAdminUser(id, username) {
   .then(function(r) { return r.json(); })
   .then(function(data) { if (data.ok) loadAdminUsers(); })
   .catch(function() {});
-}
-
-// ── Privileges tab ────────────────────────────────────────────────────────────
-
-function loadPrivilegesUserSel() {
-  // Refresh the user list (also repopulates priv-user-sel)
-  loadAdminUsers();
-  loadAdminTables();
-}
-
-document.getElementById('priv-user-sel').addEventListener('change', function() {
-  var userId = this.value;
-  document.getElementById('save-privs-btn').disabled = !userId;
-  if (userId) loadUserPrivileges(userId);
-  else document.getElementById('admin-privs-content').innerHTML = '';
-});
-
-document.getElementById('save-privs-btn').addEventListener('click', function() {
-  var userId = document.getElementById('priv-user-sel').value;
-  if (!userId) return;
-  var privs = [];
-  document.querySelectorAll('#admin-privs-content .priv-row').forEach(function(row) {
-    privs.push({
-      table_name: row.dataset.table,
-      can_read:   row.querySelector('.priv-read').checked  ? 1 : 0,
-      can_write:  row.querySelector('.priv-write').checked ? 1 : 0
-    });
-  });
-  var btn = document.getElementById('save-privs-btn');
-  btn.disabled = true;
-  fetch(apiUrl('/admin/privileges'), {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({user_id: parseInt(userId, 10), privileges: privs})
-  })
-  .then(function(r) { return r.json(); })
-  .then(function(data) {
-    btn.disabled = false;
-    if (data.ok) {
-      btn.textContent = 'Saved!';
-      setTimeout(function() { btn.textContent = 'Save'; }, 1500);
-    }
-  })
-  .catch(function() { btn.disabled = false; });
-});
-
-function loadUserPrivileges(userId) {
-  var content = document.getElementById('admin-privs-content');
-  content.innerHTML = '<div class="admin-empty">Loading\u2026</div>';
-  fetch(apiUrl('/admin/privileges') + '&user=' + encodeURIComponent(userId))
-    .then(function(r) { return r.json(); })
-    .then(function(data) { renderPrivileges(data.privileges || []); })
-    .catch(function() { content.innerHTML = '<div class="admin-empty">Failed to load.</div>'; });
-}
-
-function renderPrivileges(privs) {
-  var content = document.getElementById('admin-privs-content');
-  var privMap = {};
-  privs.forEach(function(p) { privMap[p.table_name] = p; });
-  var tables = adminAllTables.length ? adminAllTables : Object.keys(privMap);
-  if (!tables.length) {
-    content.innerHTML = '<div class="admin-empty">No tables found.</div>';
-    return;
-  }
-  var table = el('table', 'admin-table');
-  var thead = el('thead');
-  var hrow  = el('tr');
-  ['Table', 'Read', 'Write'].forEach(function(h) { hrow.appendChild(el('th', null, h)); });
-  thead.appendChild(hrow);
-  table.appendChild(thead);
-  var tbody = el('tbody');
-  tables.forEach(function(tbl) {
-    var p  = privMap[tbl] || {can_read: 0, can_write: 0};
-    var tr = el('tr', 'priv-row');
-    tr.dataset.table = tbl;
-    tr.appendChild(el('td', 'priv-table-name', tbl));
-    ['priv-read', 'priv-write'].forEach(function(cls, i) {
-      var td = el('td', 'priv-check');
-      var cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.className = cls;
-      cb.checked = !!(i === 0 ? p.can_read : p.can_write);
-      td.appendChild(cb);
-      tr.appendChild(td);
-    });
-    tbody.appendChild(tr);
-  });
-  table.appendChild(tbody);
-  content.innerHTML = '';
-  content.appendChild(table);
 }
 
 // ── Init ──────────────────────────────────────────────────────────────────────

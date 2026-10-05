@@ -48,7 +48,8 @@ private def run(): Unit receives stdout =
     if dbDsn.startsWith("sqlite:///") then
       new SqliteDriver(dbDsn.split("///")[1])
     else if dbDsn.startsWith("postgresql://") || dbDsn.startsWith("postgres://") then
-      new PostgresDriver(dbDsn)
+      val schema = os.getenv("HARPE_DB_SCHEMA", "public")
+      new PostgresDriver(dbDsn, schema)
     else
       abort ("sandbox: unsupported DB DSN scheme: " + dbDsn)
 
