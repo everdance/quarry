@@ -87,15 +87,14 @@ class PostgresDriver(dsn: String, schema: String)
       SqlOk([], [], count)
     else
       var cols: List[String] = []
-      var rows: List[List[String]] = []
+      var rows: List[List[SqlValue]] = []
       val desc = cur.description
       for colDesc in py.iter(desc) do
         cols = cols + colDesc[0].asString
-      val strFn = py.module("builtins").str
       for rawRow in py.iter(cur.fetchall()) do
-        var cells: List[String] = []
+        var cells: List[SqlValue] = []
         for i in 0 to (cols.size - 1) do
-          cells = cells + rawRow[i].asString
+          cells = cells + toSqlValue(rawRow[i])
         rows = rows + cells
       conn.close()
       SqlOk(cols, rows, rows.size)

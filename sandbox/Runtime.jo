@@ -98,11 +98,7 @@ private class SqlCapImpl(
     case SqlOk(columns, rows, rowCount) =>
       val colArr = py.list()
       for c in columns do colArr.append(c)
-      val rowArr = py.list()
-      for row in rows do
-        val cells = py.list()
-        for cell in row do cells.append(cell)
-        rowArr.append(cells)
+      val rowArr = buildRowArr(rows)
       val obj = py.dict(
         "type"     ~ "table",
         "columns"  ~ colArr,
@@ -122,11 +118,7 @@ private class SqlCapImpl(
     case SqlOk(columns, rows, rowCount) =>
       val colArr = py.list()
       for c in columns do colArr.append(c)
-      val rowArr = py.list()
-      for row in rows do
-        val cells = py.list()
-        for cell in row do cells.append(cell)
-        rowArr.append(cells)
+      val rowArr = buildRowArr(rows)
       val yColsArr = py.list()
       for y in yCols do yColsArr.append(y)
       val obj = py.dict(
@@ -140,6 +132,27 @@ private class SqlCapImpl(
       println json.dumps(obj).asString
 
   // ── private ────────────────────────────────────────────────────────────────
+
+  //[ Convert List[List[SqlValue]] to a nested Python list of native Python values
+    ! so that json.dumps serializes each cell with the correct JSON type.
+  //]
+  private def buildRowArr(rows: List[List[SqlValue]]): py.List =
+    val rowArr = py.list()
+    for row in rows do
+      val cells = py.list()
+      for cell in row do cells.append(sqlValueToPy(cell))
+      rowArr.append(cells)
+    rowArr
+
+  //[ Map a SqlValue to the corresponding native Python value for JSON serialization. //]
+  private def sqlValueToPy(v: SqlValue): py.Dynamic =
+    match v
+    case SqlText(s)  => py.dynamic(s)
+    case SqlInt(n)   => py.dynamic(n)
+    case SqlLong(n)  => py.dynamic(n)
+    case SqlFloat(n) => py.dynamic(n)
+    case SqlBool(b)  => py.dynamic(b)
+    case SqlNull     => py.module("builtins").None
 
   private def runSql(sql: String, allowed: List[String], isDml: Bool): SqlResult =
     match guardSql(sql, allowed, isDml)

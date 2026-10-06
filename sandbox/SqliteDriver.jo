@@ -15,10 +15,8 @@ class SqliteDriver(path: String)
 
   def fetchSchema(table: String): String =
     val conn = connect()
-    val args = py.list()
-    args.append(table)
     val cur = conn.execute(
-      "SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)", args)
+      "SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)", py.list(table))
     val row = cur.fetchone()
     conn.close()
     if py.len(row) > 0 then row[0].asString else ""
@@ -34,15 +32,14 @@ class SqliteDriver(path: String)
       SqlOk([], [], count)
     else
       var cols: List[String] = []
-      var rows: List[List[String]] = []
+      var rows: List[List[SqlValue]] = []
       val desc = cur.description
       for colDesc in py.iter(desc) do
         cols = cols + colDesc[0].asString
-      val strFn = py.module("builtins").str
       for rawRow in py.iter(cur.fetchall()) do
-        var cells: List[String] = []
+        var cells: List[SqlValue] = []
         for i in 0 to (cols.size - 1) do
-          cells = cells + rawRow[i].asString
+          cells = cells + toSqlValue(rawRow[i])
         rows = rows + cells
       conn.close()
       SqlOk(cols, rows, rows.size)
@@ -51,4 +48,5 @@ class SqliteDriver(path: String)
 
   private def connect(): py.Dynamic =
     py.module("sqlite3").connect(path)
+
 end
