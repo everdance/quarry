@@ -79,6 +79,7 @@ body {
   width: 240px; flex: none; background: var(--panel);
   border-right: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 10px; padding: 14px 8px;
+  overflow-y: hidden;
 }
 body.collapsed #sidebar { display: none; }
 .brand { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
@@ -99,7 +100,7 @@ body.collapsed #sidebar { display: none; }
 }
 .newchat:hover { background: var(--agent); }
 .newchat svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
-.sessions { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.sessions { flex: none; display: flex; flex-direction: column; gap: 2px; }
 .session-item {
   padding: 6px 5px 6px 8px; border-radius: var(--radius); cursor: pointer; color: var(--ink);
   display: flex; align-items: center; gap: 4px; font-size: 13px;
@@ -386,9 +387,13 @@ body.collapsed .opener { display: grid; }
 }
 
 /* ── Table explorer ──────────────────────────────────────────────────────── */
+.sidebar-middle {
+  flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 10px;
+}
 .tables-section {
   display: flex; flex-direction: column; gap: 1px;
-  overflow-y: auto; max-height: 40vh;
+  flex: none;
 }
 .tbl-empty { font-size: 12px; color: var(--muted); padding: 4px 8px; }
 
