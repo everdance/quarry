@@ -61,22 +61,26 @@ interface SqlCap
   //[ Print a SqlResult as a structured JSON line for the data pane.
     !
     ! Always call this after query/mutate so results appear in the UI.
-    ! Prints: {"type":"table","columns":[...],"rows":[[...],...],"rowCount":N}
-    ! or:     {"type":"error","message":"..."}
+    ! Pass the same SQL string you gave to query() or mutate() so the UI
+    ! can display it in the SQL inspector.
+    !
+    ! Prints: {"type":"table","sql":"...","columns":[...],"rows":[[...],...],"rowCount":N}
+    ! or:     {"type":"error","sql":"...","message":"..."}
   //]
-  def printResult(result: SqlResult): Unit receives stdout
+  def printResult(result: SqlResult, stmt: String): Unit receives stdout
 
   //[ Print a SqlResult as a chart in the data pane.
     !
     ! chartType — "bar" | "line" | "pie"
     ! xCol      — column name to use as labels / x-axis
     ! yCols     — one or more column names to plot as data series
+    ! stmt      — the SQL string passed to query() (shown in the SQL inspector)
     !
     ! Use instead of printResult when the data is naturally visual.
     ! The user can still toggle to the table view in the UI.
     ! Falls back to an error panel if result is SqlErr.
   //]
-  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String]): Unit receives stdout
+  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String], stmt: String): Unit receives stdout
 end
 
 //[ The scoped SQL capability for this authenticated user's session. //]

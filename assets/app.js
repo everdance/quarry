@@ -543,19 +543,10 @@ function parseSqlResult(output) {
   return null;
 }
 
-// Extract the SQL from the Jo program source (heuristic: find sql.query/mutate call)
-function extractSql(code) {
-  var m = /sql\.(query|mutate)\(\s*"([\s\S]*?)"\s*\)/.exec(code || '');
-  if (m) return { op: m[1], sql: m[2].replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\"/g, '"') };
-  var m2 = /sql\.(query|mutate)\(\s*"""([\s\S]*?)"""\s*\)/.exec(code || '');
-  if (m2) return { op: m2[1], sql: m2[2].trim() };
-  return null;
-}
-
 function processStepsForDataPane(steps) {
   for (var i = steps.length - 1; i >= 0; i--) {
     var result = parseSqlResult(steps[i].output);
-    if (result) { renderDataPane(result, extractSql(steps[i].code)); return; }
+    if (result) { renderDataPane(result); return; }
   }
 }
 
@@ -689,12 +680,13 @@ function buildChart(columns, rows, chartType, xCol, yCols, container) {
 
 // ── Main data pane renderer ───────────────────────────────────────────────────
 
-function renderDataPane(result, sqlInfo) {
-  // SQL inspector
-  if (sqlInfo) {
-    sqlCode.textContent = sqlInfo.sql;
-    sqlCode.className = 'sql-inspector-code ' + (sqlInfo.op === 'query' ? 'sql-select' : 'sql-dml');
-    sqlLabel.textContent = 'SQL · ' + sqlInfo.op.toUpperCase();
+function renderDataPane(result) {
+  // SQL inspector — sql is embedded in the result JSON by the runtime
+  if (result.sql) {
+    var isDml = /^\s*(insert|update)\b/i.test(result.sql.trim());
+    sqlCode.textContent = result.sql.trim();
+    sqlCode.className = 'sql-inspector-code ' + (isDml ? 'sql-dml' : 'sql-select');
+    sqlLabel.textContent = isDml ? 'SQL · MUTATE' : 'SQL · QUERY';
     sqlInspector.setAttribute('open', '');
   }
 

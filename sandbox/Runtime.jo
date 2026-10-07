@@ -92,7 +92,7 @@ private class SqlCapImpl(
   def mutate(sql: String): SqlResult =
     runSql(sql, writeTables, true)
 
-  def printResult(result: SqlResult): Unit =
+  def printResult(result: SqlResult, stmt: String): Unit =
     val json = py.module("json")
     match result
     case SqlOk(columns, rows, rowCount) =>
@@ -101,19 +101,20 @@ private class SqlCapImpl(
       val rowArr = buildRowArr(rows)
       val obj = py.dict(
         "type"     ~ "table",
+        "sql"      ~ stmt,
         "columns"  ~ colArr,
         "rows"     ~ rowArr,
         "rowCount" ~ rowCount)
       println json.dumps(obj).asString
     case SqlErr(message) =>
-      val obj = py.dict("type" ~ "error", "message" ~ message)
+      val obj = py.dict("type" ~ "error", "sql" ~ stmt, "message" ~ message)
       println json.dumps(obj).asString
 
-  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String]): Unit =
+  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String], stmt: String): Unit =
     val json = py.module("json")
     match result
     case SqlErr(message) =>
-      val obj = py.dict("type" ~ "error", "message" ~ message)
+      val obj = py.dict("type" ~ "error", "sql" ~ stmt, "message" ~ message)
       println json.dumps(obj).asString
     case SqlOk(columns, rows, rowCount) =>
       val colArr = py.list()
@@ -123,6 +124,7 @@ private class SqlCapImpl(
       for y in yCols do yColsArr.append(y)
       val obj = py.dict(
         "type"      ~ "chart",
+        "sql"       ~ stmt,
         "chartType" ~ chartType,
         "xCol"      ~ xCol,
         "yCols"     ~ yColsArr,
