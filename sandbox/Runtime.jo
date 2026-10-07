@@ -152,7 +152,7 @@ private class SqlCapImpl(
     case SqlLong(n)  => py.dynamic(n)
     case SqlFloat(n) => py.dynamic(n)
     case SqlBool(b)  => py.dynamic(b)
-    case SqlNull     => py.module("builtins").None
+    case SqlNull     => py.dict().get("_")
 
   private def runSql(sql: String, allowed: List[String], isDml: Bool): SqlResult =
     match guardSql(sql, allowed, isDml)
