@@ -129,7 +129,12 @@ loginForm.addEventListener('submit', function(e) {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({username: username, password: password})
   })
-  .then(function(r){ return r.json(); })
+  .then(function(r){
+    if (!r.ok && r.status >= 500) {
+      throw new Error('Server error (' + r.status + ')');
+    }
+    return r.json();
+  })
   .then(function(data) {
     loginBtn.disabled = false;
     loginBtn.textContent = 'Sign in';
@@ -144,10 +149,10 @@ loginForm.addEventListener('submit', function(e) {
       loginErr.style.display = 'block';
     }
   })
-  .catch(function() {
+  .catch(function(err) {
     loginBtn.disabled = false;
     loginBtn.textContent = 'Sign in';
-    loginErr.textContent = 'Connection error';
+    loginErr.textContent = err && err.message ? err.message : 'Connection error';
     loginErr.style.display = 'block';
   });
 });
@@ -296,6 +301,12 @@ function sendMessage() {
     body: JSON.stringify(body)
   })
   .then(function(r) {
+    if (!r.ok) {
+      statusBubble.textContent = 'Server error (' + r.status + ')';
+      statusBubble.classList.add('error');
+      endTurn();
+      return;
+    }
     var reader = r.body.getReader();
     var decoder = new TextDecoder();
     var buf = '';
@@ -316,7 +327,11 @@ function sendMessage() {
           handleEvent(ev);
         });
         pump();
-      }).catch(function(){ finishTurn(statusEl, agentBubble, agentText, stepsList); });
+      }).catch(function(){
+        statusBubble.textContent = 'Connection lost';
+        statusBubble.classList.add('error');
+        finishTurn(statusEl, agentBubble, agentText, stepsList);
+      });
     }
 
     function handleEvent(ev) {
@@ -386,7 +401,11 @@ function sendMessage() {
 
     pump();
   })
-  .catch(function() { endTurn(); });
+  .catch(function() {
+    statusBubble.textContent = 'Connection error';
+    statusBubble.classList.add('error');
+    endTurn();
+  });
 }
 
 function cancelTurn() {
@@ -848,12 +867,8 @@ input.addEventListener('input', function() {
 // ── Table explorer ───────────────────────────────────────────────────────────
 
 var ACTIONS = [
-  { id: 'browse', label: 'Browse',  tpl: function(t){ return 'Show me the first 20 rows from ' + t + '.'; },          send: true  },
-  { id: 'filter', label: 'Filter',  tpl: function(t){ return 'Find rows in ' + t + ' where '; },                      send: false },
-  { id: 'count',  label: 'Count',   tpl: function(t){ return 'How many rows are in ' + t + '?'; },                    send: true  },
-  { id: 'insert', label: 'Insert',  tpl: function(t){ return 'Add a new row to ' + t + ' with '; },                   send: false, write: true },
-  { id: 'update', label: 'Update',  tpl: function(t){ return 'Update rows in ' + t + ' where '; },                    send: false, write: true },
-  { id: 'delete', label: 'Delete',  tpl: function(t){ return 'Delete rows from ' + t + ' where '; },                  send: false, write: true }
+  { id: 'filter', label: 'Query',   tpl: function(t){ return 'Find rows in ' + t + ' where '; },                      send: false },
+  { id: 'count',  label: 'Count',   tpl: function(t){ return 'How many rows are in ' + t + '?'; },                    send: true  }
 ];
 
 document.getElementById('tables-toggle').addEventListener('click', function() {

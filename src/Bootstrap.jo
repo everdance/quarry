@@ -3,7 +3,7 @@
   ! First-run database setup. Called from Main.jo before the server starts.
   !
   !   1. Create _sa_* tables in the admin DB if they don't exist
-  !   2. Seed the admin account from SA_ADMIN_USERNAME / SA_ADMIN_PASSWORD
+  !   2. Seed the admin account with the given credentials
   !      (only when _sa_users is empty — truly first run)
   !
   ! The admin DB is always local SQLite (admin.db). The caller opens the
@@ -12,14 +12,12 @@
 
 namespace admin
 
-import harpe.ffi.os
-
 section Bootstrap
 
   //[ Bootstrap schema and seed admin into the given admin DB connection. //]
-  def ensureDb(adminDb: DbAdapter): Unit =
+  def ensureDb(adminDb: DbAdapter, username: String, password: String): Unit =
     bootstrapSchema(adminDb)
-    seedAdmin(adminDb)
+    seedAdmin(adminDb, username, password)
 
   // ── private ──────────────────────────────────────────────────────────────
 
@@ -48,14 +46,12 @@ section Bootstrap
       )
     """, py.list())
 
-  private def seedAdmin(adminDb: DbAdapter): Unit =
+  private def seedAdmin(adminDb: DbAdapter, username: String, password: String): Unit =
     val countResult = adminDb.query("SELECT COUNT(*) FROM _sa_users", py.list())
     val count = countResult.rows[0][0].asInt
 
     if count == 0 then
-      val username = os.getenv("SA_ADMIN_USERNAME", "admin")
-      val password = os.getenv("SA_ADMIN_PASSWORD", "admin")
-      val hash     = Auth.hashPassword(password)
+      val hash = Auth.hashPassword(password)
       val args     = py.list(username, hash)
       val _ = adminDb.exec(
         "INSERT INTO _sa_users (username, password_hash, role, can_write) VALUES (?, ?, 'admin', 1)",

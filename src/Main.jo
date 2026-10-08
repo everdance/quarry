@@ -28,18 +28,23 @@ private def serve(): Unit receives stdout, appHome =
     println "Error: assets/index.html not found."
     sys.exit(1)
 
+  val config = Config.load(appHome)
+
+  // If model is set in config.yml, propagate it to the env so Model.default() picks it up.
+  if config.model != "" then
+    py.module("os").environ.__setitem__("MODEL", config.model)
+
   // Open admin DB (always local SQLite), bootstrap on first run.
   val adminDbDsn = DbConfig.adminDbDsn(appHome)
-  val dataDbDsn  = DbConfig.resolveDsn(appHome)
   val adminDb    = DbConfig.open(adminDbDsn)
-  Bootstrap.ensureDb(adminDb)
+  Bootstrap.ensureDb(adminDb, config.adminUsername, config.adminPassword)
   adminDb.close()
 
   val brain  = Model.default()
-  val server = new ChatServer(brain, "Data Agent", appHome, adminDbDsn, dataDbDsn)
+  val server = new ChatServer(brain, "Data Agent", appHome, adminDbDsn, config)
 
-  val host = os.getenv("HOST", "127.0.0.1")
-  val port = Int.parse(os.getenv("PORT", "8765")) rescue None => 8765
+  val host = config.host
+  val port = config.port
 
   val app = new WebApp([], WebApp.Fallback(() => server.route(), Route.defaultMaxReqBody))
   val httpd = py.module("waitress").create_server:

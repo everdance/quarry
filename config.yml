@@ -1,0 +1,41 @@
+# Data Agent configuration.
+# API keys (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.) stay in .env — they are secrets.
+
+server:
+  host: 127.0.0.1
+  port: 8765
+
+# Model to use. Must match a provider whose API key is set in .env.
+# Examples: claude-opus-4-6, claude-sonnet-4-6, gpt-4.1
+model: claude-opus-4-6
+
+# Admin seed account — used only on the very first run to create the admin user.
+# Change the password after setup.
+admin:
+  username: admin
+  password: admin
+
+# Data sources accessible to the agent.
+# Each entry requires: id, name, dsn
+# Optional: schema (PostgreSQL only, defaults to "public")
+#
+# DSN formats:
+#   sqlite:///relative/to/app/path.db
+#   postgresql://user:password@host:5432/dbname
+#
+# The agent receives one SqlCap per entry, keyed by id.
+# Example with two sources:
+#
+#   - id: production
+#     name: Production DB
+#     dsn: postgresql://user:pass@db.example.com:5432/prod
+#     schema: public
+#
+#   - id: reports
+#     name: Reports
+#     dsn: sqlite:///data/reports.db
+
+datasources:
+  - id: default
+    name: Default
+    dsn: sqlite:///data/local.db

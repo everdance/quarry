@@ -1,0 +1,61 @@
+//[ Config.jo
+  !
+  ! Loads all application configuration from config.yml.
+  ! API keys (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.) are not here — they
+  ! are secrets and remain in .env.
+//]
+
+namespace admin
+
+import harpe.ffi.os
+import harpe.util.File
+
+//[ A configured data source. //]
+class DatasourceConfig(id: String, name: String, dsn: String, schema: String)
+
+//[ Full application configuration loaded from config.yml. //]
+class AppConfig(
+  host:          String,
+  port:          Int,
+  model:         String,
+  adminUsername: String,
+  adminPassword: String,
+  datasources:   List[DatasourceConfig])
+
+section Config
+
+  //[ Load configuration from config.yml in appHome.
+    ! Aborts with a clear message if the file is missing or malformed.
+  //]
+  def load(appHome: String): AppConfig =
+    val path = os.path.join(appHome, "config.yml")
+    if !os.path.isfile(path) then
+      abort("Config: config.yml not found at " + path + ". Copy config.yml.example to config.yml and edit it.")
+    val yaml = py.module("yaml")
+    val raw = match py.try(yaml.safe_load(File.read(path)))
+      case Err(e) => abort("Config: failed to parse config.yml: " + e.message)
+      case Ok(v)  => v
+
+    val host  = match py.try(raw["server"]["host"]) case Ok(v) => v.asString case Err(_) => "127.0.0.1"
+    val port  = match py.try(raw["server"]["port"]) case Ok(v) => v.asInt    case Err(_) => 8765
+    val model = match py.try(raw["model"])          case Ok(v) => v.asString case Err(_) => ""
+
+    val adminUsername = match py.try(raw["admin"]["username"]) case Ok(v) => v.asString case Err(_) => "admin"
+    val adminPassword = match py.try(raw["admin"]["password"]) case Ok(v) => v.asString case Err(_) => "admin"
+
+    val dsList = match py.try(raw["datasources"])
+      case Err(_) => abort("Config: datasources section is required in config.yml")
+      case Ok(v)  => v
+
+    var sources: List[DatasourceConfig] = []
+    for item in py.iter(dsList) do
+      val rawDsn = item["dsn"].asString
+      val schema = match py.try(item["schema"]) case Ok(v) => v.asString case Err(_) => "public"
+      sources = sources + new DatasourceConfig(
+        id     = item["id"].asString,
+        name   = item["name"].asString,
+        dsn    = DbConfig.resolveDsnStr(appHome, rawDsn),
+        schema = schema)
+
+    new AppConfig(host, port, model, adminUsername, adminPassword, sources)
+end

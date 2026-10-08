@@ -11,5 +11,8 @@ sqlglot>=25.0
 # Password hashing
 bcrypt>=4.0
 
+# yaml
+pyyaml>=6.0.3
+
 # PostgreSQL driver (optional — only needed when DB_DSN=postgresql://)
 psycopg2-binary>=2.9
