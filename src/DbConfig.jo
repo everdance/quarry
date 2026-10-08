@@ -2,8 +2,9 @@
   !
   ! Factory for DbAdapter instances and DSN resolution.
   !
-  !   DbConfig.open(dsn)         — open a connection for the given DSN
+  !   DbConfig.open(dsn)           — open a connection for the given DSN
   !   DbConfig.resolveDsn(appHome) — resolve DB_DSN env var to a canonical DSN
+  !   DbConfig.adminDbDsn(appHome)   — DSN for the local SQLite admin DB (_sa_* tables)
   !
   ! Supported DSN schemes:
   !   sqlite:///relative/path     relative to appHome
@@ -30,9 +31,14 @@ section DbConfig
 
     else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
       val psycopg2 = py.module("psycopg2")
+      val schema   = os.getenv("DB_SCHEMA", "public")
       match py.try(psycopg2.connect(dsn))
       case Err(e) => abort("DbConfig.open: cannot connect to PostgreSQL: " + e.message)
-      case Ok(conn) => new PostgresDbAdapter(conn)
+      case Ok(conn) =>
+        val cur = conn.cursor()
+        cur.execute("SET search_path TO " + schema)
+        conn.commit()
+        new PostgresDbAdapter(conn, schema)
 
     else
       abort("DbConfig.open: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + dsn)
@@ -54,4 +60,12 @@ section DbConfig
       "sqlite:///" + absPath
     else
       raw
+
+  //[ Return the DSN for the local SQLite database that stores _sa_* app tables.
+    ! Always lives at {appHome}/data/admin.db regardless of the target DB.
+  //]
+  def adminDbDsn(appHome: String): String =
+    val dir = os.path.join(appHome, "data")
+    if !os.path.isdir(dir) then File.ensureDir(dir)
+    "sqlite:///" + os.path.join(appHome, "data", "admin.db")
 end

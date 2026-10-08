@@ -1,4 +1,5 @@
-DB_FILE   := data/local.db
+DB_FILE    := data/local.db
+ADMIN_FILE := data/admin.db
 MD_IT_URL    := https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js
 MD_IT_OUT    := assets/markdown-it.min.js
 CHART_JS_URL := https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js
@@ -37,8 +38,8 @@ seed:
 	sqlite3 $(DB_FILE) < data/seed.sql
 	@echo "Seeded $(DB_FILE)"
 
-## Wipe local DB and re-seed
+## Wipe local DB and admin DB, then re-seed
 reset:
-	@rm -f $(DB_FILE)
+	@rm -f $(DB_FILE) $(ADMIN_FILE)
 	@$(MAKE) seed
 	@echo "Reset complete"

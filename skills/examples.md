@@ -17,12 +17,13 @@ namespace sandbox.guest
 import sandbox.api.*
 
 def runTask(): Unit receives IO.stdout, sql =
-  val result = sql.query("""
+  val stmt = """
     SELECT name, category, price, stock, sku
     FROM products
     ORDER BY category, name
-  """)
-  sql.printResult(result)
+  """
+  val result = sql.query(stmt)
+  sql.printResult(result, stmt)
 
   match result
   case SqlOk(_, _, n) => println n.toString + " products"
@@ -36,7 +37,7 @@ namespace sandbox.guest
 import sandbox.api.*
 
 def runTask(): Unit receives IO.stdout, sql =
-  val result = sql.query("""
+  val stmt = """
     SELECT
       category,
       COUNT(*)        AS product_count,
@@ -47,8 +48,9 @@ def runTask(): Unit receives IO.stdout, sql =
     FROM products
     GROUP BY category
     ORDER BY total_stock DESC
-  """)
-  sql.printResult(result)
+  """
+  val result = sql.query(stmt)
+  sql.printResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " categories"
   case SqlErr(msg)    => println msg
@@ -61,7 +63,7 @@ namespace sandbox.guest
 import sandbox.api.*
 
 def runTask(): Unit receives IO.stdout, sql =
-  val result = sql.query("""
+  val stmt = """
     SELECT
       o.id           AS order_id,
       p.name         AS product,
@@ -73,8 +75,9 @@ def runTask(): Unit receives IO.stdout, sql =
     JOIN products p ON o.product_id = p.id
     WHERE o.status = 'pending'
     ORDER BY o.created_at DESC
-  """)
-  sql.printResult(result)
+  """
+  val result = sql.query(stmt)
+  sql.printResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " pending orders"
   case SqlErr(msg)    => println msg
@@ -88,13 +91,14 @@ import sandbox.api.*
 
 def runTask(): Unit receives IO.stdout, sql =
   val threshold = 20
-  val result = sql.query("""
+  val stmt = """
     SELECT name, sku, stock, price
     FROM products
     WHERE stock < """ + threshold.toString + """
     ORDER BY stock ASC
-  """)
-  sql.printResult(result)
+  """
+  val result = sql.query(stmt)
+  sql.printResult(result, stmt)
   match result
   case SqlOk(_, rows, n) =>
     println n.toString + " products below threshold (" + threshold.toString + ")"
@@ -109,12 +113,13 @@ namespace sandbox.guest
 import sandbox.api.*
 
 def runTask(): Unit receives IO.stdout, sql =
-  val result = sql.mutate("""
+  val stmt = """
     UPDATE products
     SET stock = stock + 50
     WHERE sku = 'AUD-001'
-  """)
-  sql.printResult(result)
+  """
+  val result = sql.mutate(stmt)
+  sql.printResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println "Updated " + n.toString + " row(s)"
   case SqlErr(msg)    => println "Error: " + msg
@@ -138,7 +143,7 @@ namespace sandbox.guest
 import sandbox.api.*
 
 def runTask(): Unit receives IO.stdout, sql =
-  val result = sql.query("""
+  val stmt = """
     SELECT
       p.category,
       COUNT(o.id)               AS orders,
@@ -147,8 +152,9 @@ def runTask(): Unit receives IO.stdout, sql =
     LEFT JOIN orders o ON o.product_id = p.id
     GROUP BY p.category
     ORDER BY revenue DESC
-  """)
-  sql.printChart(result, "bar", "category", ["revenue", "orders"])
+  """
+  val result = sql.query(stmt)
+  sql.printChart(result, "bar", "category", ["revenue", "orders"], stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " categories"
   case SqlErr(msg)    => println msg
@@ -161,13 +167,14 @@ namespace sandbox.guest
 import sandbox.api.*
 
 def runTask(): Unit receives IO.stdout, sql =
-  val result = sql.query("""
+  val stmt = """
     SELECT status, COUNT(*) AS count
     FROM orders
     GROUP BY status
     ORDER BY count DESC
-  """)
-  sql.printChart(result, "pie", "status", ["count"])
+  """
+  val result = sql.query(stmt)
+  sql.printChart(result, "pie", "status", ["count"], stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " status groups"
   case SqlErr(msg)    => println msg
@@ -180,7 +187,7 @@ namespace sandbox.guest
 import sandbox.api.*
 
 def runTask(): Unit receives IO.stdout, sql =
-  val result = sql.query("""
+  val stmt = """
     SELECT
       p.name,
       p.category,
@@ -191,8 +198,9 @@ def runTask(): Unit receives IO.stdout, sql =
     LEFT JOIN orders o ON o.product_id = p.id
     GROUP BY p.id, p.name, p.category
     ORDER BY revenue DESC
-  """)
-  sql.printResult(result)
+  """
+  val result = sql.query(stmt)
+  sql.printResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " products"
   case SqlErr(msg)    => println msg

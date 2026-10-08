@@ -48,7 +48,8 @@ private def run(): Unit receives stdout =
     if dbDsn.startsWith("sqlite:///") then
       new SqliteDriver(dbDsn.split("///")[1])
     else if dbDsn.startsWith("postgresql://") || dbDsn.startsWith("postgres://") then
-      new PostgresDriver(dbDsn)
+      val schema = os.getenv("HARPE_DB_SCHEMA", "public")
+      new PostgresDriver(dbDsn, schema)
     else
       abort ("sandbox: unsupported DB DSN scheme: " + dbDsn)
 
@@ -91,45 +92,39 @@ private class SqlCapImpl(
   def mutate(sql: String): SqlResult =
     runSql(sql, writeTables, true)
 
-  def printResult(result: SqlResult): Unit =
+  def printResult(result: SqlResult, stmt: String): Unit =
     val json = py.module("json")
     match result
     case SqlOk(columns, rows, rowCount) =>
       val colArr = py.list()
       for c in columns do colArr.append(c)
-      val rowArr = py.list()
-      for row in rows do
-        val cells = py.list()
-        for cell in row do cells.append(cell)
-        rowArr.append(cells)
+      val rowArr = buildRowArr(rows)
       val obj = py.dict(
         "type"     ~ "table",
+        "sql"      ~ stmt,
         "columns"  ~ colArr,
         "rows"     ~ rowArr,
         "rowCount" ~ rowCount)
       println json.dumps(obj).asString
     case SqlErr(message) =>
-      val obj = py.dict("type" ~ "error", "message" ~ message)
+      val obj = py.dict("type" ~ "error", "sql" ~ stmt, "message" ~ message)
       println json.dumps(obj).asString
 
-  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String]): Unit =
+  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String], stmt: String): Unit =
     val json = py.module("json")
     match result
     case SqlErr(message) =>
-      val obj = py.dict("type" ~ "error", "message" ~ message)
+      val obj = py.dict("type" ~ "error", "sql" ~ stmt, "message" ~ message)
       println json.dumps(obj).asString
     case SqlOk(columns, rows, rowCount) =>
       val colArr = py.list()
       for c in columns do colArr.append(c)
-      val rowArr = py.list()
-      for row in rows do
-        val cells = py.list()
-        for cell in row do cells.append(cell)
-        rowArr.append(cells)
+      val rowArr = buildRowArr(rows)
       val yColsArr = py.list()
       for y in yCols do yColsArr.append(y)
       val obj = py.dict(
         "type"      ~ "chart",
+        "sql"       ~ stmt,
         "chartType" ~ chartType,
         "xCol"      ~ xCol,
         "yCols"     ~ yColsArr,
@@ -139,6 +134,27 @@ private class SqlCapImpl(
       println json.dumps(obj).asString
 
   // ── private ────────────────────────────────────────────────────────────────
+
+  //[ Convert List[List[SqlValue]] to a nested Python list of native Python values
+    ! so that json.dumps serializes each cell with the correct JSON type.
+  //]
+  private def buildRowArr(rows: List[List[SqlValue]]): py.List =
+    val rowArr = py.list()
+    for row in rows do
+      val cells = py.list()
+      for cell in row do cells.append(sqlValueToPy(cell))
+      rowArr.append(cells)
+    rowArr
+
+  //[ Map a SqlValue to the corresponding native Python value for JSON serialization. //]
+  private def sqlValueToPy(v: SqlValue): py.Dynamic =
+    match v
+    case SqlText(s)  => py.dynamic(s)
+    case SqlInt(n)   => py.dynamic(n)
+    case SqlLong(n)  => py.dynamic(n)
+    case SqlFloat(n) => py.dynamic(n)
+    case SqlBool(b)  => py.dynamic(b)
+    case SqlNull     => py.dict().get("_")
 
   private def runSql(sql: String, allowed: List[String], isDml: Bool): SqlResult =
     match guardSql(sql, allowed, isDml)

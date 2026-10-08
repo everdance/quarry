@@ -9,9 +9,28 @@ namespace sandbox.api
 
 import jo.IO.stdout
 
+//[ A single cell value returned from a SQL query. //]
+union SqlValue
+  = SqlText(s: String)    // text, date, timestamp, decimal, and other string-like types
+  | SqlInt(n: Int)        // 32-bit integer
+  | SqlLong(n: Long)      // 64-bit integer (bigint, SQLite native int)
+  | SqlFloat(n: Float)    // floating-point number
+  | SqlBool(b: Bool)      // boolean
+  | SqlNull               // SQL NULL
+
+//[ Render any SqlValue as a plain display string. //]
+def sqlStr(v: SqlValue): String =
+  match v
+  case SqlText(s)  => s
+  case SqlInt(n)   => n.toString
+  case SqlLong(n)  => n.toString
+  case SqlFloat(n) => n.toString
+  case SqlBool(b)  => if b then "true" else "false"
+  case SqlNull     => ""
+
 //[ The result of a SQL operation. //]
 union SqlResult
-  = SqlOk(columns: List[String], rows: List[List[String]], rowCount: Int)
+  = SqlOk(columns: List[String], rows: List[List[SqlValue]], rowCount: Int)
   | SqlErr(message: String)
 
 //[ The scoped database capability the guest receives. //]
@@ -42,22 +61,26 @@ interface SqlCap
   //[ Print a SqlResult as a structured JSON line for the data pane.
     !
     ! Always call this after query/mutate so results appear in the UI.
-    ! Prints: {"type":"table","columns":[...],"rows":[[...],...],"rowCount":N}
-    ! or:     {"type":"error","message":"..."}
+    ! Pass the same SQL string you gave to query() or mutate() so the UI
+    ! can display it in the SQL inspector.
+    !
+    ! Prints: {"type":"table","sql":"...","columns":[...],"rows":[[...],...],"rowCount":N}
+    ! or:     {"type":"error","sql":"...","message":"..."}
   //]
-  def printResult(result: SqlResult): Unit receives stdout
+  def printResult(result: SqlResult, stmt: String): Unit receives stdout
 
   //[ Print a SqlResult as a chart in the data pane.
     !
     ! chartType — "bar" | "line" | "pie"
     ! xCol      — column name to use as labels / x-axis
     ! yCols     — one or more column names to plot as data series
+    ! stmt      — the SQL string passed to query() (shown in the SQL inspector)
     !
     ! Use instead of printResult when the data is naturally visual.
     ! The user can still toggle to the table view in the UI.
     ! Falls back to an error panel if result is SqlErr.
   //]
-  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String]): Unit receives stdout
+  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String], stmt: String): Unit receives stdout
 end
 
 //[ The scoped SQL capability for this authenticated user's session. //]

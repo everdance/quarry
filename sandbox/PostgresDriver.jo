@@ -9,68 +9,68 @@
   ! for correctness in case literals contain ? characters, but in practice all
   ! SQL here is parameter-free.
   !
-  ! fetchSchema() reconstructs a CREATE TABLE–style description from
-  ! information_schema so the output format matches the SQLite driver.
+  ! fetchSchema() builds a CREATE TABLE description using pg_catalog system
+  ! catalogs: format_type() for native PG types, pg_get_constraintdef() for
+  ! all constraints (PK, FK, UNIQUE, CHECK), and pg_get_expr() for defaults.
 //]
 
 namespace sandbox.runtime
 
 import sandbox.api.*
 
-class PostgresDriver(dsn: String)
+class PostgresDriver(dsn: String, schema: String)
   view Driver
 
   def fetchSchema(table: String): String =
     val conn = connect()
     val cur  = conn.cursor()
 
-    val colArgs = py.list()
-    colArgs.append(table)
-    colArgs.append("public")
     cur.execute("""
-      SELECT column_name, data_type, character_maximum_length, is_nullable, column_default
-      FROM information_schema.columns
-      WHERE table_name = %s AND table_schema = %s
-      ORDER BY ordinal_position
-    """, colArgs)
+      SELECT a.attname,
+             format_type(a.atttypid, a.atttypmod),
+             a.attnotnull,
+             pg_get_expr(d.adbin, d.adrelid)
+      FROM pg_catalog.pg_attribute a
+      JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      LEFT JOIN pg_catalog.pg_attrdef d
+        ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+      WHERE c.relname = %s AND n.nspname = %s
+        AND a.attnum > 0 AND NOT a.attisdropped
+      ORDER BY a.attnum
+    """, py.list(table, schema))
     val colRows = cur.fetchall()
 
     if py.len(colRows) == 0 then
       conn.close()
       ""
     else
-      val pkArgs = py.list()
-      pkArgs.append(table)
-      pkArgs.append("public")
       cur.execute("""
-        SELECT kcu.column_name
-        FROM information_schema.table_constraints tc
-        JOIN information_schema.key_column_usage kcu
-          ON tc.constraint_name = kcu.constraint_name
-         AND tc.table_schema    = kcu.table_schema
-        WHERE tc.constraint_type = 'PRIMARY KEY'
-          AND tc.table_name   = %s
-          AND tc.table_schema = %s
-      """, pkArgs)
-      var pkCols: List[String] = []
-      for pkRow in py.iter(cur.fetchall()) do
-        pkCols = pkCols + pkRow[0].asString
+        SELECT pg_get_constraintdef(c.oid)
+        FROM pg_catalog.pg_constraint c
+        JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+        WHERE t.relname = %s AND n.nspname = %s
+        ORDER BY c.contype
+      """, py.list(table, schema))
+      val conRows = cur.fetchall()
 
       var lines: List[String] = []
       for row in py.iter(colRows) do
-        val colName    = row[0].asString
-        val dataType   = row[1].asString
-        val charLen    = row[2].asInt
-        val isNullable = row[3].asBool
-        val colDefault = row[4]
+        val colName  = row[0].asString
+        val dataType = row[1].asString
+        val notNull  = row[2].asBool
+        val defVal   = row[3]
 
-        var colType = dataType
-        if charLen > 0 then colType = colType + "(" + charLen.toString + ")"
-        var colDef = "  " + colName + " " + colType
-        if pkCols.contains(colName) then colDef = colDef + " PRIMARY KEY"
-        if isNullable == false && !pkCols.contains(colName) then colDef = colDef + " NOT NULL"
-        // if colDefault.asBool then colDef = colDef + " DEFAULT " + colDefault.asString
+        var colDef = "  " + colName + " " + dataType
+        if notNull then colDef = colDef + " NOT NULL"
+        match py.try(defVal.asString)
+        case Ok(dv) => if dv != "None" then colDef = colDef + " DEFAULT " + dv
+        case Err(_) => pass
         lines = lines + colDef
+
+      for row in py.iter(conRows) do
+        lines = lines + "  " + row[0].asString
 
       conn.close()
       "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
@@ -87,15 +87,14 @@ class PostgresDriver(dsn: String)
       SqlOk([], [], count)
     else
       var cols: List[String] = []
-      var rows: List[List[String]] = []
+      var rows: List[List[SqlValue]] = []
       val desc = cur.description
       for colDesc in py.iter(desc) do
         cols = cols + colDesc[0].asString
-      val strFn = py.module("builtins").str
       for rawRow in py.iter(cur.fetchall()) do
-        var cells: List[String] = []
+        var cells: List[SqlValue] = []
         for i in 0 to (cols.size - 1) do
-          cells = cells + rawRow[i].asString
+          cells = cells + toSqlValue(rawRow[i])
         rows = rows + cells
       conn.close()
       SqlOk(cols, rows, rows.size)
@@ -103,7 +102,11 @@ class PostgresDriver(dsn: String)
   // ── private ────────────────────────────────────────────────────────────────
 
   private def connect(): py.Dynamic =
-    py.module("psycopg2").connect(dsn)
+    val conn = py.module("psycopg2").connect(dsn)
+    val cur  = conn.cursor()
+    cur.execute("SET search_path TO " + schema)
+    conn.commit()
+    conn
 
   private def translateSql(sql: String): String =
     sql.replace("?", "%s")

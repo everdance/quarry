@@ -44,8 +44,11 @@ interface DbAdapter
   //[ List all non-app user tables. Excludes _sa_* and any driver system tables. //]
   def tables(): List[String]
 
-  //[ Return a CREATE TABLE–style schema description for the named table, or "" if not found. //]
-  def tableSchema(name: String): String
+  //[ Return structured column info for the named table as a py.List of py.Dict:
+    !   {name: String, type: String, nullable: Bool, pk: Bool}
+    ! Returns an empty list if the table is not found.
+  //]
+  def tableColumns(name: String): py.List
 
   //[ DDL fragment for an auto-increment integer primary key column definition.
     ! SQLite: "INTEGER PRIMARY KEY"   PostgreSQL: "BIGSERIAL PRIMARY KEY"

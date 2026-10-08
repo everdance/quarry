@@ -25,7 +25,10 @@ var stopSent = false;
 var sessionList = [];
 var authToken = sessionStorage.getItem('admin_token') || '';
 var authUser  = '';
+var authRole  = '';
 var currentChart = null;
+var tablesOpen = {};          // {tableName: bool}
+var tablesSectionOpen = true;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -89,6 +92,7 @@ function checkAuth() {
     .then(function(data) {
       if (data.authenticated) {
         authUser = data.username || '';
+        authRole = data.role || '';
         showApp();
       } else {
         showLogin();
@@ -106,6 +110,8 @@ function showApp() {
   loginOverlay.style.display = 'none';
   appEl.style.display = 'flex';
   userBadge.textContent = authUser;
+  document.getElementById('admin-btn').style.display = authRole === 'admin' ? '' : 'none';
+  loadTableList();
   loadSessions();
   routeFromUrl();
 }
@@ -130,6 +136,7 @@ loginForm.addEventListener('submit', function(e) {
     if (data.token) {
       authToken = data.token;
       authUser  = data.username || username;
+      authRole  = data.role || '';
       sessionStorage.setItem('admin_token', authToken);
       showApp();
     } else {
@@ -153,6 +160,7 @@ logoutBtn.addEventListener('click', function() {
   }).catch(function(){});
   authToken = '';
   authUser  = '';
+  authRole  = '';
   sessionStorage.removeItem('admin_token');
   showLogin();
 });
@@ -535,19 +543,10 @@ function parseSqlResult(output) {
   return null;
 }
 
-// Extract the SQL from the Jo program source (heuristic: find sql.query/mutate call)
-function extractSql(code) {
-  var m = /sql\.(query|mutate)\(\s*"([\s\S]*?)"\s*\)/.exec(code || '');
-  if (m) return { op: m[1], sql: m[2].replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\"/g, '"') };
-  var m2 = /sql\.(query|mutate)\(\s*"""([\s\S]*?)"""\s*\)/.exec(code || '');
-  if (m2) return { op: m2[1], sql: m2[2].trim() };
-  return null;
-}
-
 function processStepsForDataPane(steps) {
   for (var i = steps.length - 1; i >= 0; i--) {
     var result = parseSqlResult(steps[i].output);
-    if (result) { renderDataPane(result, extractSql(steps[i].code)); return; }
+    if (result) { renderDataPane(result); return; }
   }
 }
 
@@ -681,12 +680,13 @@ function buildChart(columns, rows, chartType, xCol, yCols, container) {
 
 // ── Main data pane renderer ───────────────────────────────────────────────────
 
-function renderDataPane(result, sqlInfo) {
-  // SQL inspector
-  if (sqlInfo) {
-    sqlCode.textContent = sqlInfo.sql;
-    sqlCode.className = 'sql-inspector-code ' + (sqlInfo.op === 'query' ? 'sql-select' : 'sql-dml');
-    sqlLabel.textContent = 'SQL · ' + sqlInfo.op.toUpperCase();
+function renderDataPane(result) {
+  // SQL inspector — sql is embedded in the result JSON by the runtime
+  if (result.sql) {
+    var isDml = /^\s*(insert|update)\b/i.test(result.sql.trim());
+    sqlCode.textContent = result.sql.trim();
+    sqlCode.className = 'sql-inspector-code ' + (isDml ? 'sql-dml' : 'sql-select');
+    sqlLabel.textContent = isDml ? 'SQL · MUTATE' : 'SQL · QUERY';
     sqlInspector.setAttribute('open', '');
   }
 
@@ -844,6 +844,231 @@ input.addEventListener('input', function() {
   this.style.height = 'auto';
   this.style.height = Math.min(this.scrollHeight, 160) + 'px';
 });
+
+// ── Table explorer ───────────────────────────────────────────────────────────
+
+var ACTIONS = [
+  { id: 'browse', label: 'Browse',  tpl: function(t){ return 'Show me the first 20 rows from ' + t + '.'; },          send: true  },
+  { id: 'filter', label: 'Filter',  tpl: function(t){ return 'Find rows in ' + t + ' where '; },                      send: false },
+  { id: 'count',  label: 'Count',   tpl: function(t){ return 'How many rows are in ' + t + '?'; },                    send: true  },
+  { id: 'insert', label: 'Insert',  tpl: function(t){ return 'Add a new row to ' + t + ' with '; },                   send: false, write: true },
+  { id: 'update', label: 'Update',  tpl: function(t){ return 'Update rows in ' + t + ' where '; },                    send: false, write: true },
+  { id: 'delete', label: 'Delete',  tpl: function(t){ return 'Delete rows from ' + t + ' where '; },                  send: false, write: true }
+];
+
+document.getElementById('tables-toggle').addEventListener('click', function() {
+  tablesSectionOpen = !tablesSectionOpen;
+  var sec  = document.getElementById('tables-section');
+  var chev = document.querySelector('#tables-toggle .section-chev');
+  sec.style.display  = tablesSectionOpen ? '' : 'none';
+  chev.style.transform = tablesSectionOpen ? '' : 'rotate(-90deg)';
+});
+
+function loadTableList() {
+  fetch(apiUrl('/api/tables'))
+    .then(function(r) { return r.json(); })
+    .then(function(data) { renderTableList(data.tables || []); })
+    .catch(function() {});
+}
+
+function renderTableList(tables) {
+  var sec = document.getElementById('tables-section');
+  sec.innerHTML = '';
+  if (!tables.length) {
+    sec.appendChild(el('div', 'tbl-empty', 'No accessible tables.'));
+    return;
+  }
+  tables.forEach(function(tbl) {
+    var isOpen = !!tablesOpen[tbl.name];
+
+    var item = el('div', 'tbl-item');
+
+    // ── Header row ────────────────────────────────────────────────────────
+    var head = el('div', 'tbl-head');
+    var chev = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chev.setAttribute('viewBox', '0 0 24 24');
+    chev.setAttribute('fill', 'none');
+    chev.setAttribute('stroke', 'currentColor');
+    chev.setAttribute('stroke-width', '2');
+    chev.setAttribute('stroke-linecap', 'round');
+    chev.setAttribute('stroke-linejoin', 'round');
+    chev.setAttribute('class', 'tbl-chev' + (isOpen ? ' open' : ''));
+    var poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('points', '9 18 15 12 9 6');
+    chev.appendChild(poly);
+
+    var nameSpan = el('span', 'tbl-name', tbl.name);
+    if (tbl.can_write) nameSpan.title = 'read / write';
+    else               nameSpan.title = 'read only';
+
+    head.appendChild(chev);
+    head.appendChild(nameSpan);
+    item.appendChild(head);
+
+    // ── Detail panel (schema + actions) ───────────────────────────────────
+    var detail = el('div', 'tbl-detail');
+    detail.style.display = isOpen ? '' : 'none';
+
+    // Column list
+    var colList = el('div', 'tbl-cols');
+    (tbl.columns || []).forEach(function(col) {
+      var row = el('div', 'tbl-col');
+      var nm  = el('span', 'tbl-col-name', col.name);
+      var ty  = el('span', 'tbl-col-type', col.type);
+      var badges = el('span', 'tbl-col-badges');
+      if (col.pk)       badges.appendChild(el('span', 'tbl-badge pk',  'PK'));
+      if (!col.nullable && !col.pk) badges.appendChild(el('span', 'tbl-badge nn', 'NN'));
+      row.appendChild(nm);
+      row.appendChild(ty);
+      row.appendChild(badges);
+      colList.appendChild(row);
+    });
+    detail.appendChild(colList);
+
+    // Action pills
+    var pills = el('div', 'tbl-actions');
+    ACTIONS.forEach(function(action) {
+      if (action.write && !tbl.can_write) return;
+      var btn = el('button', 'tbl-action-btn', action.label);
+      btn.addEventListener('click', function(e) {
+        e.stopPropagation();
+        insertTemplate(action.tpl(tbl.name), action.send);
+      });
+      pills.appendChild(btn);
+    });
+    detail.appendChild(pills);
+
+    item.appendChild(detail);
+
+    // Toggle on header click
+    head.addEventListener('click', function() {
+      var open = detail.style.display === 'none';
+      tablesOpen[tbl.name] = open;
+      detail.style.display = open ? '' : 'none';
+      chev.classList.toggle('open', open);
+    });
+
+    sec.appendChild(item);
+  });
+}
+
+function insertTemplate(text, autoSend) {
+  input.value = text;
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  input.focus();
+  // Place cursor at end
+  input.selectionStart = input.selectionEnd = text.length;
+  if (autoSend) sendMessage();
+}
+
+// ── Admin panel ───────────────────────────────────────────────────────────────
+
+var adminModal = document.getElementById('admin-modal');
+
+document.getElementById('admin-btn').addEventListener('click', openAdminPanel);
+document.getElementById('admin-close').addEventListener('click', function() { adminModal.style.display = 'none'; });
+adminModal.addEventListener('click', function(e) { if (e.target === adminModal) adminModal.style.display = 'none'; });
+
+function openAdminPanel() {
+  adminModal.style.display = 'flex';
+  loadAdminUsers();
+}
+
+function loadAdminUsers() {
+  fetch(apiUrl('/admin/users'))
+    .then(function(r) { return r.json(); })
+    .then(function(data) { renderAdminUsers(data.users || []); })
+    .catch(function() {});
+}
+
+function renderAdminUsers(users) {
+  var list = document.getElementById('admin-users-list');
+  if (!users.length) {
+    list.innerHTML = '<div class="admin-empty">No users yet.</div>';
+    return;
+  }
+  var table = el('table', 'admin-table');
+  var thead = el('thead');
+  var hrow  = el('tr');
+  ['Username', 'Role', 'Write', ''].forEach(function(h) { hrow.appendChild(el('th', null, h)); });
+  thead.appendChild(hrow);
+  table.appendChild(thead);
+  var tbody = el('tbody');
+  users.forEach(function(u) {
+    var tr = el('tr');
+    tr.appendChild(el('td', null, u.username));
+    var roleTd = el('td');
+    roleTd.appendChild(el('span', 'admin-role admin-role-' + u.role, u.role));
+    tr.appendChild(roleTd);
+    var writeTd = el('td', 'admin-write-td');
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!u.can_write;
+    cb.addEventListener('change', function() { setUserCanWrite(u.id, cb.checked); });
+    writeTd.appendChild(cb);
+    tr.appendChild(writeTd);
+    var td  = el('td', 'admin-actions');
+    var del = el('button', 'admin-del-btn', 'Delete');
+    del.addEventListener('click', function() { deleteAdminUser(u.id, u.username); });
+    td.appendChild(del);
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  });
+  table.appendChild(tbody);
+  list.innerHTML = '';
+  list.appendChild(table);
+}
+
+function setUserCanWrite(id, canWrite) {
+  fetch(apiUrl('/admin/users/write'), {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({id: id, can_write: canWrite})
+  }).catch(function() {});
+}
+
+document.getElementById('add-user-btn').addEventListener('click', function() {
+  var username = document.getElementById('new-username').value.trim();
+  var password = document.getElementById('new-password').value;
+  var role     = document.getElementById('new-role').value;
+  var err      = document.getElementById('admin-user-err');
+  err.style.display = 'none';
+  if (!username || !password) {
+    err.textContent = 'Username and password are required.';
+    err.style.display = '';
+    return;
+  }
+  fetch(apiUrl('/admin/users'), {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({username: username, password: password, role: role, can_write: document.getElementById('new-can-write').checked})
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(data) {
+    if (data.error) {
+      err.textContent = data.error;
+      err.style.display = '';
+    } else {
+      document.getElementById('new-username').value = '';
+      document.getElementById('new-password').value = '';
+      loadAdminUsers();
+    }
+  })
+  .catch(function() { err.textContent = 'Request failed.'; err.style.display = ''; });
+});
+
+function deleteAdminUser(id, username) {
+  if (!confirm('Delete user "' + username + '"?')) return;
+  fetch(apiUrl('/admin/users/delete'), {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({id: id})
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(data) { if (data.ok) loadAdminUsers(); })
+  .catch(function() {});
+}
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 

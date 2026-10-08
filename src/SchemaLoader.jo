@@ -1,32 +1,28 @@
 //[ SchemaLoader.jo
   !
   ! Introspects the target database at startup and caches the business-table
-  ! schema (all tables whose names don't start with _sa_).
+  ! column info (all tables whose names don't start with _sa_).
   !
   ! Called once from Main.jo after Bootstrap.ensureDb(). Results are used by:
   !   - AdminApi   — to list available tables and set default privileges
-  !   - SandboxRuntime — tableSchema() already fetches live from DB, but
+  !   - SandboxRuntime — tableColumns() already fetches live from DB, but
   !                      businessTables() drives the default privilege grant
 //]
 
 namespace admin
 
 class SchemaLoader(dbDsn: String)
-  private val cache = py.dict()   // table_name → DDL string
+  private val cache = py.dict()   // table_name → py.List of column dicts
   private var tableList: List[String] = []
+
   //[ Introspect the target DB and populate the in-memory cache.
     ! Excludes all _sa_* tables. Safe to call multiple times (overwrites cache).
   //]
   def load(): Unit =
     val db = DbConfig.open(dbDsn)
     var names: List[String] = []
-    val result = db.query(
-      "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name",
-      py.list())
-    for row in py.iter(result.rows) do
-      val name = row[0].asString
-      val ddl  = if row[2].asBool then row[1].asString else ""
-      cache.set(name, ddl)
+    for name in db.tables() do
+      cache.set(name, db.tableColumns(name))
       names = names + name
     tableList = names
     db.close()
@@ -34,7 +30,7 @@ class SchemaLoader(dbDsn: String)
   //[ All discovered business table names (excludes _sa_* tables). //]
   def businessTables(): List[String] = tableList
 
-  //[ DDL string for one business table, or None if not in cache. //]
-  def tableSchema(table: String): Option[String] =
-    if cache.contains(table) then Some(cache.get(table).asString)
+  //[ Column list for one business table, or None if not in cache. //]
+  def tableColumns(table: String): Option[py.List] =
+    if cache.contains(table) then Some(cache.get(table).cast[py.List])
     else None
