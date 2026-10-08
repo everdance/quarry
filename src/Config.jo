@@ -1,8 +1,9 @@
 //[ Config.jo
   !
   ! Loads all application configuration from config.yml.
-  ! API keys (ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.) are not here — they
-  ! are secrets and remain in .env.
+  ! String values may contain ${ENV_VAR} placeholders — they are resolved
+  ! against the process environment at load time. Secrets (passwords, API keys,
+  ! DSNs) stay in .env; config.yml holds the structure and references them.
 //]
 
 namespace admin
@@ -18,6 +19,7 @@ class AppConfig(
   host:          String,
   port:          Int,
   model:         String,
+  apiKey:        String,
   adminUsername: String,
   adminPassword: String,
   datasources:   List[DatasourceConfig])
@@ -36,12 +38,13 @@ section Config
       case Err(e) => abort("Config: failed to parse config.yml: " + e.message)
       case Ok(v)  => v
 
-    val host  = match py.try(raw["server"]["host"]) case Ok(v) => v.asString case Err(_) => "127.0.0.1"
-    val port  = match py.try(raw["server"]["port"]) case Ok(v) => v.asInt    case Err(_) => 8765
-    val model = match py.try(raw["model"])          case Ok(v) => v.asString case Err(_) => ""
+    val host   = match py.try(raw["server"]["host"]) case Ok(v) => v.asString case Err(_) => "127.0.0.1"
+    val port   = match py.try(raw["server"]["port"]) case Ok(v) => v.asInt    case Err(_) => 8765
+    val model  = match py.try(raw["model"])          case Ok(v) => interp(v.asString) case Err(_) => ""
+    val apiKey = match py.try(raw["api_key"])        case Ok(v) => interp(v.asString) case Err(_) => ""
 
-    val adminUsername = match py.try(raw["admin"]["username"]) case Ok(v) => v.asString case Err(_) => "admin"
-    val adminPassword = match py.try(raw["admin"]["password"]) case Ok(v) => v.asString case Err(_) => "admin"
+    val adminUsername = match py.try(raw["admin"]["username"]) case Ok(v) => v.asString          case Err(_) => "admin"
+    val adminPassword = match py.try(raw["admin"]["password"]) case Ok(v) => interp(v.asString)  case Err(_) => "admin"
 
     val dsList = match py.try(raw["datasources"])
       case Err(_) => abort("Config: datasources section is required in config.yml")
@@ -49,13 +52,39 @@ section Config
 
     var sources: List[DatasourceConfig] = []
     for item in py.iter(dsList) do
-      val rawDsn = item["dsn"].asString
+      val id     = item["id"].asString
       val schema = match py.try(item["schema"]) case Ok(v) => v.asString case Err(_) => "public"
+      val dsn    = match py.try(item["dsn"])
+        case Ok(v)  => DbConfig.resolveDsnStr(appHome, interp(v.asString))
+        case Err(_) => abort("Config: datasource '" + id + "' is missing required field: dsn")
       sources = sources + new DatasourceConfig(
-        id     = item["id"].asString,
+        id     = id,
         name   = item["name"].asString,
-        dsn    = DbConfig.resolveDsnStr(appHome, rawDsn),
+        dsn    = dsn,
         schema = schema)
 
-    new AppConfig(host, port, model, adminUsername, adminPassword, sources)
+    new AppConfig(host, port, model, apiKey, adminUsername, adminPassword, sources)
+
+  //[ Substitute ${VAR} or ${VAR:default} placeholders in s with values from
+    ! the process environment. If VAR is not set and a default is provided it is
+    ! used; if no default exists the process aborts with the variable name.
+    ! Note: default values must not themselves contain ':'.
+  //]
+  private def interp(s: String): String =
+    val re      = py.module("re")
+    val matches = re.findall(py.dynamic("\\$\\{[^}]+\\}"), py.dynamic(s))
+    var result  = s
+    for m in py.iter(matches) do
+      val token      = m.asString                          // e.g. "${FOO:bar}" or "${FOO}"
+      val inner      = token.split("${")[1].split("}")[0]  // e.g. "FOO:bar"  or "FOO"
+      val hasDefault = inner.contains(":")
+      val varName    = if hasDefault then inner.split(":")[0] else inner
+      val defVal     = if hasDefault then inner.split(":")[1] else ""
+      val envVal     = os.getenv(varName, "")
+      val resolved   =
+        if envVal != "" then envVal
+        else if hasDefault then defVal
+        else abort("Config: '${" + varName + "}' is not set and has no default")
+      result = py.dynamic(result).replace(py.dynamic(token), py.dynamic(resolved)).asString
+    result
 end

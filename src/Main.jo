@@ -29,10 +29,17 @@ private def serve(): Unit receives stdout, appHome =
     sys.exit(1)
 
   val config = Config.load(appHome)
+  val pyOs   = py.module("os")
 
-  // If model is set in config.yml, propagate it to the env so Model.default() picks it up.
+  // Propagate model and API key to env so Model.default() picks them up.
   if config.model != "" then
-    py.module("os").environ.__setitem__("MODEL", config.model)
+    pyOs.environ.__setitem__("MODEL", config.model)
+  if config.apiKey != "" then
+    val keyVar =
+      if config.model.startsWith("claude-") then "ANTHROPIC_API_KEY"
+      else if config.model.startsWith("gpt-") || config.model.startsWith("o") then "OPENAI_API_KEY"
+      else "OPENROUTER_API_KEY"
+    pyOs.environ.__setitem__(keyVar, config.apiKey)
 
   // Open admin DB (always local SQLite), bootstrap on first run.
   val adminDbDsn = DbConfig.adminDbDsn(appHome)
@@ -62,7 +69,7 @@ private def serve(): Unit receives stdout, appHome =
 
   """
   println "  Live at http://\{host}:\{port}"
-  println "  Admin account set via SA_ADMIN_USERNAME / SA_ADMIN_PASSWORD in .env"
+  println "  Admin account and datasources configured in config.yml"
   println "  Ctrl-C to stop"
 
   Process.shutdownOnSigint("\n  Data Agent stopped.")
