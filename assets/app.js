@@ -28,7 +28,7 @@ var authUser  = '';
 var authRole  = '';
 var currentChart = null;
 var tablesOpen = {};          // {tableName: bool}
-var tablesSectionOpen = true;
+var dsOpen = {};              // {datasourceId: bool}
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -187,7 +187,7 @@ function renderSessionList() {
   container.innerHTML = '';
   sessionList.forEach(function(s) {
     var item = el('div', 'session-item' + (s.id === currentSession ? ' active' : ''));
-    var title = el('span', 'session-title', s.title || s.id);
+    var title = el('span', 'session-title', s.title || 'New chat');
     var del = el('button', 'session-delete');
     del.title = 'Delete';
     del.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>';
@@ -871,13 +871,6 @@ var ACTIONS = [
   { id: 'count',  label: 'Count',   tpl: function(t){ return 'How many rows are in ' + t + '?'; },                    send: true  }
 ];
 
-document.getElementById('tables-toggle').addEventListener('click', function() {
-  tablesSectionOpen = !tablesSectionOpen;
-  var sec  = document.getElementById('tables-section');
-  var chev = document.querySelector('#tables-toggle .section-chev');
-  sec.style.display  = tablesSectionOpen ? '' : 'none';
-  chev.style.transform = tablesSectionOpen ? '' : 'rotate(-90deg)';
-});
 
 function loadTableList() {
   fetch(apiUrl('/api/tables'))
@@ -893,7 +886,54 @@ function renderTableList(tables) {
     sec.appendChild(el('div', 'tbl-empty', 'No accessible tables.'));
     return;
   }
+
+  // Group tables by datasource, preserving order of first appearance.
+  var groupOrder = [];
+  var groups = {};
   tables.forEach(function(tbl) {
+    var dsId = tbl.datasource || 'default';
+    if (!groups[dsId]) {
+      groups[dsId] = { name: tbl.datasource_name || dsId, tables: [] };
+      groupOrder.push(dsId);
+    }
+    groups[dsId].tables.push(tbl);
+  });
+
+  groupOrder.forEach(function(dsId) {
+    var group = groups[dsId];
+    var isOpen = dsOpen[dsId] === true; // default collapsed
+
+    // Collapsible header for this datasource
+    var toggle = el('div', 'panel-section section-toggle');
+    var chevSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chevSvg.setAttribute('viewBox', '0 0 24 24');
+    chevSvg.setAttribute('fill', 'none');
+    chevSvg.setAttribute('stroke', 'currentColor');
+    chevSvg.setAttribute('stroke-width', '2');
+    chevSvg.setAttribute('stroke-linecap', 'round');
+    chevSvg.setAttribute('stroke-linejoin', 'round');
+    chevSvg.setAttribute('class', 'section-chev');
+    if (!isOpen) chevSvg.style.transform = 'rotate(-90deg)';
+    var poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('points', '6 9 12 15 18 9');
+    chevSvg.appendChild(poly);
+    toggle.appendChild(document.createTextNode(group.name));
+    toggle.appendChild(chevSvg);
+
+    var tableList = el('div', 'ds-tables');
+    tableList.style.display = isOpen ? '' : 'none';
+
+    toggle.addEventListener('click', function() {
+      var open = tableList.style.display === 'none';
+      dsOpen[dsId] = open;
+      tableList.style.display = open ? '' : 'none';
+      chevSvg.style.transform = open ? '' : 'rotate(-90deg)';
+    });
+
+    sec.appendChild(toggle);
+    sec.appendChild(tableList);
+
+    group.tables.forEach(function(tbl) {
     var isOpen = !!tablesOpen[tbl.name];
 
     var item = el('div', 'tbl-item');
@@ -963,7 +1003,8 @@ function renderTableList(tables) {
       chev.classList.toggle('open', open);
     });
 
-    sec.appendChild(item);
+      tableList.appendChild(item);
+    });
   });
 }
 

@@ -36,9 +36,10 @@ private def serve(): Unit receives stdout, appHome =
     pyOs.environ.__setitem__("MODEL", config.model)
   if config.apiKey != "" then
     val keyVar =
-      if config.model.startsWith("claude-") then "ANTHROPIC_API_KEY"
-      else if config.model.startsWith("gpt-") || config.model.startsWith("o") then "OPENAI_API_KEY"
-      else "OPENROUTER_API_KEY"
+      if config.provider == "anthropic"   then "ANTHROPIC_API_KEY"
+      else if config.provider == "openai" then "OPENAI_API_KEY"
+      else if config.provider == "openrouter" then "OPENROUTER_API_KEY"
+      else abort("Config: unknown provider '" + config.provider + "'. Expected: anthropic, openai, or openrouter")
     pyOs.environ.__setitem__(keyVar, config.apiKey)
 
   // Open admin DB (always local SQLite), bootstrap on first run.

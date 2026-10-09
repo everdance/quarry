@@ -6,6 +6,7 @@ server:
   port: 8765
 
 model: gpt-5.6
+provider: openai       # anthropic | openai | openrouter
 api_key: ${OPENAI_API_KEY}
 
 admin:

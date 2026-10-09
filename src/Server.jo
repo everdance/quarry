@@ -214,11 +214,12 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, c
       for tbl in db.tables() do
         val cols = db.tableColumns(tbl)
         arr.append(py.dict:
-          "datasource" ~ ds.id
-          "name"       ~ tbl
-          "can_read"   ~ true
-          "can_write"  ~ user.canWrite
-          "columns"    ~ cols)
+          "datasource"      ~ ds.id
+          "datasource_name" ~ ds.name
+          "name"            ~ tbl
+          "can_read"        ~ true
+          "can_write"       ~ user.canWrite
+          "columns"         ~ cols)
       db.close()
     Response.json(py.dict("tables" ~ arr))
 

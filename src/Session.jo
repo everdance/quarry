@@ -269,8 +269,9 @@ section Session
         if !sawFirst then
           startTime = Clock.fromRfc3339(d.get("time", "").asString)
           sawFirst  = true
-        if title == "" && d.get("category", "").asString == Journal.requestEvent then
-          title = TurnView.requestText(Value.fromJson(d.get("data", py.dict())))
+        if title == "" && d.get("event", "").asString == Journal.requestEvent then
+          val data = d.get("fields", py.dict()).get("data", py.dict())
+          title = TurnView.requestText(Value.fromJson(data))
 
     new SessionMeta(id, if title == "" then "New chat" else title, startTime)
 end

@@ -93,7 +93,7 @@ body.collapsed #sidebar { display: none; }
   letter-spacing: .5px; color: var(--muted); margin-top: 4px;
 }
 .newchat {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: 8px; width: 100%;
   border: none; background: transparent; color: var(--ink);
   font: inherit; font-weight: 600; padding: 8px 8px; border-radius: var(--radius-md);
   cursor: pointer; text-align: left;
@@ -395,6 +395,7 @@ body.collapsed .opener { display: grid; }
   display: flex; flex-direction: column; gap: 1px;
   flex: none;
 }
+.ds-tables { display: flex; flex-direction: column; gap: 1px; margin-bottom: 4px; }
 .tbl-empty { font-size: 12px; color: var(--muted); padding: 4px 8px; }
 
 .tbl-item { border-radius: var(--radius); overflow: hidden; }

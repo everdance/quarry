@@ -19,6 +19,7 @@ class AppConfig(
   host:          String,
   port:          Int,
   model:         String,
+  provider:      String,
   apiKey:        String,
   adminUsername: String,
   adminPassword: String,
@@ -40,8 +41,9 @@ section Config
 
     val host   = match py.try(raw["server"]["host"]) case Ok(v) => v.asString case Err(_) => "127.0.0.1"
     val port   = match py.try(raw["server"]["port"]) case Ok(v) => v.asInt    case Err(_) => 8765
-    val model  = match py.try(raw["model"])          case Ok(v) => interp(v.asString) case Err(_) => ""
-    val apiKey = match py.try(raw["api_key"])        case Ok(v) => interp(v.asString) case Err(_) => ""
+    val model    = match py.try(raw["model"])    case Ok(v) => interp(v.asString) case Err(_) => ""
+    val provider = match py.try(raw["provider"]) case Ok(v) => v.asString        case Err(_) => ""
+    val apiKey   = match py.try(raw["api_key"])  case Ok(v) => interp(v.asString) case Err(_) => ""
 
     val adminUsername = match py.try(raw["admin"]["username"]) case Ok(v) => v.asString          case Err(_) => "admin"
     val adminPassword = match py.try(raw["admin"]["password"]) case Ok(v) => interp(v.asString)  case Err(_) => "admin"
@@ -53,7 +55,7 @@ section Config
     var sources: List[DatasourceConfig] = []
     for item in py.iter(dsList) do
       val id     = item["id"].asString
-      val schema = match py.try(item["schema"]) case Ok(v) => v.asString case Err(_) => "public"
+      val schema = match py.try(item["schema"]) case Ok(v) => interp(v.asString) case Err(_) => "public"
       val dsn    = match py.try(item["dsn"])
         case Ok(v)  => DbConfig.resolveDsnStr(appHome, interp(v.asString))
         case Err(_) => abort("Config: datasource '" + id + "' is missing required field: dsn")
@@ -63,7 +65,7 @@ section Config
         dsn    = dsn,
         schema = schema)
 
-    new AppConfig(host, port, model, apiKey, adminUsername, adminPassword, sources)
+    new AppConfig(host, port, model, provider, apiKey, adminUsername, adminPassword, sources)
 
   //[ Substitute ${VAR} or ${VAR:default} placeholders in s with values from
     ! the process environment. If VAR is not set and a default is provided it is
