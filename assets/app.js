@@ -29,6 +29,7 @@ var authRole  = '';
 var currentChart = null;
 var tablesOpen = {};          // {tableName: bool}
 var dsOpen = {};              // {datasourceId: bool}
+var dsStatusCache = {};       // {datasourceId: bool} — last known availability
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -113,6 +114,7 @@ function showApp() {
   document.getElementById('admin-btn').style.display = authRole === 'admin' ? '' : 'none';
   loadTableList();
   loadSessions();
+  startDsHeartbeat();
   routeFromUrl();
 }
 
@@ -872,20 +874,45 @@ var ACTIONS = [
 ];
 
 
+function startDsHeartbeat() {
+  setInterval(function() {
+    fetch(apiUrl('/api/datasources/status'))
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        var changed = false;
+        (data.datasources || []).forEach(function(ds) {
+          var prev = dsStatusCache[ds.id];
+          if (prev !== undefined && prev !== ds.available) changed = true;
+          dsStatusCache[ds.id] = ds.available;
+        });
+        if (changed) loadTableList();
+      })
+      .catch(function() {});
+  }, 20000);
+}
+
 function loadTableList() {
   fetch(apiUrl('/api/tables'))
     .then(function(r) { return r.json(); })
-    .then(function(data) { renderTableList(data.tables || []); })
+    .then(function(data) { renderTableList(data.tables || [], data.datasource_errors || []); })
     .catch(function() {});
 }
 
-function renderTableList(tables) {
+function renderTableList(tables, dsErrors) {
   var sec = document.getElementById('tables-section');
   sec.innerHTML = '';
-  if (!tables.length) {
+  if (!tables.length && !dsErrors.length) {
     sec.appendChild(el('div', 'tbl-empty', 'No accessible tables.'));
     return;
   }
+
+  (dsErrors || []).forEach(function(ds) {
+    var header = el('div', 'panel-section ds-unavailable');
+    header.textContent = ds.name;
+    var note = el('span', 'ds-unavailable-note', 'unavailable');
+    header.appendChild(note);
+    sec.appendChild(header);
+  });
 
   // Group tables by datasource, preserving order of first appearance.
   var groupOrder = [];

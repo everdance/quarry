@@ -50,6 +50,7 @@ private def serve(): Unit receives stdout, appHome =
 
   val brain  = Model.default()
   val server = new ChatServer(brain, "Data Agent", appHome, adminDbDsn, config)
+  server.startHeartbeat()
 
   val host = config.host
   val port = config.port

@@ -397,6 +397,8 @@ body.collapsed .opener { display: grid; }
 }
 .ds-tables { display: flex; flex-direction: column; gap: 1px; margin-bottom: 4px; }
 .tbl-empty { font-size: 12px; color: var(--muted); padding: 4px 8px; }
+.ds-unavailable { display: flex; align-items: center; justify-content: space-between; opacity: .5; }
+.ds-unavailable-note { font-size: 10px; color: var(--danger, #e05); text-transform: none; letter-spacing: 0; }
 
 .tbl-item { border-radius: var(--radius); overflow: hidden; }
 

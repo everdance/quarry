@@ -51,6 +51,7 @@ import harpe.util.File
 import harpe.ffi.threading
 import harpe.ffi.builtins
 
+import harpe.util.Process
 import harpe.Agent
 import harpe.Interact
 import harpe.logging.logger
@@ -114,8 +115,10 @@ section SendFileTool
 // ── ChatServer ────────────────────────────────────────────────────────────────
 
 class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, config: AppConfig)
-  private val registry     = py.dict()
-  private val registryLock = threading.Lock()
+  private val registry       = py.dict()
+  private val registryLock   = threading.Lock()
+  private val dsStatus       = py.dict()
+  private val dsStatusLock   = threading.Lock()
   private val admin = new AdminApi(adminDbDsn)
   private val auth  = new Auth(adminDbDsn)
   private val runTool: RunCodeTool =
@@ -149,6 +152,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, c
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                      => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
     case Request.Get("/api/tables")                    => withAuth(u => handleTablesInfo(u))
+    case Request.Get("/api/datasources/status")        => withAuth(u => handleDsStatus())
     case Request.Get("/api/sessions")                  => withAuth(u => handleSessions())
     case Request.Get("/api/history")                   => withAuth(u => handleHistory())
     case Request.Get("/api/subscribe")                 => withAuth(u => handleSubscribe())
@@ -204,24 +208,77 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, c
 
   // ── auth routes ──────────────────────────────────────────────────────────
 
+  // ── datasource heartbeat ──────────────────────────────────────────────────
+
+  //[ Start a background daemon thread that pings each non-SQLite datasource
+    ! every 20 seconds and caches the result in dsStatus.
+  //]
+  def startHeartbeat(): Unit =
+    Process.daemon(() => heartbeatLoop()).start()
+
+  private def heartbeatLoop(): Unit =
+    var looping = true
+    while looping do
+      pingDatasources()
+      py.module("time").sleep(3.0)
+
+  private def pingDatasources(): Unit =
+    for ds in config.datasources do
+      if !ds.dsn.startsWith("sqlite:///") then
+        val ok  = DbConfig.ping(ds.dsn)
+        val now = Clock.now()
+        dsStatusLock.acquire()
+        dsStatus.set(ds.id, py.dict:
+          "id"           ~ ds.id
+          "name"         ~ ds.name
+          "available"    ~ ok
+          "last_checked" ~ now)
+        dsStatusLock.release()
+
+  //[ GET /api/datasources/status — cached liveness for each non-SQLite datasource. //]
+  private def handleDsStatus(): Response =
+    val arr = py.list()
+    dsStatusLock.acquire()
+    for ds in config.datasources do
+      if !ds.dsn.startsWith("sqlite:///") then
+        val entry =
+          if dsStatus.contains(ds.id) then dsStatus.get(ds.id).cast[py.Dict]
+          else py.dict:
+            "id"           ~ ds.id
+            "name"         ~ ds.name
+            "available"    ~ true
+            "last_checked" ~ 0.0
+        arr.append(entry)
+    dsStatusLock.release()
+    Response.json(py.dict("datasources" ~ arr))
+
   //[ GET /api/tables — all data tables across all datasources with structured column info.
     ! can_write reflects the user's global write flag.
+    ! Unreachable datasources are reported in datasource_errors; tables from reachable
+    ! datasources are still included.
   //]
   private def handleTablesInfo(user: UserAuth): Response receives request, appHome =
     val arr    = py.list()
+    val errors = py.list()
     for ds in config.datasources do
-      val db = DbConfig.openDs(ds.dsn, ds.schema)
-      for tbl in db.tables() do
-        val cols = db.tableColumns(tbl)
-        arr.append(py.dict:
-          "datasource"      ~ ds.id
-          "datasource_name" ~ ds.name
-          "name"            ~ tbl
-          "can_read"        ~ true
-          "can_write"       ~ user.canWrite
-          "columns"         ~ cols)
-      db.close()
-    Response.json(py.dict("tables" ~ arr))
+      match py.try(DbConfig.openDs(ds.dsn, ds.schema))
+      case Err(e) =>
+        errors.append(py.dict:
+          "id"    ~ ds.id
+          "name"  ~ ds.name
+          "error" ~ e.message)
+      case Ok(db) =>
+        for tbl in db.tables() do
+          val cols = db.tableColumns(tbl)
+          arr.append(py.dict:
+            "datasource"      ~ ds.id
+            "datasource_name" ~ ds.name
+            "name"            ~ tbl
+            "can_read"        ~ true
+            "can_write"       ~ user.canWrite
+            "columns"         ~ cols)
+        db.close()
+    Response.json(py.dict("tables" ~ arr, "datasource_errors" ~ errors))
 
   private def handleAuth(): Response receives request, appHome =
     val token = tokenFromQuery()
@@ -394,17 +451,19 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, c
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
     for ds in config.datasources do
-      val db        = DbConfig.openDs(ds.dsn, ds.schema)
-      val allTables = db.tables()
-      db.close()
-      val readList  = allTables.join(",")
-      val writeList = if user.canWrite then readList else ""
-      dsArr.append(py.dict:
-        "id"     ~ ds.id
-        "dsn"    ~ ds.dsn
-        "schema" ~ ds.schema
-        "read"   ~ readList
-        "write"  ~ writeList)
+      match py.try(DbConfig.openDs(ds.dsn, ds.schema))
+      case Err(_) => pass
+      case Ok(db) =>
+        val allTables = db.tables()
+        db.close()
+        val readList  = allTables.join(",")
+        val writeList = if user.canWrite then readList else ""
+        dsArr.append(py.dict:
+          "id"     ~ ds.id
+          "dsn"    ~ ds.dsn
+          "schema" ~ ds.schema
+          "read"   ~ readList
+          "write"  ~ writeList)
     Map(
       "HARPE_DATA_DIR"    ~ dataDir,
       "HARPE_DATASOURCES" ~ json.dumps(dsArr))

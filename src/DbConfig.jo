@@ -50,6 +50,25 @@ section DbConfig
     else
       abort("DbConfig.openDs: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + dsn)
 
+  //[ Ping a remote datasource to test liveness. Returns true if a connection can
+    ! be established. SQLite DSNs are always local — they return true immediately
+    ! without any network attempt. PostgreSQL connections use a 5-second timeout.
+  //]
+  def ping(dsn: String): Bool =
+    if dsn.startsWith("sqlite:///") then
+      true
+    else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
+      val sep  = if dsn.contains("?") then "&" else "?"
+      val tDsn = dsn + sep + "connect_timeout=5"
+      val psycopg2 = py.module("psycopg2")
+      match py.try(psycopg2.connect(tDsn))
+      case Err(_)   => false
+      case Ok(conn) =>
+        conn.close()
+        true
+    else
+      false
+
 //[ Resolve a raw DSN string to a canonical DSN, resolving relative SQLite paths
     ! against appHome.
   //]
