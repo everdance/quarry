@@ -933,9 +933,28 @@ function renderTableList(tables, dsErrors) {
 
   (dsErrors || []).forEach(function(ds) {
     var header = el('div', 'panel-section ds-unavailable');
-    header.textContent = ds.name;
-    var note = el('span', 'ds-unavailable-note', 'unavailable');
-    header.appendChild(note);
+    var nameWrap = el('span', 'ds-section-name');
+    nameWrap.appendChild(document.createTextNode(ds.name));
+    var warnSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    warnSvg.setAttribute('viewBox', '0 0 24 24');
+    warnSvg.setAttribute('fill', 'none');
+    warnSvg.setAttribute('stroke', 'currentColor');
+    warnSvg.setAttribute('stroke-width', '2');
+    warnSvg.setAttribute('stroke-linecap', 'round');
+    warnSvg.setAttribute('stroke-linejoin', 'round');
+    warnSvg.setAttribute('class', 'ds-warn-icon');
+    warnSvg.setAttribute('title', ds.error || 'unavailable');
+    var circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', '12'); circle.setAttribute('cy', '12'); circle.setAttribute('r', '10');
+    var line1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line1.setAttribute('x1', '12'); line1.setAttribute('y1', '8');
+    line1.setAttribute('x2', '12'); line1.setAttribute('y2', '12');
+    var line2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line2.setAttribute('x1', '12'); line2.setAttribute('y1', '16');
+    line2.setAttribute('x2', '12.01'); line2.setAttribute('y2', '16');
+    warnSvg.appendChild(circle); warnSvg.appendChild(line1); warnSvg.appendChild(line2);
+    header.appendChild(nameWrap);
+    header.appendChild(warnSvg);
     sec.appendChild(header);
   });
 

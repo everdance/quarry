@@ -397,8 +397,8 @@ body.collapsed .opener { display: grid; }
 }
 .ds-tables { display: flex; flex-direction: column; gap: 1px; margin-bottom: 4px; }
 .tbl-empty { font-size: 12px; color: var(--muted); padding: 4px 8px; }
-.ds-unavailable { display: flex; align-items: center; justify-content: space-between; opacity: .5; }
-.ds-unavailable-note { font-size: 10px; color: var(--danger, #e05); text-transform: none; letter-spacing: 0; }
+.ds-unavailable { display: flex; align-items: center; justify-content: space-between; }
+.ds-warn-icon { width: 13px; height: 13px; flex: none; color: #c84; }
 .ds-section-name { display: flex; align-items: center; gap: 5px; }
 .ds-status-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .ds-status-ok  { background: #2a2; }
