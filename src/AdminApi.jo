@@ -19,10 +19,10 @@ import harpe.server.Http.Mime
 import harpe.server.request
 import harpe.server.Response
 
-class AdminApi(adminDbDsn: String)
+class AdminApi(ds: DataSource)
 
   def listUsers(): Response receives request =
-    val db     = DbConfig.open(adminDbDsn)
+    val db     = DbConfig.open(ds)
     val result = db.query(
       "SELECT id, username, role, can_write FROM _sa_users ORDER BY username", py.list())
     val arr = py.list()
@@ -47,7 +47,7 @@ class AdminApi(adminDbDsn: String)
     else if role != "viewer" && role != "editor" && role != "admin" then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be viewer, editor, or admin\"}")
     else
-      val db   = DbConfig.open(adminDbDsn)
+      val db   = DbConfig.open(ds)
       val hash = Auth.hashPassword(password)
       val args = py.list()
       args.append(username)
@@ -56,7 +56,7 @@ class AdminApi(adminDbDsn: String)
       args.append(if canWrite then 1 else 0)
       match py.try(db.exec(
         "INSERT INTO _sa_users (username, password_hash, role, can_write) VALUES (?, ?, ?, ?)", args))
-      case Err(_) =>
+      case Err() =>
         db.close()
         Response.complete(Status.Conflict, Mime.Json, "{\"error\":\"username already exists\"}")
       case Ok(_) =>
@@ -71,7 +71,7 @@ class AdminApi(adminDbDsn: String)
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
     else
-      val db   = DbConfig.open(adminDbDsn)
+      val db   = DbConfig.open(ds)
       val args = py.list()
       args.append(userId)
       val _ = db.exec("DELETE FROM _sa_users WHERE id = ?", args)
@@ -86,7 +86,7 @@ class AdminApi(adminDbDsn: String)
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
     else
-      val db   = DbConfig.open(adminDbDsn)
+      val db   = DbConfig.open(ds)
       val args = py.list()
       args.append(if canWrite then 1 else 0)
       args.append(userId)

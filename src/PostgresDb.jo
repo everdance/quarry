@@ -1,13 +1,11 @@
 //[ PostgresDbAdapter.jo
   !
   ! PostgreSQL implementation of DbAdapter via psycopg2.
-  ! Obtain via DbConfig.open("postgresql://user:pass@host/dbname").
   !
   ! Placeholder translation: ? in caller SQL → %s for psycopg2.
   ! tables()      — queries information_schema (schema from DB_SCHEMA env, default 'public')
   ! tableSchema() — reconstructs CREATE TABLE DDL from information_schema
   ! script()      — splits on ";", executes each statement, then commits
-  ! lastId()      — SELECT lastval() (valid after INSERT into a serial/sequence column)
 //]
 
 namespace admin
@@ -40,11 +38,6 @@ class PostgresDbAdapter(conn: py.Dynamic, schema: String)
 
   def commit(): Unit =
     conn.commit()
-
-  def lastId(): Int =
-    val cur = conn.cursor()
-    cur.execute("SELECT lastval()")
-    cur.fetchone()[0].asInt
 
   def tables(): List[String] =
     val cur  = conn.cursor()

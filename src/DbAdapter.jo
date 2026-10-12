@@ -3,7 +3,7 @@
   ! Interface for a live database connection. Abstracts the underlying driver
   ! (SQLite, PostgreSQL).
   !
-  ! Obtain an instance via DbConfig.open(dsn).
+  ! Obtain an instance via DbConfig.open(ds).
   ! Always call close() when done — connections are held open until explicitly closed.
   !
   ! Transaction model: exec() does NOT auto-commit. Call commit() explicitly
@@ -37,9 +37,6 @@ interface DbAdapter
 
   //[ Commit the current transaction. //]
   def commit(): Unit
-
-  //[ Return the row ID inserted by the most recent INSERT on this connection. //]
-  def lastId(): Int
 
   //[ List all non-app user tables. Excludes _sa_* and any driver system tables. //]
   def tables(): List[String]

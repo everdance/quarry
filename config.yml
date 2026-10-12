@@ -14,11 +14,13 @@ admin:
   password: ${ADMIN_PASSWORD}
 
 datasources:
-  - id: default
-    name: Default
+  - id: localsqlite
+    type: sqlite
+    name: Local Sqlite
     dsn: sqlite:///data/local.db
 
   - id: postgres
-    name: PostgreSQL
+    type: postgres
+    name: My PostgreSQL
     dsn: ${POSTGRES_DB_DSN}
     schema: ${POSTGRES_SCHEMA:public}

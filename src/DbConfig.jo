@@ -2,11 +2,9 @@
   !
   ! Factory for DbAdapter instances and DSN resolution.
   !
-  !   DbConfig.open(dsn)           — open a connection (admin DB, always SQLite)
-  !   DbConfig.openDs(dsn, schema) — open a connection with explicit schema
-  !   DbConfig.resolveDsnStr(appHome, raw) — resolve a raw DSN string to canonical form
-  !   DbConfig.resolveDsn(appHome) — resolve DB_DSN env var to a canonical DSN
-  !   DbConfig.adminDbDsn(appHome) — DSN for the local SQLite admin DB (_sa_* tables)
+  !   DbConfig.open(ds)           — open a db connection
+  !   DbConfig.resolveDsn(appHome, raw) — resolve a raw DSN string to canonical form
+  !   DbConfig.admin(appHome) — DSN for the local SQLite admin DB (_sa_* tables)
   !
   ! Datasource loading (config.yml) lives in Config.jo.
   !
@@ -24,40 +22,37 @@ import harpe.util.File
 
 section DbConfig
 
-  //[ Open a connection for the given DSN (admin DB — always SQLite). //]
-  def open(dsn: String): DbAdapter =
-    openDs(dsn, "")
-
-  //[ Open a connection for the given DSN with an explicit schema (PostgreSQL only). //]
-  def openDs(dsn: String, schema: String): DbAdapter =
-    if dsn.startsWith("sqlite:///") then
+  //[ Open a connection for the given DSN with an explicit schema //]
+  def open(ds: DataSource): DbAdapter =
+    match ds.kind
+    case "sqlite" =>
       val sqlite3 = py.module("sqlite3")
-      val path = dsn.split("///")[1]
-      match py.try(sqlite3.connect(path))
-      case Err(e) => abort("DbConfig.openDs: cannot connect to " + dsn + ": " + e.message)
-      case Ok(conn) => new SqliteDbAdapter(conn)
+      val path = ds.dsn.split("///")[1]
+      match py.try(sqlite3.connect(path, autocommit=true))
+      case Err(e) => abort("DbConfig.open: cannot connect to " + dsn + ": " + e.message)
+      case Ok(conn) => new SqliteAdapter(conn)
 
-    else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
+    case "postgresql" =>
       val psycopg2 = py.module("psycopg2")
       match py.try(psycopg2.connect(dsn))
-      case Err(e) => abort("DbConfig.openDs: cannot connect to PostgreSQL: " + e.message)
+      case Err(e) => abort("DbConfig.open: cannot connect to PostgreSQL: " + e.message)
       case Ok(conn) =>
         val cur = conn.cursor()
-        cur.execute("SET search_path TO " + schema)
+        cur.execute("SET search_path TO " + ds.schema)
         conn.commit()
-        new PostgresDbAdapter(conn, schema)
+        new PostgresDbAdapter(conn, ds.chema)
 
-    else
-      abort("DbConfig.openDs: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + dsn)
+    case _ =>
+      abort("DbConfig.open: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + dsn)
 
   //[ Ping a remote datasource to test liveness. Returns true if a connection can
     ! be established. SQLite DSNs are always local — they return true immediately
     ! without any network attempt. PostgreSQL connections use a 5-second timeout.
   //]
-  def ping(dsn: String): Bool =
-    if dsn.startsWith("sqlite:///") then
-      true
-    else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
+  def ping(ds: DataSource): Bool =
+    match dsn.kind
+    case "postgresl" =>
+      dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
       val sep  = if dsn.contains("?") then "&" else "?"
       val tDsn = dsn + sep + "connect_timeout=5"
       val psycopg2 = py.module("psycopg2")
@@ -66,37 +61,28 @@ section DbConfig
       case Ok(conn) =>
         conn.close()
         true
-    else
-      false
+    case "sqlite" => true
+    case _ =>  false
 
-//[ Resolve a raw DSN string to a canonical DSN, resolving relative SQLite paths
-    ! against appHome.
-  //]
-  def resolveDsnStr(appHome: String, raw: String): String =
-    if raw.startsWith("sqlite:///") then
-      val rel = raw.split("///")[1]
-      val absPath =
-        if rel.startsWith("/") then rel
-        else
-          val dir = os.path.join(appHome, os.path.dirname(rel))
-          if !os.path.isdir(dir) then File.ensureDir(dir)
-          os.path.join(appHome, rel)
-      "sqlite:///" + absPath
-    else
-      raw
+//[ Resolve relative SQLite paths against appHome. //]
+  def resolveDsn(appHome: String, raw: String): String =
+    if !raw.startsWith("sqlite:///") then
+      return raw
+    end
 
-  //[ Read DB_DSN from the environment and return a canonical DSN string.
-    ! For SQLite, resolves relative paths against appHome and returns sqlite:///abs/path.
-    ! For other schemes, returns the DSN as-is.
-  //]
-  def resolveDsn(appHome: String): String =
-    resolveDsnStr(appHome, os.getenv("DB_DSN", "sqlite:///data/local.db"))
+    val rel = raw.split("///")[1]
+    val absPath =
+      if rel.startsWith("/") then rel
+      else
+        val dir = os.path.join(appHome, os.path.dirname(rel))
+        if !os.path.isdir(dir) then File.ensureDir(dir)
+        os.path.join(appHome, rel)
+    "sqlite:///" + absPath
 
   //[ Return the DSN for the local SQLite database that stores _sa_* app tables.
     ! Always lives at {appHome}/data/admin.db regardless of the target DB.
   //]
-  def adminDbDsn(appHome: String): String =
-    val dir = os.path.join(appHome, "data")
-    if !os.path.isdir(dir) then File.ensureDir(dir)
-    "sqlite:///" + os.path.join(appHome, "data", "admin.db")
+  def admin(appHome: String): String =
+    val dsn = resolveDsn(appHome, "sqlite:///data/admin.db")
+    new DataSource("admin", "admindb", "sqlite", dsn, "")
 end

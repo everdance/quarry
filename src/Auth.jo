@@ -26,7 +26,7 @@ private class UserRecord(
     role:     String,
     canWrite: Bool)
 
-class Auth(adminDbDsn: String)
+class Auth(ds: DataSource)
   //[ In-memory registry: token (hex string) → UserAuth.
     ! Guarded by a lock because the server is multi-threaded.
   //]
@@ -70,7 +70,7 @@ class Auth(adminDbDsn: String)
   // ── private ──────────────────────────────────────────────────────────────
 
   private def fetchUser(username: String): Option[UserRecord] =
-    val db     = DbConfig.open(adminDbDsn)
+    val db     = DbConfig.open(ds)
     val args   = py.list(username)
     val result = db.query(
       "SELECT id, password_hash, role, can_write FROM _sa_users WHERE username = ?", args)

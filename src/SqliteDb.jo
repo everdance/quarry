@@ -1,18 +1,16 @@
-//[ SqliteDbAdapter.jo
+//[ SqliteAdapter.jo
   !
   ! SQLite implementation of DbAdapter. Holds a single open sqlite3 connection.
-  ! Obtain via DbConfig.open("sqlite:///path/to/db.sqlite").
   !
   ! Placeholder style: ? (native sqlite3)
   ! tables()      — excludes _sa_* via sqlite_master filter
   ! tableSchema() — returns raw CREATE TABLE DDL from sqlite_master
   ! script()      — uses executescript() which auto-commits
-  ! lastId()      — SELECT last_insert_rowid()
 //]
 
 namespace admin
 
-class SqliteDbAdapter(conn: py.Dynamic)
+class SqliteAdapter(conn: py.Dynamic)
   view DbAdapter
 
   def query(sql: String, params: py.List): QueryResult =
@@ -33,9 +31,6 @@ class SqliteDbAdapter(conn: py.Dynamic)
 
   def commit(): Unit =
     conn.commit()
-
-  def lastId(): Int =
-    conn.execute("SELECT last_insert_rowid()").fetchone()[0].asInt
 
   def tables(): List[String] =
     val cur = conn.execute(
