@@ -874,6 +874,22 @@ var ACTIONS = [
 ];
 
 
+function updateDsStatusDots(datasources) {
+  datasources.forEach(function(ds) {
+    var header = document.querySelector('[data-ds-id="' + ds.id + '"]');
+    if (!header) return;
+    var dot = header.querySelector('.ds-status-dot');
+    if (!dot) return;
+    if (ds.available) {
+      dot.className = 'ds-status-dot ds-status-ok';
+      dot.title = 'connected';
+    } else {
+      dot.className = 'ds-status-dot ds-status-err';
+      dot.title = 'unavailable';
+    }
+  });
+}
+
 function startDsHeartbeat() {
   setInterval(function() {
     fetch(apiUrl('/api/datasources/status'))
@@ -885,6 +901,7 @@ function startDsHeartbeat() {
           if (prev !== undefined && prev !== ds.available) changed = true;
           dsStatusCache[ds.id] = ds.available;
         });
+        updateDsStatusDots(data.datasources || []);
         if (changed) loadTableList();
       })
       .catch(function() {});
@@ -894,7 +911,15 @@ function startDsHeartbeat() {
 function loadTableList() {
   fetch(apiUrl('/api/tables'))
     .then(function(r) { return r.json(); })
-    .then(function(data) { renderTableList(data.tables || [], data.datasource_errors || []); })
+    .then(function(data) {
+      var errors = data.datasource_errors || [];
+      // Seed status cache from the table response so the first heartbeat diff is meaningful.
+      errors.forEach(function(ds) { dsStatusCache[ds.id] = false; });
+      (data.tables || []).forEach(function(tbl) {
+        if (dsStatusCache[tbl.datasource] === undefined) dsStatusCache[tbl.datasource] = true;
+      });
+      renderTableList(data.tables || [], errors);
+    })
     .catch(function() {});
 }
 
@@ -932,6 +957,7 @@ function renderTableList(tables, dsErrors) {
 
     // Collapsible header for this datasource
     var toggle = el('div', 'panel-section section-toggle');
+    toggle.setAttribute('data-ds-id', dsId);
     var chevSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     chevSvg.setAttribute('viewBox', '0 0 24 24');
     chevSvg.setAttribute('fill', 'none');
@@ -944,7 +970,12 @@ function renderTableList(tables, dsErrors) {
     var poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
     poly.setAttribute('points', '6 9 12 15 18 9');
     chevSvg.appendChild(poly);
-    toggle.appendChild(document.createTextNode(group.name));
+    var nameWrap = el('span', 'ds-section-name');
+    var dot = el('span', 'ds-status-dot ds-status-ok');
+    dot.title = 'connected';
+    nameWrap.appendChild(dot);
+    nameWrap.appendChild(document.createTextNode(group.name));
+    toggle.appendChild(nameWrap);
     toggle.appendChild(chevSvg);
 
     var tableList = el('div', 'ds-tables');

@@ -64,7 +64,7 @@ section Config
     var sources: List[DatasourceConfig] = []
     for item in py.iter(dsList) do
       val id     = item["id"].asString
-      val schema = item.get("schema", "public").asString
+      val schema = interp(item.get("schema", "public").asString)
       val dsn    = match py.try(item["dsn"])
         case Ok(v)  => DbConfig.resolveDsnStr(appHome, interp(v.asString))
         case Err(_) => abort("Config: datasource '" + id + "' is missing required field: dsn")
