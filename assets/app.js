@@ -28,7 +28,8 @@ var authUser  = '';
 var authRole  = '';
 var currentChart = null;
 var tablesOpen = {};          // {tableName: bool}
-var tablesSectionOpen = true;
+var dsOpen = {};              // {datasourceId: bool}
+var dsStatusCache = {};       // {datasourceId: bool} — last known availability
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -113,6 +114,7 @@ function showApp() {
   document.getElementById('admin-btn').style.display = authRole === 'admin' ? '' : 'none';
   loadTableList();
   loadSessions();
+  startDsHeartbeat();
   routeFromUrl();
 }
 
@@ -129,7 +131,12 @@ loginForm.addEventListener('submit', function(e) {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({username: username, password: password})
   })
-  .then(function(r){ return r.json(); })
+  .then(function(r){
+    if (!r.ok && r.status >= 500) {
+      throw new Error('Server error (' + r.status + ')');
+    }
+    return r.json();
+  })
   .then(function(data) {
     loginBtn.disabled = false;
     loginBtn.textContent = 'Sign in';
@@ -144,10 +151,10 @@ loginForm.addEventListener('submit', function(e) {
       loginErr.style.display = 'block';
     }
   })
-  .catch(function() {
+  .catch(function(err) {
     loginBtn.disabled = false;
     loginBtn.textContent = 'Sign in';
-    loginErr.textContent = 'Connection error';
+    loginErr.textContent = err && err.message ? err.message : 'Connection error';
     loginErr.style.display = 'block';
   });
 });
@@ -182,7 +189,7 @@ function renderSessionList() {
   container.innerHTML = '';
   sessionList.forEach(function(s) {
     var item = el('div', 'session-item' + (s.id === currentSession ? ' active' : ''));
-    var title = el('span', 'session-title', s.title || s.id);
+    var title = el('span', 'session-title', s.title || 'New chat');
     var del = el('button', 'session-delete');
     del.title = 'Delete';
     del.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>';
@@ -296,6 +303,12 @@ function sendMessage() {
     body: JSON.stringify(body)
   })
   .then(function(r) {
+    if (!r.ok) {
+      statusBubble.textContent = 'Server error (' + r.status + ')';
+      statusBubble.classList.add('error');
+      endTurn();
+      return;
+    }
     var reader = r.body.getReader();
     var decoder = new TextDecoder();
     var buf = '';
@@ -316,7 +329,11 @@ function sendMessage() {
           handleEvent(ev);
         });
         pump();
-      }).catch(function(){ finishTurn(statusEl, agentBubble, agentText, stepsList); });
+      }).catch(function(){
+        statusBubble.textContent = 'Connection lost';
+        statusBubble.classList.add('error');
+        finishTurn(statusEl, agentBubble, agentText, stepsList);
+      });
     }
 
     function handleEvent(ev) {
@@ -386,7 +403,11 @@ function sendMessage() {
 
     pump();
   })
-  .catch(function() { endTurn(); });
+  .catch(function() {
+    statusBubble.textContent = 'Connection error';
+    statusBubble.classList.add('error');
+    endTurn();
+  });
 }
 
 function cancelTurn() {
@@ -848,37 +869,148 @@ input.addEventListener('input', function() {
 // ── Table explorer ───────────────────────────────────────────────────────────
 
 var ACTIONS = [
-  { id: 'browse', label: 'Browse',  tpl: function(t){ return 'Show me the first 20 rows from ' + t + '.'; },          send: true  },
-  { id: 'filter', label: 'Filter',  tpl: function(t){ return 'Find rows in ' + t + ' where '; },                      send: false },
-  { id: 'count',  label: 'Count',   tpl: function(t){ return 'How many rows are in ' + t + '?'; },                    send: true  },
-  { id: 'insert', label: 'Insert',  tpl: function(t){ return 'Add a new row to ' + t + ' with '; },                   send: false, write: true },
-  { id: 'update', label: 'Update',  tpl: function(t){ return 'Update rows in ' + t + ' where '; },                    send: false, write: true },
-  { id: 'delete', label: 'Delete',  tpl: function(t){ return 'Delete rows from ' + t + ' where '; },                  send: false, write: true }
+  { id: 'filter', label: 'Query',   tpl: function(t){ return 'Find rows in ' + t + ' where '; },                      send: false },
+  { id: 'count',  label: 'Count',   tpl: function(t){ return 'How many rows are in ' + t + '?'; },                    send: true  }
 ];
 
-document.getElementById('tables-toggle').addEventListener('click', function() {
-  tablesSectionOpen = !tablesSectionOpen;
-  var sec  = document.getElementById('tables-section');
-  var chev = document.querySelector('#tables-toggle .section-chev');
-  sec.style.display  = tablesSectionOpen ? '' : 'none';
-  chev.style.transform = tablesSectionOpen ? '' : 'rotate(-90deg)';
-});
+
+function updateDsStatusDots(datasources) {
+  datasources.forEach(function(ds) {
+    var header = document.querySelector('[data-ds-id="' + ds.id + '"]');
+    if (!header) return;
+    var dot = header.querySelector('.ds-status-dot');
+    if (!dot) return;
+    if (ds.available) {
+      dot.className = 'ds-status-dot ds-status-ok';
+      dot.title = 'connected';
+    } else {
+      dot.className = 'ds-status-dot ds-status-err';
+      dot.title = 'unavailable';
+    }
+  });
+}
+
+function startDsHeartbeat() {
+  setInterval(function() {
+    fetch(apiUrl('/api/datasources/status'))
+      .then(function(r) { return r.json(); })
+      .then(function(data) {
+        var changed = false;
+        (data.datasources || []).forEach(function(ds) {
+          var prev = dsStatusCache[ds.id];
+          if (prev !== undefined && prev !== ds.available) changed = true;
+          dsStatusCache[ds.id] = ds.available;
+        });
+        updateDsStatusDots(data.datasources || []);
+        if (changed) loadTableList();
+      })
+      .catch(function() {});
+  }, 20000);
+}
 
 function loadTableList() {
   fetch(apiUrl('/api/tables'))
     .then(function(r) { return r.json(); })
-    .then(function(data) { renderTableList(data.tables || []); })
+    .then(function(data) {
+      var errors = data.datasource_errors || [];
+      // Seed status cache from the table response so the first heartbeat diff is meaningful.
+      errors.forEach(function(ds) { dsStatusCache[ds.id] = false; });
+      (data.tables || []).forEach(function(tbl) {
+        if (dsStatusCache[tbl.datasource] === undefined) dsStatusCache[tbl.datasource] = true;
+      });
+      renderTableList(data.tables || [], errors);
+    })
     .catch(function() {});
 }
 
-function renderTableList(tables) {
+function renderTableList(tables, dsErrors) {
   var sec = document.getElementById('tables-section');
   sec.innerHTML = '';
-  if (!tables.length) {
+  if (!tables.length && !dsErrors.length) {
     sec.appendChild(el('div', 'tbl-empty', 'No accessible tables.'));
     return;
   }
+
+  (dsErrors || []).forEach(function(ds) {
+    var header = el('div', 'panel-section ds-unavailable');
+    var nameWrap = el('span', 'ds-section-name');
+    nameWrap.appendChild(document.createTextNode(ds.name));
+    var warnSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    warnSvg.setAttribute('viewBox', '0 0 24 24');
+    warnSvg.setAttribute('fill', 'none');
+    warnSvg.setAttribute('stroke', 'currentColor');
+    warnSvg.setAttribute('stroke-width', '2');
+    warnSvg.setAttribute('stroke-linecap', 'round');
+    warnSvg.setAttribute('stroke-linejoin', 'round');
+    warnSvg.setAttribute('class', 'ds-warn-icon');
+    warnSvg.setAttribute('title', ds.error || 'unavailable');
+    var circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', '12'); circle.setAttribute('cy', '12'); circle.setAttribute('r', '10');
+    var line1 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line1.setAttribute('x1', '12'); line1.setAttribute('y1', '8');
+    line1.setAttribute('x2', '12'); line1.setAttribute('y2', '12');
+    var line2 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line2.setAttribute('x1', '12'); line2.setAttribute('y1', '16');
+    line2.setAttribute('x2', '12.01'); line2.setAttribute('y2', '16');
+    warnSvg.appendChild(circle); warnSvg.appendChild(line1); warnSvg.appendChild(line2);
+    header.appendChild(nameWrap);
+    header.appendChild(warnSvg);
+    sec.appendChild(header);
+  });
+
+  // Group tables by datasource, preserving order of first appearance.
+  var groupOrder = [];
+  var groups = {};
   tables.forEach(function(tbl) {
+    var dsId = tbl.datasource || 'default';
+    if (!groups[dsId]) {
+      groups[dsId] = { name: tbl.datasource_name || dsId, tables: [] };
+      groupOrder.push(dsId);
+    }
+    groups[dsId].tables.push(tbl);
+  });
+
+  groupOrder.forEach(function(dsId) {
+    var group = groups[dsId];
+    var isOpen = dsOpen[dsId] === true; // default collapsed
+
+    // Collapsible header for this datasource
+    var toggle = el('div', 'panel-section section-toggle');
+    toggle.setAttribute('data-ds-id', dsId);
+    var chevSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chevSvg.setAttribute('viewBox', '0 0 24 24');
+    chevSvg.setAttribute('fill', 'none');
+    chevSvg.setAttribute('stroke', 'currentColor');
+    chevSvg.setAttribute('stroke-width', '2');
+    chevSvg.setAttribute('stroke-linecap', 'round');
+    chevSvg.setAttribute('stroke-linejoin', 'round');
+    chevSvg.setAttribute('class', 'section-chev');
+    if (!isOpen) chevSvg.style.transform = 'rotate(-90deg)';
+    var poly = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    poly.setAttribute('points', '6 9 12 15 18 9');
+    chevSvg.appendChild(poly);
+    var nameWrap = el('span', 'ds-section-name');
+    var dot = el('span', 'ds-status-dot ds-status-ok');
+    dot.title = 'connected';
+    nameWrap.appendChild(dot);
+    nameWrap.appendChild(document.createTextNode(group.name));
+    toggle.appendChild(nameWrap);
+    toggle.appendChild(chevSvg);
+
+    var tableList = el('div', 'ds-tables');
+    tableList.style.display = isOpen ? '' : 'none';
+
+    toggle.addEventListener('click', function() {
+      var open = tableList.style.display === 'none';
+      dsOpen[dsId] = open;
+      tableList.style.display = open ? '' : 'none';
+      chevSvg.style.transform = open ? '' : 'rotate(-90deg)';
+    });
+
+    sec.appendChild(toggle);
+    sec.appendChild(tableList);
+
+    group.tables.forEach(function(tbl) {
     var isOpen = !!tablesOpen[tbl.name];
 
     var item = el('div', 'tbl-item');
@@ -948,7 +1080,8 @@ function renderTableList(tables) {
       chev.classList.toggle('open', open);
     });
 
-    sec.appendChild(item);
+      tableList.appendChild(item);
+    });
   });
 }
 

@@ -1,15 +1,16 @@
 //[ Runtime.jo
   !
-  ! The trusted runtime that constructs SqlCapImpl and grants it to the guest.
+  ! The trusted runtime that constructs SqlCapImpl instances and grants them to the guest.
   ! This module has FFI enabled and can use Python modules. The guest
-  ! only ever receives the SqlCap interface.
+  ! only ever receives SqlCap interfaces via the dbs map.
   !
-  ! Privilege data is passed from the driver via environment variables:
-  !   HARPE_DB_DSN        canonical DSN for the target DB
-  !                         sqlite:///abs/path/to/db.sqlite
-  !                         postgresql://user:pass@host/dbname
-  !   HARPE_SQL_READ      comma-separated list of tables the user may SELECT from
-  !   HARPE_SQL_WRITE     comma-separated list of tables the user may INSERT/UPDATE
+  ! Privilege data is passed from the server via a single environment variable:
+  !   HARPE_DATASOURCES   JSON array of datasource descriptors, each with:
+  !                         id     — datasource identifier (key in dbs map)
+  !                         dsn    — canonical DSN (sqlite:/// or postgresql://)
+  !                         schema — PostgreSQL schema (empty for SQLite)
+  !                         read   — comma-separated tables the user may SELECT from
+  !                         write  — comma-separated tables the user may INSERT/UPDATE
   !
   ! SQL enforcement (Layer 2 — runtime defence in depth):
   !   1. Parse with sqlglot — reject malformed SQL immediately
@@ -35,27 +36,32 @@ def main(): Unit receives stdout =
     Logging.withLogger: auditLogger(), () => run()
 
 private def run(): Unit receives stdout =
-  val dbDsn = os.getenv("HARPE_DB_DSN", "")
-  if dbDsn == "" then abort "sandbox: HARPE_DB_DSN was not set by the driver"
+  val dsJson = os.getenv("HARPE_DATASOURCES", "")
+  if dsJson == "" then abort "sandbox: HARPE_DATASOURCES was not set by the driver"
 
-  val readStr  = os.getenv("HARPE_SQL_READ", "")
-  val writeStr = os.getenv("HARPE_SQL_WRITE", "")
+  val json = py.module("json")
+  val dsArr = match py.try(json.loads(dsJson))
+    case Err(e) => abort("sandbox: failed to parse HARPE_DATASOURCES: " + e.message)
+    case Ok(v)  => v
 
-  val readTables  = parseTableList(readStr)
-  val writeTables = parseTableList(writeStr)
+  var capsMap: Map[String, SqlCap] = Map()
+  for item in py.iter(dsArr) do
+    val id       = item["id"].asString
+    val dsn      = item["dsn"].asString
+    val schema   = item["schema"].asString
+    val readTables  = parseTableList(item["read"].asString)
+    val writeTables = parseTableList(item["write"].asString)
+    val driver: Driver =
+      if dsn.startsWith("sqlite:///") then
+        new SqliteDriver(dsn.split("///")[1])
+      else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
+        new PostgresDriver(dsn, schema)
+      else
+        abort("sandbox: unsupported DSN scheme for datasource '" + id + "': " + dsn)
+    val cap: SqlCap = new SqlCapImpl(driver, readTables, writeTables)
+    capsMap = capsMap ++ Map(id ~ cap)
 
-  val driver: Driver =
-    if dbDsn.startsWith("sqlite:///") then
-      new SqliteDriver(dbDsn.split("///")[1])
-    else if dbDsn.startsWith("postgresql://") || dbDsn.startsWith("postgres://") then
-      val schema = os.getenv("HARPE_DB_SCHEMA", "public")
-      new PostgresDriver(dbDsn, schema)
-    else
-      abort ("sandbox: unsupported DB DSN scheme: " + dbDsn)
-
-  val sqlCap = new SqlCapImpl(driver, readTables, writeTables)
-
-  with api.sql = sqlCap in sandbox.api.runTask()
+  with api.dbs = capsMap in sandbox.api.runTask()
 
 private def parseTableList(s: String): List[String] =
   if s.trim == "" then []

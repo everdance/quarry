@@ -83,11 +83,14 @@ interface SqlCap
   def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String], stmt: String): Unit receives stdout
 end
 
-//[ The scoped SQL capability for this authenticated user's session. //]
-param sql: SqlCap
+//[ The scoped database capabilities for this session, keyed by datasource ID.
+  ! Each value is a SqlCap scoped to that datasource's tables and privileges.
+  ! Example: dbs["production"].query("SELECT ..."), dbs["reports"].query("SELECT ...")
+//]
+param dbs: Map[String, SqlCap]
 
 //[ The entry point the LLM writes. Receives stdout for printing and
-  ! sql for database access. All other capabilities (filesystem, network,
+  ! dbs for database access. All other capabilities (filesystem, network,
   ! direct DB access) are not declared and will not compile.
 //]
-defer def runTask(): Unit receives stdout, sql
+defer def runTask(): Unit receives stdout, dbs

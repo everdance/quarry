@@ -1,0 +1,101 @@
+//[ Config.jo
+  !
+  ! Loads all application configuration from config.yml.
+  ! String values may contain ${ENV_VAR} placeholders — they are resolved
+  ! against the process environment at load time. Secrets (passwords, API keys,
+  ! DSNs) stay in .env; config.yml holds the structure and references them.
+//]
+
+namespace admin
+
+import harpe.ffi.os
+import harpe.util.File
+
+//[ A configured data source. //]
+class DatasourceConfig(id: String, name: String, dsn: String, schema: String)
+
+//[ Full application configuration loaded from config.yml. //]
+class AppConfig(
+  host:          String,
+  port:          Int,
+  model:         String,
+  provider:      String,
+  apiKey:        String,
+  adminUsername: String,
+  adminPassword: String,
+  datasources:   List[DatasourceConfig])
+
+section Config
+
+  //[ Load configuration from config.yml in appHome.
+    ! Aborts with a clear message if the file is missing or malformed.
+  //]
+  def load(appHome: String): AppConfig =
+    val path = os.path.join(appHome, "config.yml")
+    if !os.path.isfile(path) then
+      abort("Config: config.yml not found at " + path + ". Copy config.yml.example to config.yml and edit it.")
+    val yaml = py.module("yaml")
+    val raw = match py.try(yaml.safe_load(File.read(path)))
+      case Err(e) => abort("Config: failed to parse config.yml: " + e.message)
+      case Ok(v)  => v
+
+    val host   = match py.try(raw["server"]["host"])
+      case Ok(v) => v.asString
+      case Err(_) => "127.0.0.1"
+    val port   = match py.try(raw["server"]["port"])
+      case Ok(p) => p.asInt
+      case Err(_) => 8765
+
+    val model    = raw.get("model", "").asString
+    val provider = raw.get("provider", "").asString
+    val apiKey   = interp(raw.get("api_key", "").asString)
+
+    val adminUsername = match py.try(raw["admin"]["username"])
+      case Ok(v) => v.asString
+      case Err(_) => "admin"
+    val adminPassword = match py.try(raw["admin"]["password"])
+      case Ok(v) => interp(v.asString)
+      case Err(_) => "admin"
+
+    val dsList = match py.try(raw["datasources"])
+      case Err(_) => abort("Config: datasources section is required in config.yml")
+      case Ok(v)  => v
+
+    var sources: List[DatasourceConfig] = []
+    for item in py.iter(dsList) do
+      val id     = item["id"].asString
+      val schema = interp(item.get("schema", "public").asString)
+      val dsn    = match py.try(item["dsn"])
+        case Ok(v)  => DbConfig.resolveDsnStr(appHome, interp(v.asString))
+        case Err(_) => abort("Config: datasource '" + id + "' is missing required field: dsn")
+      sources = sources + new DatasourceConfig(
+        id     = id,
+        name   = item["name"].asString,
+        dsn    = dsn,
+        schema = schema)
+
+    new AppConfig(host, port, model, provider, apiKey, adminUsername, adminPassword, sources)
+
+  //[ Substitute ${VAR} or ${VAR:default} placeholders in s with values from
+    ! the process environment. If VAR is not set and a default is provided it is
+    ! used; if no default exists the process aborts with the variable name.
+    ! Note: default values must not themselves contain ':'.
+  //]
+  private def interp(s: String): String =
+    val re      = py.module("re")
+    val matches = re.findall(py.dynamic("\\$\\{[^}]+\\}"), py.dynamic(s))
+    var result  = s
+    for m in py.iter(matches) do
+      val token      = m.asString                          // e.g. "${FOO:bar}" or "${FOO}"
+      val inner      = token.split("${")[1].split("}")[0]  // e.g. "FOO:bar"  or "FOO"
+      val hasDefault = inner.contains(":")
+      val varName    = if hasDefault then inner.split(":")[0] else inner
+      val defVal     = if hasDefault then inner.split(":")[1] else ""
+      val envVal     = os.getenv(varName, "")
+      val resolved   =
+        if envVal != "" then envVal
+        else if hasDefault then defVal
+        else abort("Config: '${" + varName + "}' is not set and has no default")
+      result = py.dynamic(result).replace(py.dynamic(token), py.dynamic(resolved)).asString
+    result
+end
