@@ -3,7 +3,7 @@
   ! Interface for a live database connection. Abstracts the underlying driver
   ! (SQLite, PostgreSQL).
   !
-  ! Obtain an instance via DbConfig.open(ds).
+  ! Obtain an instance via DB.open(ds).
   ! Always call close() when done — connections are held open until explicitly closed.
   !
   ! Transaction model: exec() does NOT auto-commit. Call commit() explicitly
@@ -14,6 +14,9 @@
 //]
 
 namespace admin
+
+import harpe.ffi.os
+import harpe.util.File
 
 //[ Result of a SELECT query.
   ! rows — Python list of Python row objects; access cells via row[i].asString / .asInt
@@ -35,9 +38,6 @@ interface DbAdapter
   //]
   def script(ddl: String): Unit
 
-  //[ Commit the current transaction. //]
-  def commit(): Unit
-
   //[ List all non-app user tables. Excludes _sa_* and any driver system tables. //]
   def tables(): List[String]
 
@@ -47,11 +47,95 @@ interface DbAdapter
   //]
   def tableColumns(name: String): py.List
 
-  //[ DDL fragment for an auto-increment integer primary key column definition.
-    ! SQLite: "INTEGER PRIMARY KEY"   PostgreSQL: "BIGSERIAL PRIMARY KEY"
-  //]
-  def primaryKeyType(): String
-
   //[ Close the connection. //]
   def close(): Unit
+end
+
+@py.interop
+interface SqliteConn
+  def execute(sql: String, params: py.List): SqliteCursor
+  def executescript(script: String): SqliteCursor
+  def close(): Unit
+  def commit(): Unit
+  def rollback(): Unit
+end
+
+@py.interop
+interface SqliteCursor
+  def execute(sql: String, params: py.List): Unit
+  def fetchone(): py.Dynamic
+  def fetchall(): py.List
+  @py.property
+  def lastrowid(): Int
+  @py.property
+  def rowcount(): Int
+  @py.property
+  def description(): py.List
+end
+
+section DB
+  //[ Open a sqlite connection //]
+  def openSqlite(dsn: String): SqliteConn =
+    val sqlite3 = py.module("sqlite3")
+    val path = dsn.split("///")[1]
+    match py.try(sqlite3.connect(path, autocommit=true).cast[SqliteConn])
+      case Err(e) => abort("DB.open: cannot connect to " + dsn + ": " + e.message)
+      case Ok(conn) => conn
+
+  //[ Open a connection for the given DSN with an explicit schema //]
+  def open(ds: DataSource): DbAdapter =
+    match ds.kind
+    case "sqlite" => new SqliteAdapter(openSqlite(ds.dsn))
+
+    case "postgresql" =>
+      val psycopg2 = py.module("psycopg2")
+      match py.try(psycopg2.connect(ds.dsn))
+      case Err(e) => abort("DB.open: cannot connect to PostgreSQL: " + e.message)
+      case Ok(conn) =>
+        val cur = conn.cursor()
+        cur.execute("SET search_path TO " + ds.schema)
+        conn.commit()
+        new PostgresAdapter(conn, ds.schema)
+
+    case _ =>
+      abort("DB.open: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + ds.dsn)
+
+  //[ Ping a remote datasource to test liveness. Returns true if a connection can
+    ! be established. SQLite DSNs are always local — they return true immediately
+    ! without any network attempt. PostgreSQL connections use a 5-second timeout.
+  //]
+  def ping(ds: DataSource): Bool =
+    match ds.kind
+    case "postgresl" =>
+      val sep  = if ds.dsn.contains("?") then "&" else "?"
+      val tDsn = ds.dsn + sep + "connect_timeout=5"
+      val psycopg2 = py.module("psycopg2")
+      match py.try(psycopg2.connect(tDsn))
+      case Err(_)   => false
+      case Ok(conn) =>
+        conn.close()
+        true
+    case "sqlite" => true
+    case _ =>  false
+
+//[ Resolve relative SQLite paths against appHome. //]
+  def resolveDsn(appHome: String, raw: String): String =
+    if !raw.startsWith("sqlite:///") then
+      return raw
+    end
+
+    val rel = raw.split("///")[1]
+    val absPath =
+      if rel.startsWith("/") then rel
+      else
+        val dir = os.path.join(appHome, os.path.dirname(rel))
+        if !os.path.isdir(dir) then File.ensureDir(dir)
+        os.path.join(appHome, rel)
+    "sqlite:///" + absPath
+
+  //[ Return the DSN for the local SQLite database that stores _sa_* app tables.
+    ! Always lives at {appHome}/data/admin.db regardless of the target DB.
+  //]
+  def admin(appHome: String): String =
+    resolveDsn(appHome, "sqlite:///data/admin.db")
 end

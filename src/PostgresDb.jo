@@ -1,4 +1,4 @@
-//[ PostgresDbAdapter.jo
+//[ PostgresAdapter.jo
   !
   ! PostgreSQL implementation of DbAdapter via psycopg2.
   !
@@ -10,7 +10,7 @@
 
 namespace admin
 
-class PostgresDbAdapter(conn: py.Dynamic, schema: String)
+class PostgresAdapter(conn: py.Dynamic, schema: String)
   view DbAdapter
 
   def query(sql: String, params: py.List): QueryResult =
@@ -34,9 +34,6 @@ class PostgresDbAdapter(conn: py.Dynamic, schema: String)
     for rawStmt in py.iter(builtins.str(ddl).split(";")) do
       val stmt = builtins.str(rawStmt).strip().asString
       if stmt != "" then cur.execute(stmt)
-    conn.commit()
-
-  def commit(): Unit =
     conn.commit()
 
   def tables(): List[String] =
@@ -80,8 +77,6 @@ class PostgresDbAdapter(conn: py.Dynamic, schema: String)
         "nullable" ~ !row[2].asBool
         "pk"       ~ row[3].asBool)
     result
-
-  def primaryKeyType(): String = "BIGSERIAL PRIMARY KEY"
 
   def close(): Unit =
     conn.close()

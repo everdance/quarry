@@ -26,7 +26,7 @@ private class UserRecord(
     role:     String,
     canWrite: Bool)
 
-class Auth(ds: DataSource)
+class Auth(dsn: String)
   //[ In-memory registry: token (hex string) → UserAuth.
     ! Guarded by a lock because the server is multi-threaded.
   //]
@@ -70,14 +70,14 @@ class Auth(ds: DataSource)
   // ── private ──────────────────────────────────────────────────────────────
 
   private def fetchUser(username: String): Option[UserRecord] =
-    val db     = DbConfig.open(ds)
-    val args   = py.list(username)
-    val result = db.query(
-      "SELECT id, password_hash, role, can_write FROM _sa_users WHERE username = ?", args)
+    val db  = DB.openSqlite(dsn)
+    val cur = db.execute(
+      "SELECT id, password_hash, role, can_write FROM _sa_users WHERE username = ?", py.list(username))
+    val rows = cur.fetchall()
     db.close()
-    if result.rows.size == 0 then None
+    if rows.size == 0 then None
     else
-      val row = result.rows[0]
+      val row = rows[0]
       Some(new UserRecord(
         row[0].asInt,
         row[1].asString,

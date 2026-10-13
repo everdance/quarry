@@ -10,7 +10,7 @@
 
 namespace admin
 
-class SqliteAdapter(conn: py.Dynamic)
+class SqliteAdapter(conn: SqliteConn)
   view DbAdapter
 
   def query(sql: String, params: py.List): QueryResult =
@@ -20,21 +20,20 @@ class SqliteAdapter(conn: py.Dynamic)
     var cols: List[String] = []
     for colDesc in py.iter(desc) do
       cols = cols + colDesc[0].asString
-    new QueryResult(cols, rows.cast[py.List])
+    new QueryResult(cols, rows)
 
   def exec(sql: String, params: py.List): Int =
     val cur = conn.execute(sql, params)
-    cur.rowcount.asInt
+    val count = cur.rowcount
+    conn.commit()
+    count
 
   def script(ddl: String): Unit =
-    conn.executescript(ddl)
-
-  def commit(): Unit =
-    conn.commit()
+    val _ = conn.executescript(ddl)
 
   def tables(): List[String] =
     val cur = conn.execute(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name")
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name", py.list())
     var result: List[String] = []
     for row in py.iter(cur.fetchall()) do
       result = result + row[0].asString
@@ -43,7 +42,7 @@ class SqliteAdapter(conn: py.Dynamic)
   def tableColumns(name: String): py.List =
     // PRAGMA does not support parameterised queries; quote the identifier manually.
     val quoted = "\"" + name.replace("\"", "\"\"") + "\""
-    val cur    = conn.execute("PRAGMA table_info(" + quoted + ")")
+    val cur    = conn.execute("PRAGMA table_info(" + quoted + ")", py.list())
     val result = py.list()
     for row in py.iter(cur.fetchall()) do
       // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
@@ -54,7 +53,6 @@ class SqliteAdapter(conn: py.Dynamic)
         "pk"       ~ (row[5].asInt > 0))
     result
 
-  def primaryKeyType(): String = "INTEGER PRIMARY KEY"
 
   def close(): Unit =
     conn.close()

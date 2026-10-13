@@ -15,14 +15,14 @@ namespace admin
 section Bootstrap
 
   //[ Bootstrap schema and seed admin into the given admin DB connection. //]
-  def ensureAdmin(db: DbAdapter, username: String, password: String): Unit =
+  def ensureAdmin(db: SqliteConn, username: String, password: String): Unit =
     setupSchema(db)
     seedAdmin(db, username, password)
 
   // ── private ──────────────────────────────────────────────────────────────
 
-  private def setupSchema(db: DbAdapter): Unit =
-    val _ = db.exec("""
+  private def setupSchema(db: SqliteConn): Unit =
+    val _ = db.execute("""
       CREATE TABLE IF NOT EXISTS _sa_users (
         id            INTEGER PRIMARY KEY,
         username      TEXT UNIQUE NOT NULL,
@@ -31,7 +31,7 @@ section Bootstrap
         can_write     INTEGER NOT NULL DEFAULT 0
       )
     """, py.list())
-    val _ = db.exec("""
+    val _ = db.execute("""
       CREATE TABLE IF NOT EXISTS _sa_audit_log (
         id          INTEGER PRIMARY KEY,
         user_id     INTEGER REFERENCES _sa_users(id),
@@ -45,15 +45,15 @@ section Bootstrap
         error_text  TEXT
       )
     """, py.list())
+    db.commit()
 
-  private def seedAdmin(db: DbAdapter, username: String, password: String): Unit =
-    val countResult = db.query("SELECT COUNT(*) FROM _sa_users", py.list())
-    val count = countResult.rows[0][0].asInt
+  private def seedAdmin(db: SqliteConn, username: String, password: String): Unit =
+    val cur = db.execute("SELECT COUNT(*) FROM _sa_users", py.list())
 
-    if count == 0 then
+    if py.len(cur.fetchall()) == 0 then
       val hash = Auth.hashPassword(password)
       val args     = py.list(username, hash)
-      val _ = db.exec(
+      val _ = db.execute(
         "INSERT INTO _sa_users (username, password_hash, role, can_write) VALUES (?, ?, 'admin', 1)",
         args)
       db.commit()

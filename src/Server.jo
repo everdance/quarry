@@ -114,7 +114,7 @@ section SendFileTool
 
 // ── ChatServer ────────────────────────────────────────────────────────────────
 
-class ChatServer(brain: Model, name: String, home: String, adminDb: DataSource, config: AppConfig)
+class ChatServer(brain: Model, name: String, home: String, adminDb: String, config: AppConfig)
   private val registry       = py.dict()
   private val registryLock   = threading.Lock()
   private val dsStatus       = py.dict()
@@ -223,7 +223,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: DataSource, 
 
   private def pingDatasources(): Unit =
     for ds in config.datasources do
-      val ok  = DbConfig.ping(ds)
+      val ok  = DB.ping(ds)
       val now = Clock.now()
       dsStatusLock.acquire()
       dsStatus.set(ds.id, py.dict:
@@ -258,7 +258,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: DataSource, 
     val arr    = py.list()
     val errors = py.list()
     for ds in config.datasources do
-      match py.try(DbConfig.open(ds))
+      match py.try(DB.open(ds))
       case Err(e) =>
         errors.append(py.dict:
           "id"    ~ ds.id
@@ -448,7 +448,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: DataSource, 
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
     for ds in config.datasources do
-      match py.try(DbConfig.open(ds))
+      match py.try(DB.open(ds))
       case Err(_) => pass
       case Ok(db) =>
         val allTables = db.tables()

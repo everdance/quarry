@@ -65,7 +65,7 @@ section Config
       val id     = item["id"].asString
       val schema = interp(item.get("schema", "public").asString)
       val dsn    = match py.try(item["dsn"])
-        case Ok(v)  => DbConfig.resolveDsn(appHome, interp(v.asString))
+        case Ok(v)  => DB.resolveDsn(appHome, interp(v.asString))
         case Err(_) => abort("Config: datasource '" + id + "' is missing required field: dsn")
       sources = sources + new DataSource(
         id     = id,
