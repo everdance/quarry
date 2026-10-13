@@ -87,7 +87,7 @@ section DB
     match ds.kind
     case "sqlite" => new SqliteAdapter(openSqlite(ds.dsn))
 
-    case "postgresql" =>
+    case "postgres" =>
       val psycopg2 = py.module("psycopg2")
       match py.try(psycopg2.connect(ds.dsn))
       case Err(e) => abort("DB.open: cannot connect to PostgreSQL: " + e.message)
@@ -106,7 +106,7 @@ section DB
   //]
   def ping(ds: DataSource): Bool =
     match ds.kind
-    case "postgresl" =>
+    case "postgres" =>
       val sep  = if ds.dsn.contains("?") then "&" else "?"
       val tDsn = ds.dsn + sep + "connect_timeout=5"
       val psycopg2 = py.module("psycopg2")

@@ -440,7 +440,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   //[ Environment variables handed to every guest program for this user.
     !
     ! HARPE_DATASOURCES — JSON array of datasource descriptors, each with:
-    !                       id, dsn, schema, read (table list), write (table list)
+    !                       id, kind, dsn, schema, tables (comma-separated), can_write (bool)
     !
     ! The sandbox runtime reads this and constructs one SqlCapImpl per datasource,
     ! exposed to guest code as dbs["<id>"]. The guest code cannot see or override them.
@@ -453,15 +453,13 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
       case Ok(db) =>
         val allTables = db.tables()
         db.close()
-        val readList  = allTables.join(",")
-        val writeList = if user.canWrite then readList else ""
         dsArr.append(py.dict:
-          "id"     ~ ds.id
-          "kind"     ~ ds.kind
-          "dsn"    ~ ds.dsn
-          "schema" ~ ds.schema
-          "read"   ~ readList
-          "write"  ~ writeList)
+          "id"        ~ ds.id
+          "kind"      ~ ds.kind
+          "dsn"       ~ ds.dsn
+          "schema"    ~ ds.schema
+          "tables"    ~ allTables.join(",")
+          "can_write" ~ user.canWrite)
     Map(
       "HARPE_DATA_DIR"    ~ dataDir,
       "HARPE_DATASOURCES" ~ json.dumps(dsArr))

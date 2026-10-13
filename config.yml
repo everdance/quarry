@@ -15,12 +15,12 @@ admin:
 
 datasources:
   - id: localsqlite
-    type: sqlite
+    kind: sqlite
     name: Local Sqlite
     dsn: sqlite:///data/local.db
 
   - id: postgres
-    type: postgres
+    kind: postgres
     name: My PostgreSQL
     dsn: ${POSTGRES_DB_DSN}
     schema: ${POSTGRES_SCHEMA:public}
