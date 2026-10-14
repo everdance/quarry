@@ -66,11 +66,6 @@ section SqlGuard
                     Some("Access denied: tables not in your accessible set: [" + blocked.join(", ") + "]")
                   else None
 
-  //[ Parse a comma-separated table-name list, trimming whitespace and dropping blanks. //]
-  def parseTableList(s: String): List[String] =
-    if s.trim == "" then []
-    else s.split(",").map(t => t.trim).select(t => t != "")
-
   // ── private ──────────────────────────────────────────────────────────────
 
   //[ Walk the AST and collect every Table node's name (handles subqueries/CTEs/UNIONs) //]

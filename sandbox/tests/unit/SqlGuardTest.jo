@@ -12,9 +12,8 @@ import jtest.test
 import jtest.check
 import sandbox.guard.SqlGuard
 
-private val tables = ["users", "orders", "products"]
-
 def sqlGuardSuite(): Unit receives thisSuite =
+  val tables = ["users", "orders", "products"]
   suite: "SqlGuard", () =>
 
     suite: "DDL is always blocked", () =>

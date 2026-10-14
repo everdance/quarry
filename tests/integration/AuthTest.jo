@@ -4,7 +4,7 @@
   ! Each test is self-contained: it creates its own DB file and removes it when done.
 //]
 
-namespace integration.AuthTest
+namespace tests.integration.AuthTest
 
 import jtest.thisSuite
 import jtest.suite

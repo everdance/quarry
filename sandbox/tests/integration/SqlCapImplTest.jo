@@ -7,7 +7,7 @@
   ! Provide schema via _DA_TEST_PG_SCHEMA (default "public").
 //]
 
-namespace sandbox.integration.SqlCapImplTest
+namespace sandbox.tests.integration.SqlCapImplTest
 
 import jtest.thisSuite
 import jtest.suite

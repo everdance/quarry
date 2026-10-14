@@ -42,7 +42,7 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["integration/"]
+src = ["tests/integration/"]
 
 modules = ["api", { id = "runtime", link = true }]
 packages = [
@@ -50,8 +50,8 @@ packages = [
 ]
 
 links = [
-  { from = "jo.main",              to = "sandbox.integration.main" },
-  { from = "sandbox.api.runTask",  to = "sandbox.integration.runTask" },
+  { from = "jo.main",              to = "sandbox.tests.integration.main" },
+  { from = "sandbox.api.runTask",  to = "sandbox.tests.integration.runTask" },
 ]
 
 # sandbox-tests: unit tests for SqlGuard and related pure logic.
@@ -67,5 +67,5 @@ packages = [
 ]
 
 links = [
-  { from = "jo.main", to = "sandbox.tests.main" },
+  { from = "jo.main", to = "sandbox.tests.unit.main" },
 ]

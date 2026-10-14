@@ -73,7 +73,7 @@ jobs:
       # Fast, no external services required.
 
       - name: Unit tests
-        run: jo test
+        run: jo unit
 
       - name: Sandbox unit tests
         run: jo test-sandbox

@@ -18,7 +18,7 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["src/", "integration/"]
+src = ["src/", "tests/integration/"]
 
 packages = [
   { name = "harpe", version = "0.14" },
@@ -26,7 +26,7 @@ packages = [
 ]
 
 links = [
-  { from = "jo.main", to = "integration.main" },
+  { from = "jo.main", to = "tests.integration.main" },
 ]
 
 [module.tests]
@@ -42,12 +42,12 @@ packages = [
 ]
 
 links = [
-  { from = "jo.main", to = "tests.main" },
+  { from = "jo.main", to = "tests.unit.main" },
 ]
 
 [commands]
 start = "jo build --spec sandbox/jo.toml guest && jo run"
-test = "jo run tests"
-test-sandbox = "jo run --spec sandbox/jo.toml sandbox-tests"
+unit = "jo run tests"
 test-integration = "jo run integration"
+test-sandbox = "jo run --spec sandbox/jo.toml sandbox-tests"
 test-sandbox-integration = "jo run --spec sandbox/jo.toml sandbox-integration"

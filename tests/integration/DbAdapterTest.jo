@@ -9,7 +9,7 @@
   ! PG tests create uniquely-named tables per run and drop them on completion.
 //]
 
-namespace integration.DbAdapterTest
+namespace tests.integration.DbAdapterTest
 
 import jtest.thisSuite
 import jtest.suite

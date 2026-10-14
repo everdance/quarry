@@ -9,17 +9,18 @@
   ! PostgreSQL tests require _DA_TEST_PG_DSN to be set.
 //]
 
-namespace integration
+namespace tests.integration
 
 import jo.IO.stdout
+import jo.IO.args
 import jtest.Testing
 import jtest.Runner
 import jtest.suite
 import jtest.thisSuite
-import integration.AuthTest
-import integration.DbAdapterTest
+import tests.integration.AuthTest
+import tests.integration.DbAdapterTest
 
-def main(): Unit receives stdout =
+def main(): Unit receives stdout, args =
   val root = Testing.define("data-agent integration", () => suites())
   Runner.runWithArgs(root)
 
