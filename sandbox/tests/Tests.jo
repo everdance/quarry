@@ -9,7 +9,6 @@
 namespace sandbox.tests
 
 import jo.IO.stdout
-import jo.IO.args
 import jtest.Testing
 import jtest.Runner
 import jtest.suite
@@ -17,9 +16,9 @@ import jtest.thisSuite
 import sandbox.tests.unit.SqlGuardTest
 import sandbox.tests.unit.ParseTableListTest
 
-def main(): Unit receives stdout, args =
+def main(): Unit receives stdout =
   val root = Testing.define("sandbox", () => suites())
-  assert: Runner.runWithArgs(root), "sandbox tests failed"
+  Runner.runWithArgs(root)
 
 private def suites(): Unit receives thisSuite =
   suite: "unit", () =>

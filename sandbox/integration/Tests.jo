@@ -12,7 +12,6 @@
 namespace sandbox.integration
 
 import jo.IO.stdout
-import jo.IO.args
 import sandbox.api.*
 import jtest.Testing
 import jtest.Runner
@@ -20,9 +19,9 @@ import jtest.suite
 import jtest.thisSuite
 import sandbox.integration.SqlCapImplTest
 
-def main(): Unit receives stdout, args =
+def main(): Unit receives stdout =
   val root = Testing.define("sandbox integration", () => suites())
-  assert: Runner.runWithArgs(root), "sandbox integration tests failed"
+  Runner.runWithArgs(root)
 
 // Satisfies the deferred `sandbox.api.runTask` declaration — the cap runtime
 // requires a runTask link but the integration test harness never calls it.

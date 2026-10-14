@@ -1,4 +1,4 @@
-jo = "0.13"
+jo = "0.14"
 
 # api: the sandbox contract — the entry point signature the LLM implements.
 [module.api]
@@ -17,7 +17,7 @@ depth = 2
 
 modules = ["api"]
 packages = [
-  { name = "harpe", version = "0.12" },
+  { name = "harpe", version = "0.14" },
 ]
 
 # guest: the LLM-generated program. Sees only caps + api interfaces, no FFI.
@@ -46,8 +46,7 @@ src = ["integration/"]
 
 modules = ["api", { id = "runtime", link = true }]
 packages = [
-  { name = "jtest", version = "0.1" },
-  { name = "jtest-python", version = "0.1" },
+  { name = "jtest-python", version = "0.2" },
 ]
 
 links = [
@@ -60,11 +59,11 @@ links = [
 kind = "app"
 platform = "python"
 enable-ffi = true
+depth = 2
 src = ["SqlGuard.jo", "tests/"]
 
 packages = [
-  { name = "jtest", version = "0.1" },
-  { name = "jtest-python", version = "0.1" },
+  { name = "jtest-python", version = "0.2" },
 ]
 
 links = [

@@ -12,7 +12,6 @@
 namespace integration
 
 import jo.IO.stdout
-import jo.IO.args
 import jtest.Testing
 import jtest.Runner
 import jtest.suite
@@ -20,9 +19,9 @@ import jtest.thisSuite
 import integration.AuthTest
 import integration.DbAdapterTest
 
-def main(): Unit receives stdout, args =
+def main(): Unit receives stdout =
   val root = Testing.define("data-agent integration", () => suites())
-  assert: Runner.runWithArgs(root), "integration tests failed"
+  Runner.runWithArgs(root)
 
 private def suites(): Unit receives thisSuite =
   suite: "integration", () =>
