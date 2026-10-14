@@ -26,5 +26,43 @@ links = [
   { from = "jo.main", to = "harpe.transcript.serve" },
 ]
 
+[module.integration]
+kind = "app"
+platform = "python"
+enable-ffi = true
+depth = 2
+src = ["src/", "integration/"]
+
+packages = [
+  { name = "harpe", version = "0.12" },
+  { name = "jtest", version = "0.1" },
+  { name = "jtest-python", version = "0.1" },
+]
+
+links = [
+  { from = "jo.main", to = "integration.main" },
+]
+
+[module.tests]
+kind = "app"
+platform = "python"
+enable-ffi = true
+depth = 2
+src = ["src/", "tests/"]
+
+packages = [
+  { name = "harpe", version = "0.12" },
+  { name = "jtest", version = "0.1" },
+  { name = "jtest-python", version = "0.1" },
+]
+
+links = [
+  { from = "jo.main", to = "tests.main" },
+]
+
 [commands]
 start = "jo build --spec sandbox/jo.toml guest && jo run"
+test = "jo run tests"
+test-sandbox = "jo run --spec sandbox/jo.toml sandbox-tests"
+test-integration = "jo run integration"
+test-sandbox-integration = "jo run --spec sandbox/jo.toml sandbox-integration"

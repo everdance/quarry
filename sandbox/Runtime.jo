@@ -31,6 +31,7 @@ import harpe.interact.BrokerApprovals
 import harpe.approvals
 import sandbox.api
 import sandbox.api.*
+import sandbox.guard.SqlGuard
 
 def main(): Unit receives stdout =
   with approvals = BrokerApprovals.connect() in
@@ -50,7 +51,7 @@ private def run(): Unit receives stdout =
     val id       = item["id"].asString
     val dsn      = item["dsn"].asString
     val schema   = item["schema"].asString
-    val tables   = parseTableList(item["tables"].asString)
+    val tables   = SqlGuard.parseTableList(item["tables"].asString)
     val canWrite = item["can_write"].asBool
     val driver: Driver =
       if dsn.startsWith("sqlite:///") then
@@ -63,10 +64,6 @@ private def run(): Unit receives stdout =
     capsMap = capsMap ++ Map(id ~ cap)
 
   with api.dbs = capsMap in sandbox.api.runTask()
-
-private def parseTableList(s: String): List[String] =
-  if s.trim == "" then []
-  else s.split(",").map(t => t.trim).select(t => t != "")
 
 // ── SqlCapImpl ────────────────────────────────────────────────────────────────
 
@@ -159,68 +156,28 @@ private class SqlCapImpl(
     case SqlNull     => py.dict().get("_")
 
   private def runSql(sql: String, isDml: Bool): SqlResult =
-    match guardSql(sql, isDml)
+    match SqlGuard.check(sql, isDml, tables)
     case Some(err) => SqlErr(err)
     case None =>
       match py.try(driver.executeSql(sql, isDml))
       case Err(e)  => SqlErr("Execution error: " + e.message)
       case Ok(res) => res
+end
 
-  //[ Two-layer SQL guard: parse → type-check → table-check //]
-  private def guardSql(sql: String, isDml: Bool): Option[String] =
-    val sqlglot  = py.module("sqlglot")
-    val expMod   = py.module("sqlglot.expressions")
-    val builtins = py.module("builtins")
+// ── Cap factory ──────────────────────────────────────────────────────────────
+//
+// These are the only public entry points into SqlCapImpl. Production code
+// builds caps from HARPE_DATASOURCES inside run(); these factory functions
+// are used by integration tests to create caps against a real database.
 
-    match py.try(sqlglot.parse_one(sql))
-    case Err(_) => Some("SQL parse error: could not parse the statement")
-    case Ok(ast) =>
+section Cap
+  //[ Construct a SqlCap backed by a SQLite file at dbPath. //]
+  def sqlite(dbPath: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new SqliteDriver(dbPath), tables, canWrite)
 
-      val ddlTuple = py.tuple(
-        expMod.Create, expMod.Drop, expMod.Alter,
-        expMod.TruncateTable, expMod.Command)
-      match py.try(builtins.isinstance(ast, ddlTuple))
-      case Err(_) => Some("Could not validate SQL statement type")
-      case Ok(isDdlVal) =>
-        if isDdlVal.asBool then
-          Some("DDL statements (CREATE, DROP, ALTER, TRUNCATE) are not permitted")
-        else
-
-          match py.try(builtins.isinstance(ast, expMod.Select))
-          case Err(_) => Some("Could not determine SQL statement type")
-          case Ok(isSelectVal) =>
-            val isSelect = isSelectVal.asBool
-            if isDml && isSelect then
-              Some("Use query() for SELECT statements; mutate() is for INSERT/UPDATE only")
-            else if !isDml && !isSelect then
-              Some("Only SELECT statements are permitted via query()")
-            else
-
-              match py.try(collectTableNames(ast, expMod))
-              case Err(e) => Some("Table reference extraction failed: " + e.message)
-              case Ok(sqlTables) =>
-                val saBlocked = sqlTables.select(t => t.toLower().startsWith("_sa_"))
-                if !saBlocked.isEmpty then
-                  Some("Access denied: internal tables are not accessible: [" + saBlocked.join(", ") + "]")
-                else
-                  val allowedLower = tables.map(t => t.toLower())
-                  var blocked: List[String] = []
-                  for t in sqlTables do
-                    if !allowedLower.contains(t.toLower()) then blocked = blocked + t
-                  if !blocked.isEmpty then
-                    Some("Access denied: tables not in your accessible set: [" + blocked.join(", ") + "]")
-                  else None
-
-  //[ Walk the AST and collect every Table node's name (handles subqueries/CTEs/UNIONs) //]
-  private def collectTableNames(ast: py.Dynamic, expMod: py.Dynamic): List[String] =
-    var result: List[String] = []
-    for tableExp in py.iter(ast.find_all(expMod.Table)) do
-      match py.try(tableExp.name)
-      case Ok(nameVal) =>
-        val s = nameVal.asString
-        if s != "" then result = result + s
-      case Err(_) => pass
-    result
+  //[ Construct a SqlCap backed by a PostgreSQL connection. //]
+  def postgres(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new PostgresDriver(dsn, schema), tables, canWrite)
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────

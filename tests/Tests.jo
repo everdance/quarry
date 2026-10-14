@@ -1,0 +1,25 @@
+//[ Tests.jo
+  !
+  ! Entry point for data-agent unit tests. Run with:
+  !
+  !   jo test
+  !   jo run tests -- unit/Config
+//]
+
+namespace tests
+
+import jo.IO.stdout
+import jo.IO.args
+import jtest.Testing
+import jtest.Runner
+import jtest.suite
+import jtest.thisSuite
+import tests.unit.ConfigInterpTest
+
+def main(): Unit receives stdout, args =
+  val root = Testing.define("data-agent", () => suites())
+  assert: Runner.runWithArgs(root), "tests failed"
+
+private def suites(): Unit receives thisSuite =
+  suite: "unit", () =>
+    ConfigInterpTest.configInterpSuite()

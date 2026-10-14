@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ci:
+    name: Build and Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      _DA_TEST_PG_DSN: postgresql://postgres:testpass@localhost:5432/testdb
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # jo runs on the JVM; no Scala toolchain needed — we install a release build.
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: liberica
+          java-version: 17
+
+      # sqlite3.connect autocommit parameter requires Python 3.12+.
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Jo
+        run: |
+          curl -sSf https://jo-lang.org/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install Jo 0.13.9
+        run: jo versions install 0.13.9
+
+      - name: Verify Jo install
+        run: jo --version
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      # ── Build ──────────────────────────────────────────────────────────────
+      # Verify every module compiles cleanly before running any tests.
+
+      - name: Build agent
+        run: jo build agent
+
+      - name: Build view
+        run: jo build view
+
+      - name: Build sandbox runtime
+        run: jo build --spec sandbox/jo.toml runtime
+
+      - name: Build sandbox guest
+        run: jo build --spec sandbox/jo.toml guest
+
+      # ── Unit tests ─────────────────────────────────────────────────────────
+      # Fast, no external services required.
+
+      - name: Unit tests
+        run: jo test
+
+      - name: Sandbox unit tests
+        run: jo test-sandbox
+
+      # ── Integration tests ──────────────────────────────────────────────────
+      # Hit real SQLite files and the PostgreSQL service container above.
+
+      - name: Integration tests
+        run: jo test-integration
+
+      - name: Sandbox integration tests
+        run: jo test-sandbox-integration

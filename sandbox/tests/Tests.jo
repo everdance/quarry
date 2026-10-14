@@ -1,0 +1,27 @@
+//[ Tests.jo
+  !
+  ! Entry point for sandbox unit tests. Run with:
+  !
+  !   jo run --spec sandbox/jo.toml sandbox-tests
+  !   jo run --spec sandbox/jo.toml sandbox-tests -- unit/SqlGuard
+//]
+
+namespace sandbox.tests
+
+import jo.IO.stdout
+import jo.IO.args
+import jtest.Testing
+import jtest.Runner
+import jtest.suite
+import jtest.thisSuite
+import sandbox.tests.unit.SqlGuardTest
+import sandbox.tests.unit.ParseTableListTest
+
+def main(): Unit receives stdout, args =
+  val root = Testing.define("sandbox", () => suites())
+  assert: Runner.runWithArgs(root), "sandbox tests failed"
+
+private def suites(): Unit receives thisSuite =
+  suite: "unit", () =>
+    SqlGuardTest.sqlGuardSuite()
+    ParseTableListTest.parseTableListSuite()

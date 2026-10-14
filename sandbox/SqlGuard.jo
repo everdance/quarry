@@ -1,0 +1,87 @@
+//[ SqlGuard.jo
+  !
+  ! SQL validation logic extracted from Runtime for testability.
+  !
+  ! Enforces two layers of checks on every SQL string before execution:
+  !   1. Parse with sqlglot — reject malformed SQL immediately
+  !   2. Detect DDL (CREATE/DROP/ALTER/TRUNCATE) — always blocked
+  !   3. Check statement type matches the method (query=SELECT, mutate=INSERT/UPDATE)
+  !   4. Extract ALL table references including subqueries, CTEs, UNIONs
+  !   5. Reject any _sa_* internal table reference
+  !   6. Reject any reference not in the supplied allowed-tables set
+//]
+
+namespace sandbox.guard
+
+section SqlGuard
+
+  //[ Validate sql against allowed tables and method type.
+    !
+    ! isDml: true for INSERT/UPDATE (mutate), false for SELECT (query)
+    ! tables: the tables this capability grants access to
+    !
+    ! Returns None if the SQL passes all checks, or Some(error message) if blocked.
+  //]
+  def check(sql: String, isDml: Bool, tables: List[String]): Option[String] =
+    val sqlglot  = py.module("sqlglot")
+    val expMod   = py.module("sqlglot.expressions")
+    val builtins = py.module("builtins")
+
+    match py.try(sqlglot.parse_one(sql))
+    case Err(_) => Some("SQL parse error: could not parse the statement")
+    case Ok(ast) =>
+
+      val ddlTuple = py.tuple(
+        expMod.Create, expMod.Drop, expMod.Alter,
+        expMod.TruncateTable, expMod.Command)
+      match py.try(builtins.isinstance(ast, ddlTuple))
+      case Err(_) => Some("Could not validate SQL statement type")
+      case Ok(isDdlVal) =>
+        if isDdlVal.asBool then
+          Some("DDL statements (CREATE, DROP, ALTER, TRUNCATE) are not permitted")
+        else
+
+          match py.try(builtins.isinstance(ast, expMod.Select))
+          case Err(_) => Some("Could not determine SQL statement type")
+          case Ok(isSelectVal) =>
+            val isSelect = isSelectVal.asBool
+            if isDml && isSelect then
+              Some("Use query() for SELECT statements; mutate() is for INSERT/UPDATE only")
+            else if !isDml && !isSelect then
+              Some("Only SELECT statements are permitted via query()")
+            else
+
+              match py.try(collectTableNames(ast, expMod))
+              case Err(e) => Some("Table reference extraction failed: " + e.message)
+              case Ok(sqlTables) =>
+                val saBlocked = sqlTables.select(t => t.toLower().startsWith("_sa_"))
+                if !saBlocked.isEmpty then
+                  Some("Access denied: internal tables are not accessible: [" + saBlocked.join(", ") + "]")
+                else
+                  val allowedLower = tables.map(t => t.toLower())
+                  var blocked: List[String] = []
+                  for t in sqlTables do
+                    if !allowedLower.contains(t.toLower()) then blocked = blocked + t
+                  if !blocked.isEmpty then
+                    Some("Access denied: tables not in your accessible set: [" + blocked.join(", ") + "]")
+                  else None
+
+  //[ Parse a comma-separated table-name list, trimming whitespace and dropping blanks. //]
+  def parseTableList(s: String): List[String] =
+    if s.trim == "" then []
+    else s.split(",").map(t => t.trim).select(t => t != "")
+
+  // ── private ──────────────────────────────────────────────────────────────
+
+  //[ Walk the AST and collect every Table node's name (handles subqueries/CTEs/UNIONs) //]
+  private def collectTableNames(ast: py.Dynamic, expMod: py.Dynamic): List[String] =
+    var result: List[String] = []
+    for tableExp in py.iter(ast.find_all(expMod.Table)) do
+      match py.try(tableExp.name)
+      case Ok(nameVal) =>
+        val s = nameVal.asString
+        if s != "" then result = result + s
+      case Err(_) => pass
+    result
+
+end

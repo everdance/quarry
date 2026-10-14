@@ -12,7 +12,7 @@ depth = 1
 kind = "lib"
 platform = "python"
 enable-ffi = true
-src = ["Runtime.jo", "Driver.jo", "PostgresDriver.jo", "SqliteDriver.jo"]
+src = ["SqlGuard.jo", "Runtime.jo", "Driver.jo", "PostgresDriver.jo", "SqliteDriver.jo"]
 depth = 2
 
 modules = ["api"]
@@ -32,4 +32,41 @@ modules = ["api", { id = "runtime", link = true }]
 links = [
   { from = "jo.main", to = "sandbox.runtime.main" },
   { from = "sandbox.api.runTask", to = "sandbox.guest.runTask" },
+]
+
+# sandbox-integration: full-stack tests using real database connections.
+# Depends on the compiled runtime lib. Provides a no-op runTask to satisfy
+# the deferred declaration in api without running the actual guest loop.
+[module.sandbox-integration]
+kind = "app"
+platform = "python"
+enable-ffi = true
+depth = 2
+src = ["integration/"]
+
+modules = ["api", { id = "runtime", link = true }]
+packages = [
+  { name = "jtest", version = "0.1" },
+  { name = "jtest-python", version = "0.1" },
+]
+
+links = [
+  { from = "jo.main",              to = "sandbox.integration.main" },
+  { from = "sandbox.api.runTask",  to = "sandbox.integration.runTask" },
+]
+
+# sandbox-tests: unit tests for SqlGuard and related pure logic.
+[module.sandbox-tests]
+kind = "app"
+platform = "python"
+enable-ffi = true
+src = ["SqlGuard.jo", "tests/"]
+
+packages = [
+  { name = "jtest", version = "0.1" },
+  { name = "jtest-python", version = "0.1" },
+]
+
+links = [
+  { from = "jo.main", to = "sandbox.tests.main" },
 ]

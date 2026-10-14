@@ -81,7 +81,7 @@ section Config
     ! used; if no default exists the process aborts with the variable name.
     ! Note: default values must not themselves contain ':'.
   //]
-  private def interp(s: String): String =
+  def interp(s: String): String =
     val re      = py.module("re")
     val matches = re.findall(py.dynamic("\\$\\{[^}]+\\}"), py.dynamic(s))
     var result  = s
