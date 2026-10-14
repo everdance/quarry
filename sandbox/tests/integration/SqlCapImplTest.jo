@@ -30,7 +30,7 @@ def sqlCapSuite(): Unit receives thisSuite =
 private def sqliteSuite(): Unit receives thisSuite =
   suite: "query()", () =>
     test: "returns rows from an allowed table", () =>
-      val (path, cap) = tempCap(["items"], true)
+      val path ~ cap = tempCap(["items"], true)
       seed(path, "CREATE TABLE items (id INTEGER, name TEXT);")
       execDirect(path, "INSERT INTO items VALUES (1, 'apple')")
       val result = cap.query("SELECT id, name FROM items")
@@ -40,7 +40,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       checkEquals("row count", rowCount(result), 1)
 
     test: "returns SqlErr for a table not in the allowed set", () =>
-      val (path, cap) = tempCap(["items"], false)
+      val path ~ cap = tempCap(["items"], false)
       seed(path, "CREATE TABLE items (id INTEGER); CREATE TABLE secrets (k TEXT);")
       val result = cap.query("SELECT * FROM secrets")
       cleanup(path)
@@ -48,7 +48,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       check("names the table", errMsg(result).contains("secrets"))
 
     test: "returns SqlErr for an _sa_* table even if the file contains one", () =>
-      val (path, cap) = tempCap(["items"], false)
+      val path ~ cap = tempCap(["items"], false)
       seed(path, "CREATE TABLE items (id INTEGER); CREATE TABLE _sa_users (u TEXT);")
       val result = cap.query("SELECT * FROM _sa_users")
       cleanup(path)
@@ -56,21 +56,21 @@ private def sqliteSuite(): Unit receives thisSuite =
       check("mentions internal", errMsg(result).contains("internal"))
 
     test: "returns SqlErr for DDL via query()", () =>
-      val (path, cap) = tempCap(["items"], true)
+      val path ~ cap = tempCap(["items"], true)
       seed(path, "CREATE TABLE items (id INTEGER);")
       val result = cap.query("CREATE TABLE new_table (x INT)")
       cleanup(path)
       check("DDL blocked", isErr(result))
 
     test: "returns SqlErr for malformed SQL", () =>
-      val (path, cap) = tempCap(["items"], false)
+      val path ~ cap = tempCap(["items"], false)
       seed(path, "CREATE TABLE items (id INTEGER);")
       val result = cap.query("SELECT FROM WHERE BROKEN")
       cleanup(path)
       check("parse error", isErr(result))
 
     test: "subquery tables are also checked", () =>
-      val (path, cap) = tempCap(["allowed"], false)
+      val path ~ cap = tempCap(["allowed"], false)
       seed(path, "CREATE TABLE allowed (id INTEGER); CREATE TABLE forbidden (id INTEGER);")
       val result = cap.query("SELECT * FROM allowed WHERE id IN (SELECT id FROM forbidden)")
       cleanup(path)
@@ -78,14 +78,14 @@ private def sqliteSuite(): Unit receives thisSuite =
 
   suite: "mutate()", () =>
     test: "INSERT on allowed table with write access succeeds", () =>
-      val (path, cap) = tempCap(["items"], true)
+      val path ~ cap = tempCap(["items"], true)
       seed(path, "CREATE TABLE items (id INTEGER, name TEXT);")
       val result = cap.mutate("INSERT INTO items VALUES (1, 'apple')")
       cleanup(path)
       check("is SqlOk", isOk(result))
 
     test: "INSERT is denied when canWrite is false", () =>
-      val (path, cap) = tempCap(["items"], false)
+      val path ~ cap = tempCap(["items"], false)
       seed(path, "CREATE TABLE items (id INTEGER, name TEXT);")
       val result = cap.mutate("INSERT INTO items VALUES (1, 'apple')")
       cleanup(path)
@@ -93,7 +93,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       check("mentions write", errMsg(result).contains("Write access denied"))
 
     test: "SELECT via mutate() is always rejected", () =>
-      val (path, cap) = tempCap(["items"], true)
+      val path ~ cap = tempCap(["items"], true)
       seed(path, "CREATE TABLE items (id INTEGER);")
       val result = cap.mutate("SELECT * FROM items")
       cleanup(path)
@@ -101,7 +101,7 @@ private def sqliteSuite(): Unit receives thisSuite =
 
   suite: "allowedTables()", () =>
     test: "returns the configured table list sorted", () =>
-      val (path, cap) = tempCap(["zebra", "alpha", "middle"], false)
+      val path ~ cap = tempCap(["zebra", "alpha", "middle"], false)
       cleanup(path)
       checkEquals("sorted", cap.allowedTables(), ["alpha", "middle", "zebra"])
 
@@ -153,9 +153,9 @@ private def pgSuite(): Unit receives thisSuite =
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
-private def tempCap(tables: List[String], canWrite: Bool): (String, SqlCap) =
+private def tempCap(tables: List[String], canWrite: Bool): String ~ SqlCap =
   val path = py.module("tempfile").mktemp(py.dynamic(suffix=".db")).asString
-  (path, Cap.sqlite(path, tables, canWrite))
+  path ~ Cap.sqlite(path, tables, canWrite)
 
 // Seed the SQLite file using a direct connection (bypass the cap's guard).
 private def seed(path: String, ddl: String): Unit =

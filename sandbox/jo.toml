@@ -41,11 +41,12 @@ links = [
 kind = "app"
 platform = "python"
 enable-ffi = true
-depth = 2
+depth = 3
 src = ["tests/integration/"]
 
 modules = ["api", { id = "runtime", link = true }]
 packages = [
+  { name = "harpe", version = "0.14" },
   { name = "jtest-python", version = "0.2" },
 ]
 
@@ -60,7 +61,7 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["SqlGuard.jo", "tests/"]
+src = ["SqlGuard.jo", "tests/unit/"]
 
 packages = [
   { name = "jtest-python", version = "0.2" },

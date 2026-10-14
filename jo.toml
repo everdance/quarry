@@ -34,7 +34,7 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["src/", "tests/"]
+src = ["src/", "tests/unit/"]
 
 packages = [
   { name = "harpe", version = "0.14" },
