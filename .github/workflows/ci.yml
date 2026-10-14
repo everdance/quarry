@@ -48,11 +48,8 @@ jobs:
 
       - name: Install Jo
         run: |
-          curl -sSf https://jo-lang.org/install.sh | sh
+          curl -sSf https://jo-lang.org/install.sh | sh -s -- 0.14.0
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install Jo 0.14.0
-        run: jo versions install 0.14.0
 
       - name: Verify Jo install
         run: jo --version
