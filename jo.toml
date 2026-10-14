@@ -13,19 +13,6 @@ links = [
   { from = "jo.main", to = "admin.main" },
 ]
 
-[module.view]
-kind = "app"
-platform = "python"
-enable-ffi = true
-src = []
-depth = 2
-
-packages = [{ name = "harpe", version = "0.14" }]
-
-links = [
-  { from = "jo.main", to = "harpe.transcript.serve" },
-]
-
 [module.integration]
 kind = "app"
 platform = "python"

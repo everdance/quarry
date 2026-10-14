@@ -63,9 +63,6 @@ jobs:
       - name: Build agent
         run: jo build agent
 
-      - name: Build view
-        run: jo build view
-
       - name: Build sandbox runtime
         run: jo build --spec sandbox/jo.toml runtime
 
