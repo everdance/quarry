@@ -1,4 +1,4 @@
-jo = "0.13"
+jo = "0.14"
 
 [module.agent]
 kind = "app"
@@ -7,24 +7,47 @@ enable-ffi = true
 src = ["src/"]
 depth = 2
 
-packages = [{ name = "harpe", version = "0.12" }]
+packages = [{ name = "harpe", version = "0.14" }]
 
 links = [
   { from = "jo.main", to = "admin.main" },
 ]
 
-[module.view]
+[module.integration]
 kind = "app"
 platform = "python"
 enable-ffi = true
-src = []
 depth = 2
+src = ["src/", "tests/integration/"]
 
-packages = [{ name = "harpe", version = "0.12" }]
+packages = [
+  { name = "harpe", version = "0.14" },
+  { name = "jtest-python", version = "0.2" },
+]
 
 links = [
-  { from = "jo.main", to = "harpe.transcript.serve" },
+  { from = "jo.main", to = "tests.integration.main" },
+]
+
+[module.tests]
+kind = "app"
+platform = "python"
+enable-ffi = true
+depth = 2
+src = ["src/", "tests/unit/"]
+
+packages = [
+  { name = "harpe", version = "0.14" },
+  { name = "jtest-python", version = "0.2" },
+]
+
+links = [
+  { from = "jo.main", to = "tests.unit.main" },
 ]
 
 [commands]
 start = "jo build --spec sandbox/jo.toml guest && jo run"
+unit = "jo run tests"
+test-integration = "jo run integration"
+test-sandbox = "jo run --spec sandbox/jo.toml sandbox-tests"
+test-sandbox-integration = "jo run --spec sandbox/jo.toml sandbox-integration"

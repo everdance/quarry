@@ -1,0 +1,146 @@
+//[ AuthTest.jo
+  !
+  ! Integration tests for Bootstrap + Auth against a real (temporary) SQLite DB.
+  ! Each test is self-contained: it creates its own DB file and removes it when done.
+//]
+
+namespace tests.integration.AuthTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.*
+
+def authSuite(): Unit receives thisSuite =
+  suite: "Bootstrap + Auth", () =>
+
+    test: "ensureAdmin creates _sa_users and _sa_audit_log tables", () =>
+      val path = tmpPath()
+      val db = DB.openSqlite("sqlite:///" + path)
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      val cur = db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name", py.list())
+      var names: List[String] = []
+      for row in py.iter(cur.fetchall()) do names = names + row[0].asString
+      db.close()
+      check("_sa_users exists",     names.contains("_sa_users"))
+      check("_sa_audit_log exists", names.contains("_sa_audit_log"))
+      cleanup(path)
+
+    test: "login with correct password succeeds", () =>
+      val dsn = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "correct")
+      db.close()
+      val auth = new Auth(dsn)
+      check("token returned", isSome(auth.login("admin", "correct")))
+      cleanup(path)
+
+    test: "login with wrong password returns None", () =>
+      val dsn = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "correct")
+      db.close()
+      val auth = new Auth(dsn)
+      check("no token for wrong password", isNone(auth.login("admin", "wrong")))
+      cleanup(path)
+
+    test: "login with unknown username returns None", () =>
+      val dsn = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      db.close()
+      val auth = new Auth(dsn)
+      check("no token for unknown user", isNone(auth.login("nobody", "pass")))
+      cleanup(path)
+
+    test: "verify returns the seeded user for a valid token", () =>
+      val dsn = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "alice", "secret")
+      db.close()
+      val auth = new Auth(dsn)
+      val token = unwrap(auth.login("alice", "secret"))
+      val user  = auth.verify(token)
+      check("user found",        isSome(user))
+      checkEquals("username",    unwrap(user).username, "alice")
+      checkEquals("role",        unwrap(user).role,     "admin")
+      check("can_write is true", unwrap(user).canWrite)
+      cleanup(path)
+
+    test: "verify with empty string returns None", () =>
+      // Does not touch the DB — Auth.verify short-circuits on empty input.
+      val auth = new Auth("sqlite:///data/admin.db")
+      check("empty token rejected", isNone(auth.verify("")))
+
+    test: "verify with an unknown token returns None", () =>
+      val auth = new Auth("sqlite:///data/admin.db")
+      check("unknown token rejected", isNone(auth.verify("deadbeefdeadbeef")))
+
+    test: "logout revokes the token", () =>
+      val dsn = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      db.close()
+      val auth  = new Auth(dsn)
+      val token = unwrap(auth.login("admin", "pass"))
+      check("valid before logout",  isSome(auth.verify(token)))
+      auth.logout(token)
+      check("revoked after logout", isNone(auth.verify(token)))
+      cleanup(path)
+
+    test: "logout is idempotent — double logout does not abort", () =>
+      val dsn = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      db.close()
+      val auth  = new Auth(dsn)
+      val token = unwrap(auth.login("admin", "pass"))
+      auth.logout(token)
+      auth.logout(token)  // second call must not raise
+      check("still revoked", isNone(auth.verify(token)))
+      cleanup(path)
+
+    test: "ensureAdmin is idempotent — second call does not re-seed", () =>
+      val dsn = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "first")
+      Bootstrap.ensureAdmin(db, "admin", "second")
+      db.close()
+      val auth = new Auth(dsn)
+      check("original password still works", isSome(auth.login("admin", "first")))
+      check("second password is rejected",   isNone(auth.login("admin", "second")))
+      cleanup(path)
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+private def tmpPath(): String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp()
+  ret[1].asString
+
+private def tmpDsn(): String =
+  "sqlite:///" + tmpPath()
+
+private def cleanup(path: String): Unit =
+  val _ = py.try(py.module("os").remove(path))
+
+private def isSome[T](o: Option[T]): Bool =
+  match o
+  case Some(_) => true
+  case None    => false
+
+private def isNone[T](o: Option[T]): Bool = !isSome(o)
+
+private def unwrap[T](o: Option[T]): T =
+  match o
+  case Some(v) => v
+  case None    => abort "unwrap: expected Some but got None"

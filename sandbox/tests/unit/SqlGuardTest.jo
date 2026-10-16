@@ -1,0 +1,127 @@
+//[ SqlGuardTest.jo
+  !
+  ! Unit tests for SqlGuard — the security layer that validates every SQL
+  ! string before it reaches the database driver.
+//]
+
+namespace sandbox.tests.unit.SqlGuardTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import sandbox.guard.SqlGuard
+
+def sqlGuardSuite(): Unit receives thisSuite =
+  val tables = ["users", "orders", "products"]
+  suite: "SqlGuard", () =>
+
+    suite: "DDL is always blocked", () =>
+      test: "CREATE TABLE", () =>
+        val err = SqlGuard.check("CREATE TABLE foo (id INT)", false, tables)
+        check("blocked", isSome(err))
+        check("mentions DDL", unwrap(err).contains("DDL"))
+
+      test: "DROP TABLE", () =>
+        val err = SqlGuard.check("DROP TABLE users", false, tables)
+        check("blocked", isSome(err))
+
+      test: "ALTER TABLE", () =>
+        val err = SqlGuard.check("ALTER TABLE users ADD COLUMN foo INT", false, tables)
+        check("blocked", isSome(err))
+
+      test: "TRUNCATE", () =>
+        val err = SqlGuard.check("TRUNCATE TABLE users", false, tables)
+        check("blocked", isSome(err))
+
+    suite: "SELECT via query (isDml=false)", () =>
+      test: "allowed table passes", () =>
+        val err = SqlGuard.check("SELECT id, name FROM users", false, tables)
+        check("allowed", isNone(err))
+
+      test: "unknown table is blocked", () =>
+        val err = SqlGuard.check("SELECT * FROM secrets", false, tables)
+        check("blocked", isSome(err))
+        check("names the table", unwrap(err).contains("secrets"))
+
+      test: "_sa_ internal tables are always blocked", () =>
+        val err = SqlGuard.check("SELECT * FROM _sa_users", false, tables)
+        check("blocked", isSome(err))
+        check("mentions internal", unwrap(err).contains("internal"))
+
+      test: "multiple allowed tables in JOIN", () =>
+        val err = SqlGuard.check(
+          "SELECT u.name, o.total FROM users u JOIN orders o ON u.id = o.user_id",
+          false, tables)
+        check("allowed", isNone(err))
+
+      test: "subquery table is also checked", () =>
+        val err = SqlGuard.check(
+          "SELECT * FROM users WHERE id IN (SELECT user_id FROM secrets)",
+          false, tables)
+        check("blocked", isSome(err))
+
+      test: "allowed subquery passes", () =>
+        val err = SqlGuard.check(
+          "SELECT * FROM users WHERE id IN (SELECT user_id FROM orders)",
+          false, tables)
+        check("allowed", isNone(err))
+
+    suite: "DML via mutate (isDml=true)", () =>
+      test: "INSERT on allowed table passes", () =>
+        val err = SqlGuard.check(
+          "INSERT INTO orders (user_id, total) VALUES (1, 99)",
+          true, tables)
+        check("allowed", isNone(err))
+
+      test: "UPDATE on allowed table passes", () =>
+        val err = SqlGuard.check(
+          "UPDATE users SET name = 'bob' WHERE id = 1",
+          true, tables)
+        check("allowed", isNone(err))
+
+      test: "INSERT on unknown table is blocked", () =>
+        val err = SqlGuard.check(
+          "INSERT INTO secrets (key, val) VALUES ('x', 'y')",
+          true, tables)
+        check("blocked", isSome(err))
+
+    suite: "method mismatch", () =>
+      test: "SELECT via mutate() is rejected", () =>
+        val err = SqlGuard.check("SELECT * FROM users", true, tables)
+        check("blocked", isSome(err))
+        check("error mentions query()", unwrap(err).contains("query()"))
+
+      test: "INSERT via query() is rejected", () =>
+        val err = SqlGuard.check(
+          "INSERT INTO users (name) VALUES ('alice')",
+          false, tables)
+        check("blocked", isSome(err))
+        check("error mentions SELECT", unwrap(err).contains("SELECT"))
+
+    suite: "malformed SQL", () =>
+      test: "parse error is returned", () =>
+        val err = SqlGuard.check("SELECT FROM WHERE FROM", false, tables)
+        check("blocked", isSome(err))
+
+    suite: "empty table set", () =>
+      test: "any table reference is blocked when tables is empty", () =>
+        val err = SqlGuard.check("SELECT * FROM users", false, [])
+        check("blocked", isSome(err))
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+private def isSome(o: Option[String]): Bool =
+  match o
+  case Some(_) => true
+  case None    => false
+
+private def isNone(o: Option[String]): Bool =
+  match o
+  case None    => true
+  case Some(_) => false
+
+private def unwrap(o: Option[String]): String =
+  match o
+  case Some(s) => s
+  case None    => ""

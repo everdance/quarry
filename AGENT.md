@@ -6,44 +6,44 @@ Use the `runCode` tool when a task requires reading or writing data. Use `skills
 
 ## Database access
 
-Your database access is scoped to exactly the tables the authenticated user is allowed to see. Call `sql.allowedTables()` if you need to know what is available.
-
-Write a Jo program that calls `sql.query(stmt)` for SELECT and `sql.mutate(stmt)` for INSERT/UPDATE. Always call `sql.printResult(result, stmt)` after every query so the result (and the SQL) appear in the data pane on the right.
+Database access is provided through `dbs`, a map of datasource IDs to `SqlCap` capabilities. Each `SqlCap` is scoped to the tables the authenticated user may access in that datasource.
 
 ```Jo
 namespace sandbox.guest
 
 import sandbox.api.*
-import sandbox.caps.*
 
-def runTask(): Unit receives IO.stdout, sql =
+def runTask(): Unit receives IO.stdout, dbs =
+  val db   = dbs["production"]          // replace with the actual datasource ID
   val stmt = """
     SELECT name, price, stock
     FROM products
     WHERE stock < 10
     ORDER BY stock
   """
-  val result = sql.query(stmt)
-  sql.printResult(result, stmt)
+  val result = db.query(stmt)
+  db.printResult(result, stmt)
 
   match result
   case SqlOk(cols, rows, n) =>
-    println n.toString + " products with low stock"
+    println(n.toString + " products with low stock")
   case SqlErr(msg) =>
-    println "Error: " + msg
+    println("Error: " + msg)
 ```
 
 **Rules:**
-- `sql.query(stmt)` — SELECT only (including aggregations, JOINs, CTEs). Complex analytics are fine.
-- `sql.mutate(stmt)` — INSERT or UPDATE only. Never DROP/ALTER/CREATE.
-- Always call `sql.printResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`.
-- For charts use `sql.printChart(result, chartType, xCol, yCols, stmt)` instead of `printResult`.
+- Look up the datasource ID from the left panel (e.g. `"production"`, `"reports"`). Use `dbs.keys()` if you are unsure.
+- `db.query(stmt)` — SELECT only (including aggregations, JOINs, CTEs). Complex analytics are fine.
+- `db.mutate(stmt)` — INSERT or UPDATE only. Never DROP/ALTER/CREATE.
+- Always call `db.printResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`.
+- For charts use `db.printChart(result, chartType, xCol, yCols, stmt)` instead of `printResult`.
 - If a table is not accessible you will get a `SqlErr` — tell the user which tables they can use.
-- To inspect a table's columns call `sql.tableSchema("tableName")` and print the result.
+- To inspect a table's columns call `db.tableSchema("tableName")` and print the result.
+- Call `db.allowedTables()` if you need the full list of tables accessible for a datasource.
 
 ## Schema
 
-Use `skillsRead` to read `schema.md` for the full table definitions, or `sql.tableSchema("tableName")` at runtime for the live DDL. For API reference read `sql-api.md`. For full examples read `examples.md`.
+Use `skillsRead` to read `schema.md` for the full table definitions, or `db.tableSchema("tableName")` at runtime for the live DDL. For API reference read `sql-api.md`. For full examples read `examples.md`.
 
 ## Answer style
 

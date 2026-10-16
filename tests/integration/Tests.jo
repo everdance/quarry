@@ -1,0 +1,30 @@
+//[ Tests.jo
+  !
+  ! Entry point for data-agent integration tests. Run with:
+  !
+  !   jo test-integration
+  !   jo run integration -- Auth
+  !   jo run integration -- DbAdapter/PostgreSQL
+  !
+  ! PostgreSQL tests require _DA_TEST_PG_DSN to be set.
+//]
+
+namespace tests.integration
+
+import jo.IO.stdout
+import jo.IO.args
+import jtest.Testing
+import jtest.Runner
+import jtest.suite
+import jtest.thisSuite
+import tests.integration.AuthTest
+import tests.integration.DbAdapterTest
+
+def main(): Unit receives stdout, args =
+  val root = Testing.define("data-agent integration", () => suites())
+  Runner.runWithArgs(root)
+
+private def suites(): Unit receives thisSuite =
+  suite: "integration", () =>
+    AuthTest.authSuite()
+    DbAdapterTest.dbAdapterSuite()

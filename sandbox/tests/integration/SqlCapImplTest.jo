@@ -1,0 +1,201 @@
+//[ SqlCapImplTest.jo
+  !
+  ! Integration tests for the SqlCap stack: SqlGuard → Driver → real database.
+  !
+  ! SQLite tests run unconditionally against temporary files.
+  ! PostgreSQL tests run only when _DA_TEST_PG_DSN is set.
+  ! Provide schema via _DA_TEST_PG_SCHEMA (default "public").
+//]
+
+namespace sandbox.tests.integration.SqlCapImplTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import sandbox.api.*
+import sandbox.runtime.Cap
+import harpe.ffi.os
+
+def sqlCapSuite(): Unit receives thisSuite =
+  suite: "SqlCapImpl", () =>
+    suite: "SQLite", () =>
+      sqliteSuite()
+    suite: "PostgreSQL", () =>
+      pgSuite()
+
+// ── SQLite ────────────────────────────────────────────────────────────────────
+
+private def sqliteSuite(): Unit receives thisSuite =
+  suite: "query()", () =>
+    test: "returns rows from an allowed table", () =>
+      val path ~ cap = tempCap(["items"], true)
+      seed(path, "CREATE TABLE items (id INTEGER, name TEXT);")
+      execDirect(path, "INSERT INTO items VALUES (1, 'apple')")
+      val result = cap.query("SELECT id, name FROM items")
+      cleanup(path)
+      check("is SqlOk", isOk(result))
+      checkEquals("columns", cols(result).join(","), "id,name")
+      checkEquals("row count", rowCount(result), 1)
+
+    test: "returns SqlErr for a table not in the allowed set", () =>
+      val path ~ cap = tempCap(["items"], false)
+      seed(path, "CREATE TABLE items (id INTEGER); CREATE TABLE secrets (k TEXT);")
+      val result = cap.query("SELECT * FROM secrets")
+      cleanup(path)
+      check("is SqlErr", isErr(result))
+      check("names the table", errMsg(result).contains("secrets"))
+
+    test: "returns SqlErr for an _sa_* table even if the file contains one", () =>
+      val path ~ cap = tempCap(["items"], false)
+      seed(path, "CREATE TABLE items (id INTEGER); CREATE TABLE _sa_users (u TEXT);")
+      val result = cap.query("SELECT * FROM _sa_users")
+      cleanup(path)
+      check("is SqlErr", isErr(result))
+      check("mentions internal", errMsg(result).contains("internal"))
+
+    test: "returns SqlErr for DDL via query()", () =>
+      val path ~ cap = tempCap(["items"], true)
+      seed(path, "CREATE TABLE items (id INTEGER);")
+      val result = cap.query("CREATE TABLE new_table (x INT)")
+      cleanup(path)
+      check("DDL blocked", isErr(result))
+
+    test: "returns SqlErr for malformed SQL", () =>
+      val path ~ cap = tempCap(["items"], false)
+      seed(path, "CREATE TABLE items (id INTEGER);")
+      val result = cap.query("SELECT FROM WHERE BROKEN")
+      cleanup(path)
+      check("parse error", isErr(result))
+
+    test: "subquery tables are also checked", () =>
+      val path ~ cap = tempCap(["allowed"], false)
+      seed(path, "CREATE TABLE allowed (id INTEGER); CREATE TABLE forbidden (id INTEGER);")
+      val result = cap.query("SELECT * FROM allowed WHERE id IN (SELECT id FROM forbidden)")
+      cleanup(path)
+      check("subquery table blocked", isErr(result))
+
+  suite: "mutate()", () =>
+    test: "INSERT on allowed table with write access succeeds", () =>
+      val path ~ cap = tempCap(["items"], true)
+      seed(path, "CREATE TABLE items (id INTEGER, name TEXT);")
+      val result = cap.mutate("INSERT INTO items VALUES (1, 'apple')")
+      cleanup(path)
+      check("is SqlOk", isOk(result))
+
+    test: "INSERT is denied when canWrite is false", () =>
+      val path ~ cap = tempCap(["items"], false)
+      seed(path, "CREATE TABLE items (id INTEGER, name TEXT);")
+      val result = cap.mutate("INSERT INTO items VALUES (1, 'apple')")
+      cleanup(path)
+      check("write denied", isErr(result))
+      check("mentions write", errMsg(result).contains("Write access denied"))
+
+    test: "SELECT via mutate() is always rejected", () =>
+      val path ~ cap = tempCap(["items"], true)
+      seed(path, "CREATE TABLE items (id INTEGER);")
+      val result = cap.mutate("SELECT * FROM items")
+      cleanup(path)
+      check("SELECT blocked", isErr(result))
+
+  suite: "allowedTables()", () =>
+    test: "returns the configured table list sorted", () =>
+      val path ~ cap = tempCap(["zebra", "alpha", "middle"], false)
+      cleanup(path)
+      checkEquals("sorted", cap.allowedTables().join(","), "alpha,middle,zebra")
+
+// ── PostgreSQL ────────────────────────────────────────────────────────────────
+
+private def pgSuite(): Unit receives thisSuite =
+  val pgDsn    = os.getenv("_DA_TEST_PG_DSN", "")
+  val pgSchema = os.getenv("_DA_TEST_PG_SCHEMA", "public")
+
+  if pgDsn == "" then
+    test: "skipped — set _DA_TEST_PG_DSN to run PostgreSQL tests", () => pass
+  else
+    val tbl = "_da_test_" + py.module("uuid").uuid4().hex.asString
+
+    suite: "query()", () =>
+      thisSuite.beforeSuite = () =>
+        pgExecDirect(pgDsn, pgSchema, "CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name TEXT)")
+        pgExecDirect(pgDsn, pgSchema, "INSERT INTO " + tbl + " VALUES (1, 'hello')")
+
+      test: "returns rows from an allowed table", () =>
+        val cap    = Cap.postgres(pgDsn, pgSchema, [tbl], false)
+        val result = cap.query("SELECT id, name FROM " + tbl)
+        check("is SqlOk",   isOk(result))
+        check("has rows",   rowCount(result) >= 1)
+
+      test: "returns SqlErr for table not in allowed set", () =>
+        val cap    = Cap.postgres(pgDsn, pgSchema, [], false)
+        val result = cap.query("SELECT * FROM " + tbl)
+        check("blocked", isErr(result))
+
+    suite: "mutate()", () =>
+      thisSuite.beforeSuite = () =>
+        pgExecDirect(pgDsn, pgSchema, "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT)")
+
+      test: "INSERT with write access succeeds", () =>
+        val cap    = Cap.postgres(pgDsn, pgSchema, [tbl + "_m"], true)
+        val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (42)")
+        check("is SqlOk", isOk(result))
+
+      test: "INSERT denied when canWrite is false", () =>
+        val cap    = Cap.postgres(pgDsn, pgSchema, [tbl + "_m"], false)
+        val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
+        check("write denied", isErr(result))
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+private def tempCap(tables: List[String], canWrite: Bool): String ~ SqlCap =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp()
+  val path: String = ret[1].asString
+  path ~ Cap.sqlite(path, tables, canWrite)
+
+// Seed the SQLite file using a direct connection (bypass the cap's guard).
+private def seed(path: String, ddl: String): Unit =
+  val conn = py.module("sqlite3").connect(path)
+  val _ = conn.executescript(ddl)
+  conn.close()
+
+// Execute DML directly on the SQLite file (bypass the cap's guard for setup).
+private def execDirect(path: String, sql: String): Unit =
+  val conn = py.module("sqlite3").connect(path)
+  val _ = conn.execute(sql)
+  conn.commit()
+  conn.close()
+
+private def cleanup(path: String): Unit =
+  val _ = py.try(py.module("os").remove(path))
+
+// Execute SQL directly via psycopg2 (bypasses the cap — for test setup DDL/DML).
+private def pgExecDirect(dsn: String, schema: String, sql: String): Unit =
+  val conn = py.module("psycopg2").connect(dsn)
+  val cur  = conn.cursor()
+  val _    = cur.execute("SET search_path TO " + schema)
+  val _    = cur.execute(sql)
+  conn.commit()
+  conn.close()
+
+private def isOk(r: SqlResult): Bool =
+  match r
+  case SqlOk(_, _, _) => true
+  case SqlErr(_)      => false
+
+private def isErr(r: SqlResult): Bool = !isOk(r)
+
+private def cols(r: SqlResult): List[String] =
+  match r
+  case SqlOk(c, _, _) => c
+  case SqlErr(_)      => []
+
+private def rowCount(r: SqlResult): Int =
+  match r
+  case SqlOk(_, _, n) => n
+  case SqlErr(_)      => -1
+
+private def errMsg(r: SqlResult): String =
+  match r
+  case SqlErr(m)      => m
+  case SqlOk(_, _, _) => ""

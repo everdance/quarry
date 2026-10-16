@@ -1,4 +1,4 @@
-jo = "0.13"
+jo = "0.14"
 
 # api: the sandbox contract — the entry point signature the LLM implements.
 [module.api]
@@ -12,12 +12,12 @@ depth = 1
 kind = "lib"
 platform = "python"
 enable-ffi = true
-src = ["Runtime.jo", "Driver.jo", "PostgresDriver.jo", "SqliteDriver.jo"]
+src = ["SqlGuard.jo", "Runtime.jo", "Driver.jo", "PostgresDriver.jo", "SqliteDriver.jo"]
 depth = 2
 
 modules = ["api"]
 packages = [
-  { name = "harpe", version = "0.12" },
+  { name = "harpe", version = "0.14" },
 ]
 
 # guest: the LLM-generated program. Sees only caps + api interfaces, no FFI.
@@ -32,4 +32,41 @@ modules = ["api", { id = "runtime", link = true }]
 links = [
   { from = "jo.main", to = "sandbox.runtime.main" },
   { from = "sandbox.api.runTask", to = "sandbox.guest.runTask" },
+]
+
+# sandbox-integration: full-stack tests using real database connections.
+# Depends on the compiled runtime lib. Provides a no-op runTask to satisfy
+# the deferred declaration in api without running the actual guest loop.
+[module.sandbox-integration]
+kind = "app"
+platform = "python"
+enable-ffi = true
+depth = 3
+src = ["tests/integration/"]
+
+modules = ["api", "runtime"]
+packages = [
+  { name = "harpe", version = "0.14" },
+  { name = "jtest-python", version = "0.2" },
+]
+
+links = [
+  { from = "jo.main",              to = "sandbox.tests.integration.main" },
+  { from = "sandbox.api.runTask",  to = "sandbox.tests.integration.runTask" },
+]
+
+# sandbox-tests: unit tests for SqlGuard and related pure logic.
+[module.sandbox-tests]
+kind = "app"
+platform = "python"
+enable-ffi = true
+depth = 2
+src = ["SqlGuard.jo", "tests/unit/"]
+
+packages = [
+  { name = "jtest-python", version = "0.2" },
+]
+
+links = [
+  { from = "jo.main", to = "sandbox.tests.unit.main" },
 ]

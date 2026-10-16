@@ -1,18 +1,16 @@
-//[ SqliteDbAdapter.jo
+//[ SqliteAdapter.jo
   !
   ! SQLite implementation of DbAdapter. Holds a single open sqlite3 connection.
-  ! Obtain via DbConfig.open("sqlite:///path/to/db.sqlite").
   !
   ! Placeholder style: ? (native sqlite3)
   ! tables()      — excludes _sa_* via sqlite_master filter
   ! tableSchema() — returns raw CREATE TABLE DDL from sqlite_master
   ! script()      — uses executescript() which auto-commits
-  ! lastId()      — SELECT last_insert_rowid()
 //]
 
 namespace admin
 
-class SqliteDbAdapter(conn: py.Dynamic)
+class SqliteAdapter(conn: SqliteConn)
   view DbAdapter
 
   def query(sql: String, params: py.List): QueryResult =
@@ -22,24 +20,20 @@ class SqliteDbAdapter(conn: py.Dynamic)
     var cols: List[String] = []
     for colDesc in py.iter(desc) do
       cols = cols + colDesc[0].asString
-    new QueryResult(cols, rows.cast[py.List])
+    new QueryResult(cols, rows)
 
   def exec(sql: String, params: py.List): Int =
     val cur = conn.execute(sql, params)
-    cur.rowcount.asInt
+    val count = cur.rowcount
+    conn.commit()
+    count
 
   def script(ddl: String): Unit =
-    conn.executescript(ddl)
-
-  def commit(): Unit =
-    conn.commit()
-
-  def lastId(): Int =
-    conn.execute("SELECT last_insert_rowid()").fetchone()[0].asInt
+    val _ = conn.executescript(ddl)
 
   def tables(): List[String] =
     val cur = conn.execute(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name")
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name", py.list())
     var result: List[String] = []
     for row in py.iter(cur.fetchall()) do
       result = result + row[0].asString
@@ -48,7 +42,7 @@ class SqliteDbAdapter(conn: py.Dynamic)
   def tableColumns(name: String): py.List =
     // PRAGMA does not support parameterised queries; quote the identifier manually.
     val quoted = "\"" + name.replace("\"", "\"\"") + "\""
-    val cur    = conn.execute("PRAGMA table_info(" + quoted + ")")
+    val cur    = conn.execute("PRAGMA table_info(" + quoted + ")", py.list())
     val result = py.list()
     for row in py.iter(cur.fetchall()) do
       // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
@@ -59,7 +53,6 @@ class SqliteDbAdapter(conn: py.Dynamic)
         "pk"       ~ (row[5].asInt > 0))
     result
 
-  def primaryKeyType(): String = "INTEGER PRIMARY KEY"
 
   def close(): Unit =
     conn.close()

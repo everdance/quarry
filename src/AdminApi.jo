@@ -19,20 +19,20 @@ import harpe.server.Http.Mime
 import harpe.server.request
 import harpe.server.Response
 
-class AdminApi(adminDbDsn: String)
+class AdminApi(dsn: String)
 
   def listUsers(): Response receives request =
-    val db     = DbConfig.open(adminDbDsn)
-    val result = db.query(
+    val conn     = DB.openSqlite(dsn)
+    val cur = conn.execute(
       "SELECT id, username, role, can_write FROM _sa_users ORDER BY username", py.list())
     val arr = py.list()
-    for row in py.iter(result.rows) do
+    for row in py.iter(cur.fetchall()) do
       arr.append(py.dict:
         "id"        ~ row[0].asInt
         "username"  ~ row[1].asString
         "role"      ~ row[2].asString
         "can_write" ~ (row[3].asInt == 1))
-    db.close()
+    conn.close()
     Response.json(py.dict("users" ~ arr))
 
   def createUser(): Response receives request =
@@ -47,21 +47,21 @@ class AdminApi(adminDbDsn: String)
     else if role != "viewer" && role != "editor" && role != "admin" then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be viewer, editor, or admin\"}")
     else
-      val db   = DbConfig.open(adminDbDsn)
+      val db   = DB.openSqlite(dsn)
       val hash = Auth.hashPassword(password)
       val args = py.list()
       args.append(username)
       args.append(hash)
       args.append(role)
       args.append(if canWrite then 1 else 0)
-      match py.try(db.exec(
+      match py.try(db.execute(
         "INSERT INTO _sa_users (username, password_hash, role, can_write) VALUES (?, ?, ?, ?)", args))
       case Err(_) =>
         db.close()
         Response.complete(Status.Conflict, Mime.Json, "{\"error\":\"username already exists\"}")
-      case Ok(_) =>
+      case Ok(cur) =>
+        val userId = cur.lastrowid
         db.commit()
-        val userId = db.lastId()
         db.close()
         Response.json(py.dict("id" ~ userId, "username" ~ username, "role" ~ role, "can_write" ~ canWrite))
 
@@ -71,10 +71,10 @@ class AdminApi(adminDbDsn: String)
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
     else
-      val db   = DbConfig.open(adminDbDsn)
+      val db   = DB.openSqlite(dsn)
       val args = py.list()
       args.append(userId)
-      val _ = db.exec("DELETE FROM _sa_users WHERE id = ?", args)
+      val _ = db.execute("DELETE FROM _sa_users WHERE id = ?", args)
       db.commit()
       db.close()
       Response.json(py.dict("ok" ~ true))
@@ -86,11 +86,11 @@ class AdminApi(adminDbDsn: String)
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
     else
-      val db   = DbConfig.open(adminDbDsn)
+      val db   = DB.openSqlite(dsn)
       val args = py.list()
       args.append(if canWrite then 1 else 0)
       args.append(userId)
-      val _ = db.exec("UPDATE _sa_users SET can_write = ? WHERE id = ?", args)
+      val _ = db.execute("UPDATE _sa_users SET can_write = ? WHERE id = ?", args)
       db.commit()
       db.close()
       Response.json(py.dict("ok" ~ true))

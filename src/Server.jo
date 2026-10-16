@@ -114,13 +114,13 @@ section SendFileTool
 
 // ── ChatServer ────────────────────────────────────────────────────────────────
 
-class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, config: AppConfig)
+class ChatServer(brain: Model, name: String, home: String, adminDb: String, config: AppConfig)
   private val registry       = py.dict()
   private val registryLock   = threading.Lock()
   private val dsStatus       = py.dict()
   private val dsStatusLock   = threading.Lock()
-  private val admin = new AdminApi(adminDbDsn)
-  private val auth  = new Auth(adminDbDsn)
+  private val admin = new AdminApi(adminDb)
+  private val auth  = new Auth(adminDb)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
@@ -217,38 +217,35 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, c
     Process.daemon(() => heartbeatLoop()).start()
 
   private def heartbeatLoop(): Unit =
-    var looping = true
-    while looping do
+    while true do
       pingDatasources()
       py.module("time").sleep(3.0)
 
   private def pingDatasources(): Unit =
     for ds in config.datasources do
-      if !ds.dsn.startsWith("sqlite:///") then
-        val ok  = DbConfig.ping(ds.dsn)
-        val now = Clock.now()
-        dsStatusLock.acquire()
-        dsStatus.set(ds.id, py.dict:
-          "id"           ~ ds.id
-          "name"         ~ ds.name
-          "available"    ~ ok
-          "last_checked" ~ now)
-        dsStatusLock.release()
+      val ok  = DB.ping(ds)
+      val now = Clock.now()
+      dsStatusLock.acquire()
+      dsStatus.set(ds.id, py.dict:
+        "id"           ~ ds.id
+        "name"         ~ ds.name
+        "available"    ~ ok
+        "last_checked" ~ now)
+      dsStatusLock.release()
 
-  //[ GET /api/datasources/status — cached liveness for each non-SQLite datasource. //]
+  //[ GET /api/datasources/status — cached liveness for each datasource. //]
   private def handleDsStatus(): Response =
     val arr = py.list()
     dsStatusLock.acquire()
     for ds in config.datasources do
-      if !ds.dsn.startsWith("sqlite:///") then
-        val entry =
-          if dsStatus.contains(ds.id) then dsStatus.get(ds.id).cast[py.Dict]
-          else py.dict:
-            "id"           ~ ds.id
-            "name"         ~ ds.name
-            "available"    ~ true
-            "last_checked" ~ 0.0
-        arr.append(entry)
+      val entry =
+        if dsStatus.contains(ds.id) then dsStatus.get(ds.id).cast[py.Dict]
+        else py.dict:
+          "id"           ~ ds.id
+          "name"         ~ ds.name
+          "available"    ~ true
+          "last_checked" ~ 0.0
+      arr.append(entry)
     dsStatusLock.release()
     Response.json(py.dict("datasources" ~ arr))
 
@@ -261,7 +258,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, c
     val arr    = py.list()
     val errors = py.list()
     for ds in config.datasources do
-      match py.try(DbConfig.openDs(ds.dsn, ds.schema))
+      match py.try(DB.open(ds))
       case Err(e) =>
         errors.append(py.dict:
           "id"    ~ ds.id
@@ -443,7 +440,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, c
   //[ Environment variables handed to every guest program for this user.
     !
     ! HARPE_DATASOURCES — JSON array of datasource descriptors, each with:
-    !                       id, dsn, schema, read (table list), write (table list)
+    !                       id, kind, dsn, schema, tables (comma-separated), can_write (bool)
     !
     ! The sandbox runtime reads this and constructs one SqlCapImpl per datasource,
     ! exposed to guest code as dbs["<id>"]. The guest code cannot see or override them.
@@ -451,19 +448,18 @@ class ChatServer(brain: Model, name: String, home: String, adminDbDsn: String, c
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
     for ds in config.datasources do
-      match py.try(DbConfig.openDs(ds.dsn, ds.schema))
+      match py.try(DB.open(ds))
       case Err(_) => pass
       case Ok(db) =>
         val allTables = db.tables()
         db.close()
-        val readList  = allTables.join(",")
-        val writeList = if user.canWrite then readList else ""
         dsArr.append(py.dict:
-          "id"     ~ ds.id
-          "dsn"    ~ ds.dsn
-          "schema" ~ ds.schema
-          "read"   ~ readList
-          "write"  ~ writeList)
+          "id"        ~ ds.id
+          "kind"      ~ ds.kind
+          "dsn"       ~ ds.dsn
+          "schema"    ~ ds.schema
+          "tables"    ~ allTables.join(",")
+          "can_write" ~ user.canWrite)
     Map(
       "HARPE_DATA_DIR"    ~ dataDir,
       "HARPE_DATASOURCES" ~ json.dumps(dsArr))

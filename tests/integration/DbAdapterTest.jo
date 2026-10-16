@@ -1,0 +1,179 @@
+//[ DbAdapterTest.jo
+  !
+  ! Integration tests for DbAdapter against real databases.
+  !
+  ! SQLite tests run unconditionally against temporary files.
+  ! PostgreSQL tests run only when _DA_TEST_PG_DSN is set; they are skipped
+  ! otherwise. Provide a schema via _DA_TEST_PG_SCHEMA (default "public").
+  !
+  ! PG tests create uniquely-named tables per run and drop them on completion.
+//]
+
+namespace tests.integration.DbAdapterTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.*
+import harpe.ffi.os
+
+def dbAdapterSuite(): Unit receives thisSuite =
+  suite: "DbAdapter", () =>
+    suite: "SQLite", () =>
+      sqliteSuite()
+    suite: "PostgreSQL", () =>
+      pgSuite()
+
+// ── SQLite ────────────────────────────────────────────────────────────────────
+
+private def sqliteSuite(): Unit receives thisSuite =
+  suite: "tables()", () =>
+    test: "returns user tables, excludes _sa_* tables", () =>
+      val adapter ~ path = openTempSqlite()
+      adapter.script("""
+        CREATE TABLE fruits (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE vegs  (id INTEGER PRIMARY KEY, name TEXT);
+        CREATE TABLE _sa_internal (x INTEGER);
+      """)
+      val result = adapter.tables()
+      adapter.close()
+      check("includes fruits",      result.contains("fruits"))
+      check("includes vegs",        result.contains("vegs"))
+      check("excludes _sa_internal", !result.contains("_sa_internal"))
+      cleanup(path)
+
+    test: "returns empty list for a schema with no user tables", () =>
+      val adapter ~ path = openTempSqlite()
+      val result = adapter.tables()
+      adapter.close()
+      checkEquals("empty", result.join(","), "")
+      cleanup(path)
+
+  suite: "query()", () =>
+    test: "returns columns and rows from a SELECT", () =>
+      val adapter ~ path = openTempSqlite()
+      adapter.script("CREATE TABLE items (id INTEGER, name TEXT);")
+      val _ = adapter.exec("INSERT INTO items VALUES (1, 'apple')", py.list())
+      val _ = adapter.exec("INSERT INTO items VALUES (2, 'banana')", py.list())
+      val result = adapter.query("SELECT id, name FROM items ORDER BY id", py.list())
+      adapter.close()
+      checkEquals("columns", result.columns.join(","), "id,name")
+      checkEquals("row count", py.len(result.rows), 2)
+      cleanup(path)
+
+    test: "returns empty rows for a SELECT with no matches", () =>
+      val adapter ~ path = openTempSqlite()
+      adapter.script("CREATE TABLE items (id INTEGER, name TEXT);")
+      val result = adapter.query("SELECT * FROM items", py.list())
+      adapter.close()
+      checkEquals("no rows", py.len(result.rows), 0)
+      cleanup(path)
+
+  suite: "exec()", () =>
+    test: "INSERT returns 1 affected row", () =>
+      val adapter ~ path = openTempSqlite()
+      adapter.script("CREATE TABLE things (x INTEGER);")
+      val count = adapter.exec("INSERT INTO things (x) VALUES (42)", py.list())
+      adapter.close()
+      checkEquals("one row affected", count, 1)
+      cleanup(path)
+
+    test: "UPDATE returns the count of affected rows", () =>
+      val adapter ~ path = openTempSqlite()
+      adapter.script("CREATE TABLE things (x INTEGER);")
+      val _ = adapter.exec("INSERT INTO things (x) VALUES (1)", py.list())
+      val _ = adapter.exec("INSERT INTO things (x) VALUES (2)", py.list())
+      val count = adapter.exec("UPDATE things SET x = 99", py.list())
+      adapter.close()
+      checkEquals("two rows affected", count, 2)
+      cleanup(path)
+
+  suite: "tableColumns()", () =>
+    test: "returns column info for an existing table", () =>
+      val adapter ~ path = openTempSqlite()
+      adapter.script("CREATE TABLE persons (id INTEGER PRIMARY KEY, name TEXT NOT NULL);")
+      val cols = adapter.tableColumns("persons")
+      adapter.close()
+      check("two columns", py.len(cols) == 2)
+      cleanup(path)
+
+    test: "returns empty list for a missing table", () =>
+      val adapter ~ path = openTempSqlite()
+      val cols = adapter.tableColumns("no_such_table")
+      adapter.close()
+      checkEquals("empty", py.len(cols), 0)
+      cleanup(path)
+
+// ── PostgreSQL ────────────────────────────────────────────────────────────────
+
+private def pgSuite(): Unit receives thisSuite =
+  val pgDsn    = os.getenv("_DA_TEST_PG_DSN", "")
+  val pgSchema = os.getenv("_DA_TEST_PG_SCHEMA", "public")
+
+  if pgDsn == "" then
+    test: "skipped — set _DA_TEST_PG_DSN to run PostgreSQL tests", () => pass
+  else
+    val tbl = "_da_test_" + py.module("uuid").uuid4().hex.asString
+
+    suite: "tables()", () =>
+      thisSuite.beforeSuite = () =>
+        val adapter = openPg(pgDsn, pgSchema)
+        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name TEXT);")
+        adapter.close()
+
+      test: "includes the test table", () =>
+        val adapter = openPg(pgDsn, pgSchema)
+        val result  = adapter.tables()
+        adapter.close()
+        check("test table present", result.contains(tbl))
+
+      test: "excludes _sa_* tables", () =>
+        val adapter = openPg(pgDsn, pgSchema)
+        val result  = adapter.tables()
+        adapter.close()
+        check("no _sa_ leakage", result.select(t => t.startsWith("_sa_")).isEmpty)
+
+    suite: "query()", () =>
+      thisSuite.beforeSuite = () =>
+        val adapter = openPg(pgDsn, pgSchema)
+        adapter.script(
+          "CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT, name TEXT);" +
+          "INSERT INTO " + tbl + "_q VALUES (1, 'apple');")
+        adapter.close()
+
+      test: "returns columns and rows", () =>
+        val adapter = openPg(pgDsn, pgSchema)
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        adapter.close()
+        checkEquals("columns", result.columns.join(","), "id,name")
+        check("one row", py.len(result.rows) == 1)
+
+    suite: "exec()", () =>
+      thisSuite.beforeSuite = () =>
+        val adapter = openPg(pgDsn, pgSchema)
+        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT);")
+        adapter.close()
+
+      test: "INSERT returns 1 affected row", () =>
+        val adapter = openPg(pgDsn, pgSchema)
+        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list())
+        adapter.close()
+        checkEquals("one row", count, 1)
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+private def openTempSqlite(): SqliteAdapter ~ String =
+  val ret: py.Dynamic    = py.module("tempfile").mkstemp()
+  val path = ret[1].asString
+  val conn    = DB.openSqlite("sqlite:///" + path)
+  val adapter = new SqliteAdapter(conn)
+  adapter ~ path
+
+private def openPg(dsn: String, schema: String): DbAdapter =
+  val ds = new DataSource(id="test", name="test", kind="postgres", dsn=dsn, schema=schema)
+  DB.open(ds)
+
+private def cleanup(path: String): Unit =
+  val _ = py.try(py.module("os").remove(path))
