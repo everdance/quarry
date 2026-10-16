@@ -48,7 +48,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       val adapter ~ path = openTempSqlite()
       val result = adapter.tables()
       adapter.close()
-      checkEquals("empty", result, [])
+      checkEquals("empty", result.join(","), "")
       cleanup(path)
 
   suite: "query()", () =>
@@ -59,8 +59,8 @@ private def sqliteSuite(): Unit receives thisSuite =
       val _ = adapter.exec("INSERT INTO items VALUES (2, 'banana')", py.list())
       val result = adapter.query("SELECT id, name FROM items ORDER BY id", py.list())
       adapter.close()
-      checkEquals("columns", result.columns, ["id", "name"])
-      checkEquals("row count", py.len(result.rows).asInt, 2)
+      checkEquals("columns", result.columns.join(","), "id,name")
+      checkEquals("row count", py.len(result.rows), 2)
       cleanup(path)
 
     test: "returns empty rows for a SELECT with no matches", () =>
@@ -68,7 +68,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       adapter.script("CREATE TABLE items (id INTEGER, name TEXT);")
       val result = adapter.query("SELECT * FROM items", py.list())
       adapter.close()
-      checkEquals("no rows", py.len(result.rows).asInt, 0)
+      checkEquals("no rows", py.len(result.rows), 0)
       cleanup(path)
 
   suite: "exec()", () =>
@@ -96,14 +96,14 @@ private def sqliteSuite(): Unit receives thisSuite =
       adapter.script("CREATE TABLE persons (id INTEGER PRIMARY KEY, name TEXT NOT NULL);")
       val cols = adapter.tableColumns("persons")
       adapter.close()
-      check("two columns", py.len(cols).asInt == 2)
+      check("two columns", py.len(cols) == 2)
       cleanup(path)
 
     test: "returns empty list for a missing table", () =>
       val adapter ~ path = openTempSqlite()
       val cols = adapter.tableColumns("no_such_table")
       adapter.close()
-      checkEquals("empty", py.len(cols).asInt, 0)
+      checkEquals("empty", py.len(cols), 0)
       cleanup(path)
 
 // ── PostgreSQL ────────────────────────────────────────────────────────────────
@@ -147,8 +147,8 @@ private def pgSuite(): Unit receives thisSuite =
         val adapter = openPg(pgDsn, pgSchema)
         val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
         adapter.close()
-        checkEquals("columns", result.columns, ["id", "name"])
-        check("one row", py.len(result.rows).asInt == 1)
+        checkEquals("columns", result.columns.join(","), "id,name")
+        check("one row", py.len(result.rows) == 1)
 
     suite: "exec()", () =>
       thisSuite.beforeSuite = () =>
@@ -165,7 +165,8 @@ private def pgSuite(): Unit receives thisSuite =
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 private def openTempSqlite(): SqliteAdapter ~ String =
-  val path    = py.module("tempfile").mktemp(py.dynamic(suffix=".db")).asString
+  val ret: py.Dynamic    = py.module("tempfile").mkstemp()
+  val path = ret[1].asString
   val conn    = DB.openSqlite("sqlite:///" + path)
   val adapter = new SqliteAdapter(conn)
   adapter ~ path

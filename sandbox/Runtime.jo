@@ -51,8 +51,7 @@ private def run(): Unit receives stdout =
     val id       = item["id"].asString
     val dsn      = item["dsn"].asString
     val schema   = item["schema"].asString
-    val tables   = item["tables"].asString.
-      split(",").map(t => t.trim).select(t => t != "")
+    val tables   = item["tables"].asString.split(",").map(t => t.trim).select(t => t != "")
     val canWrite = item["can_write"].asBool
     val driver: Driver =
       if dsn.startsWith("sqlite:///") then

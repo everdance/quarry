@@ -124,7 +124,8 @@ def authSuite(): Unit receives thisSuite =
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 private def tmpPath(): String =
-  py.module("tempfile").mktemp(py.dynamic(suffix=".db")).asString
+  val ret: py.Dynamic = py.module("tempfile").mkstemp()
+  ret[1].asString
 
 private def tmpDsn(): String =
   "sqlite:///" + tmpPath()

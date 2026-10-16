@@ -50,7 +50,8 @@ section Bootstrap
   private def seedAdmin(db: SqliteConn, username: String, password: String): Unit =
     val cur = db.execute("SELECT COUNT(*) FROM _sa_users", py.list())
 
-    if py.len(cur.fetchall()) == 0 then
+    val row: py.Dynamic = cur.fetchall()[0]
+    if row[0].asInt == 0 then
       val hash = Auth.hashPassword(password)
       val args     = py.list(username, hash)
       val _ = db.execute(

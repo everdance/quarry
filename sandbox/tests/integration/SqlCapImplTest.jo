@@ -36,7 +36,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       val result = cap.query("SELECT id, name FROM items")
       cleanup(path)
       check("is SqlOk", isOk(result))
-      checkEquals("columns", cols(result), ["id", "name"])
+      checkEquals("columns", cols(result).join(","), "id,name")
       checkEquals("row count", rowCount(result), 1)
 
     test: "returns SqlErr for a table not in the allowed set", () =>
@@ -103,7 +103,7 @@ private def sqliteSuite(): Unit receives thisSuite =
     test: "returns the configured table list sorted", () =>
       val path ~ cap = tempCap(["zebra", "alpha", "middle"], false)
       cleanup(path)
-      checkEquals("sorted", cap.allowedTables(), ["alpha", "middle", "zebra"])
+      checkEquals("sorted", cap.allowedTables().join(","), "alpha,middle,zebra")
 
 // ── PostgreSQL ────────────────────────────────────────────────────────────────
 
@@ -154,7 +154,8 @@ private def pgSuite(): Unit receives thisSuite =
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 private def tempCap(tables: List[String], canWrite: Bool): String ~ SqlCap =
-  val path = py.module("tempfile").mktemp(py.dynamic(suffix=".db")).asString
+  val ret: py.Dynamic = py.module("tempfile").mkstemp()
+  val path: String = ret[1].asString
   path ~ Cap.sqlite(path, tables, canWrite)
 
 // Seed the SQLite file using a direct connection (bypass the cap's guard).

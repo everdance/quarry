@@ -44,7 +44,7 @@ enable-ffi = true
 depth = 3
 src = ["tests/integration/"]
 
-modules = ["api", { id = "runtime", link = true }]
+modules = ["api", "runtime"]
 packages = [
   { name = "harpe", version = "0.14" },
   { name = "jtest-python", version = "0.2" },
