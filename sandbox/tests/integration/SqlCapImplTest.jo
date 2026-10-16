@@ -118,11 +118,8 @@ private def pgSuite(): Unit receives thisSuite =
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
-        val setup = Cap.postgres(pgDsn, pgSchema, [tbl], true)
-        val _     = setup.mutate(
-          "CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name TEXT)")
-        val _     = setup.mutate(
-          "INSERT INTO " + tbl + " VALUES (1, 'hello')")
+        pgExecDirect(pgDsn, pgSchema, "CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name TEXT)")
+        pgExecDirect(pgDsn, pgSchema, "INSERT INTO " + tbl + " VALUES (1, 'hello')")
 
       test: "returns rows from an allowed table", () =>
         val cap    = Cap.postgres(pgDsn, pgSchema, [tbl], false)
@@ -137,9 +134,7 @@ private def pgSuite(): Unit receives thisSuite =
 
     suite: "mutate()", () =>
       thisSuite.beforeSuite = () =>
-        val setup = Cap.postgres(pgDsn, pgSchema, [tbl + "_m"], true)
-        val _     = setup.mutate(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT)")
+        pgExecDirect(pgDsn, pgSchema, "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT)")
 
       test: "INSERT with write access succeeds", () =>
         val cap    = Cap.postgres(pgDsn, pgSchema, [tbl + "_m"], true)
@@ -173,6 +168,15 @@ private def execDirect(path: String, sql: String): Unit =
 
 private def cleanup(path: String): Unit =
   val _ = py.try(py.module("os").remove(path))
+
+// Execute SQL directly via psycopg2 (bypasses the cap — for test setup DDL/DML).
+private def pgExecDirect(dsn: String, schema: String, sql: String): Unit =
+  val conn = py.module("psycopg2").connect(dsn)
+  val cur  = conn.cursor()
+  val _    = cur.execute("SET search_path TO " + schema)
+  val _    = cur.execute(sql)
+  conn.commit()
+  conn.close()
 
 private def isOk(r: SqlResult): Bool =
   match r
