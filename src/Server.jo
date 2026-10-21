@@ -132,10 +132,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/")                              => page()
     case Request.Get(path) if path.startsWith("/c/")  => page()
     case Request.Get("/login")                         => page()
-    case Request.Get("/app.css")                       => staticAsset("app.css")
-    case Request.Get("/app.js")                        => staticAsset("app.js")
-    case Request.Get("/chart.umd.min.js")              => staticAsset("chart.umd.min.js")
-    case Request.Get("/markdown-it.min.js")            => staticAsset("markdown-it.min.js")
+    case Request.Get(path) if path.startsWith("/assets/") => staticAsset(path)
 
     // Auth endpoints — no token required
     case Request.Get("/api/auth")                      => handleAuth()
@@ -289,15 +286,17 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def indexPath(): String receives appHome =
     os.path.join(appHome, "assets/index.html")
 
-  private val csp = "default-src 'self'; style-src 'self' 'unsafe-inline'"
+  private val csp = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'"
 
   private def page(): Response receives request, appHome =
     val headers = [Http.Header("Content-Security-Policy", csp)]
     Response.html(File.read(indexPath()), headers)
 
-  private def staticAsset(asset: String): Response receives request, appHome =
+  // path is the full request path, e.g. "/assets/components/App.js"
+  private def staticAsset(path: String): Response receives request, appHome =
     val assetsDir = os.path.join(appHome, "assets")
     val headers   = [Http.Header("Content-Security-Policy", csp)]
+    val asset     = path.replace("/assets/", "")
     Response.static(assetsDir, asset, headers)
 
   // ── message / turn ───────────────────────────────────────────────────────

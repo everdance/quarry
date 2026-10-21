@@ -1,0 +1,551 @@
+// Reactive store + all API methods
+// Exposed on window.AppStore
+(function () {
+  'use strict';
+  var reactive = Vue.reactive;
+
+  var store = reactive({
+    // ── Auth ────────────────────────────────────────────────────────────────
+    authenticated: false,
+    authToken: sessionStorage.getItem('admin_token') || '',
+    authUser: '',
+    authRole: '',
+
+    // ── Sessions ─────────────────────────────────────────────────────────────
+    sessionList: [],
+    currentSession: null,
+
+    // ── UI layout ─────────────────────────────────────────────────────────────
+    sidebarCollapsed: false,
+    adminOpen: false,
+
+    // ── Table explorer ────────────────────────────────────────────────────────
+    tableList: [],
+    dsErrors: [],
+    tablesOpen: {},   // { [tableName]: bool }
+    dsOpen: {},       // { [dsId]: bool }
+    dsStatusCache: {}, // { [dsId]: bool }
+
+    // ── Chat ──────────────────────────────────────────────────────────────────
+    messages: [],          // [{ role, text, steps }]
+    historyLoading: false,
+    busy: false,
+    stopSent: false,
+
+    // ── Streaming (ephemeral per-turn) ────────────────────────────────────────
+    streamPhase: 'idle',   // 'idle' | 'status' | 'agent' | 'error'
+    streamStatus: '',
+    streamAgentText: '',
+
+    // ── Data pane ─────────────────────────────────────────────────────────────
+    dataPane: {
+      visible: false,
+      sql: '',
+      sqlType: 'select',  // 'select' | 'dml'
+      type: null,
+      columns: [],
+      rows: [],
+      rowCount: 0,
+      truncated: false,
+      fileRef: null,
+      errorMessage: '',
+      viewMode: 'table',  // 'table' | 'chart'
+      chartType: 'bar',   // 'bar' | 'line' | 'pie'
+      xCol: '',
+      yCols: [],
+    },
+
+    // ── Composer ──────────────────────────────────────────────────────────────
+    inputText: '',
+  });
+
+  // ── Helpers ──────────────────────────────────────────────────────────────────
+
+  function apiUrl(path) {
+    var sep = path.indexOf('?') >= 0 ? '&' : '?';
+    return store.authToken ? path + sep + 'token=' + encodeURIComponent(store.authToken) : path;
+  }
+
+  function normalizeRow(row) {
+    return { role: row.role, text: row.text || '', steps: row.steps || [] };
+  }
+
+  // ── Auth ──────────────────────────────────────────────────────────────────────
+
+  function checkAuth() {
+    fetch(apiUrl('/api/auth'))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.authenticated) {
+          store.authUser = data.username || '';
+          store.authRole = data.role || '';
+          store.authenticated = true;
+          loadTableList();
+          loadSessions();
+          startDsHeartbeat();
+          routeFromUrl();
+        } else {
+          store.authenticated = false;
+        }
+      })
+      .catch(function () { store.authenticated = false; });
+  }
+
+  function login(username, password) {
+    return fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: username, password: password })
+    })
+      .then(function (r) {
+        if (!r.ok && r.status >= 500) throw new Error('Server error (' + r.status + ')');
+        return r.json();
+      })
+      .then(function (data) {
+        if (data.token) {
+          store.authToken = data.token;
+          store.authUser = data.username || username;
+          store.authRole = data.role || '';
+          sessionStorage.setItem('admin_token', store.authToken);
+          store.authenticated = true;
+          loadTableList();
+          loadSessions();
+          startDsHeartbeat();
+          routeFromUrl();
+          return { ok: true };
+        }
+        return { ok: false, error: data.error || 'Invalid credentials' };
+      });
+  }
+
+  function logout() {
+    fetch('/api/logout?' + 'token=' + encodeURIComponent(store.authToken), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: store.authToken })
+    }).catch(function () {});
+    store.authToken = '';
+    store.authUser = '';
+    store.authRole = '';
+    sessionStorage.removeItem('admin_token');
+    store.authenticated = false;
+    store.sessionList = [];
+    store.currentSession = null;
+    store.messages = [];
+    clearDataPane();
+  }
+
+  // ── Sessions ──────────────────────────────────────────────────────────────────
+
+  function loadSessions() {
+    fetch(apiUrl('/api/sessions'))
+      .then(function (r) { return r.json(); })
+      .then(function (data) { store.sessionList = data.sessions || []; })
+      .catch(function () {});
+  }
+
+  function openSession(id) {
+    history.pushState({}, '', '/c/' + id);
+    store.currentSession = id;
+    loadHistory(id);
+  }
+
+  function deleteSession(id) {
+    fetch(apiUrl('/api/session'), {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session: id })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.ok) {
+          if (id === store.currentSession) newChat();
+          loadSessions();
+        }
+      })
+      .catch(function () {});
+  }
+
+  function newChat() {
+    store.currentSession = null;
+    store.messages = [];
+    store.streamPhase = 'idle';
+    history.pushState({}, '', '/');
+    clearDataPane();
+  }
+
+  function routeFromUrl() {
+    var m = /\/c\/([^/?]+)/.exec(location.pathname);
+    if (m) {
+      store.currentSession = m[1];
+      loadHistory(store.currentSession);
+    }
+  }
+
+  // ── History ───────────────────────────────────────────────────────────────────
+
+  function loadHistory(id) {
+    store.messages = [];
+    store.streamPhase = 'idle';
+    store.historyLoading = true;
+
+    fetch(apiUrl('/api/history') + '&session=' + encodeURIComponent(id))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        store.historyLoading = false;
+        store.messages = (data.messages || []).map(normalizeRow);
+        // Show data pane for the last agent row that has SQL results
+        var rows = store.messages;
+        for (var i = rows.length - 1; i >= 0; i--) {
+          if (rows[i].role === 'agent' && rows[i].steps && rows[i].steps.length > 0) {
+            processStepsForDataPane(rows[i].steps);
+            break;
+          }
+        }
+      })
+      .catch(function () { store.historyLoading = false; });
+  }
+
+  // ── Send / stream ─────────────────────────────────────────────────────────────
+
+  function sendMessage() {
+    var text = store.inputText.trim();
+    if (!text || store.busy) return;
+    store.inputText = '';
+    store.busy = true;
+    store.stopSent = false;
+    store.streamPhase = 'status';
+    store.streamStatus = 'thinking\u2026';
+    store.streamAgentText = '';
+
+    store.messages.push({ role: 'user', text: text, steps: [] });
+
+    var url = '/api/message?' + 'token=' + encodeURIComponent(store.authToken);
+
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text, session: store.currentSession || '' })
+    })
+      .then(function (r) {
+        if (!r.ok) {
+          store.streamStatus = 'Server error (' + r.status + ')';
+          store.streamPhase = 'error';
+          endTurn();
+          return;
+        }
+
+        var reader = r.body.getReader();
+        var decoder = new TextDecoder();
+        var buf = '';
+        var textBuf = '';
+        var rafPending = false;
+
+        function flushText() {
+          store.streamAgentText += textBuf;
+          textBuf = '';
+          rafPending = false;
+        }
+
+        function handleEvent(ev) {
+          if (ev.type === 'session') {
+            store.currentSession = ev.id;
+            history.pushState({}, '', '/c/' + ev.id);
+            return;
+          }
+          if (ev.type === 'status') {
+            store.streamPhase = 'status';
+            store.streamStatus = ev.label || '';
+            return;
+          }
+          if (ev.type === 'assistant-chunk') {
+            store.streamPhase = 'agent';
+            textBuf += ev.text || '';
+            if (!rafPending) { rafPending = true; requestAnimationFrame(flushText); }
+            return;
+          }
+          if (ev.type === 'tool') {
+            store.streamStatus = ev.summary || ev.name || '';
+            return;
+          }
+          if (ev.type === 'turnFinish') {
+            if (textBuf) { store.streamAgentText += textBuf; textBuf = ''; }
+            store.streamPhase = 'idle';
+            var finishedRows = (ev.rows || []).map(normalizeRow);
+            finishedRows.forEach(function (row) { store.messages.push(row); });
+            for (var i = finishedRows.length - 1; i >= 0; i--) {
+              if (finishedRows[i].role === 'agent' && finishedRows[i].steps && finishedRows[i].steps.length > 0) {
+                processStepsForDataPane(finishedRows[i].steps);
+                break;
+              }
+            }
+            loadSessions();
+            endTurn();
+            return;
+          }
+          if (ev.type === 'interrupted' || ev.type === 'failed') {
+            store.streamStatus = ev.type === 'interrupted' ? 'Cancelled.' : (ev.detail || 'Failed.');
+            store.streamPhase = 'error';
+            endTurn();
+            return;
+          }
+          if (ev.type === 'error') {
+            store.streamStatus = ev.detail || 'Error';
+            store.streamPhase = 'error';
+            endTurn();
+            return;
+          }
+        }
+
+        function pump() {
+          reader.read().then(function (chunk) {
+            if (chunk.done) {
+              store.streamPhase = 'idle';
+              endTurn();
+              return;
+            }
+            buf += decoder.decode(chunk.value, { stream: true });
+            var lines = buf.split('\n');
+            buf = lines.pop();
+            lines.forEach(function (line) {
+              if (!line.trim()) return;
+              var ev;
+              try { ev = JSON.parse(line); } catch (e) { return; }
+              handleEvent(ev);
+            });
+            pump();
+          }).catch(function () {
+            store.streamStatus = 'Connection lost';
+            store.streamPhase = 'error';
+            endTurn();
+          });
+        }
+
+        pump();
+      })
+      .catch(function () {
+        store.streamStatus = 'Connection error';
+        store.streamPhase = 'error';
+        endTurn();
+      });
+  }
+
+  function cancelTurn() {
+    if (store.stopSent || !store.currentSession) return;
+    store.stopSent = true;
+    fetch('/api/stop?' + 'token=' + encodeURIComponent(store.authToken), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session: store.currentSession })
+    }).catch(function () {});
+  }
+
+  function endTurn() {
+    store.busy = false;
+  }
+
+  // ── Data pane ─────────────────────────────────────────────────────────────────
+
+  function isNumericCol(rows, idx) {
+    if (!rows.length) return false;
+    return rows.every(function (r) {
+      var v = r[idx]; return v != null && v !== '' && !isNaN(parseFloat(v));
+    });
+  }
+
+  function guessXCol(columns, rows) {
+    for (var i = 0; i < columns.length; i++) {
+      if (!isNumericCol(rows, i)) return columns[i];
+    }
+    return columns[0] || '';
+  }
+
+  function parseSqlResult(output) {
+    if (!output) return null;
+    var lines = output.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (line.startsWith('{')) {
+        try {
+          var obj = JSON.parse(line);
+          if (obj.type === 'table' || obj.type === 'error') return obj;
+        } catch (e) {}
+      }
+    }
+    return null;
+  }
+
+  function processStepsForDataPane(steps) {
+    for (var i = steps.length - 1; i >= 0; i--) {
+      var result = parseSqlResult(steps[i].output);
+      if (result) { renderDataPaneResult(result); return; }
+    }
+  }
+
+  function renderDataPaneResult(result) {
+    var dp = store.dataPane;
+    dp.visible = true;
+
+    if (result.sql) {
+      var isDml = /^\s*(insert|update)\b/i.test(result.sql.trim());
+      dp.sql = result.sql.trim();
+      dp.sqlType = isDml ? 'dml' : 'select';
+    }
+
+    var columns = result.columns || [];
+    var rows = result.rows || [];
+    var count = result.rowCount != null ? result.rowCount : rows.length;
+
+    dp.type = result.type;
+    dp.columns = columns;
+    dp.rows = rows;
+    dp.rowCount = count;
+    dp.truncated = !!result.truncated;
+    dp.fileRef = result.fileRef || null;
+    dp.errorMessage = result.message || '';
+
+    if (result.type === 'error' || (columns.length === 0 && rows.length === 0)) {
+      dp.viewMode = 'table';
+      return;
+    }
+
+    var xCol = guessXCol(columns, rows);
+    var numericYs = columns.filter(function (c, i) { return c !== xCol && isNumericCol(rows, i); });
+    dp.xCol = xCol;
+    dp.yCols = numericYs.length > 0 ? numericYs : (columns.length > 1 ? [columns[1]] : []);
+    dp.viewMode = numericYs.length > 0 ? 'chart' : 'table';
+    dp.chartType = 'bar';
+  }
+
+  function clearDataPane() {
+    var dp = store.dataPane;
+    dp.visible = false;
+    dp.sql = '';
+    dp.sqlType = 'select';
+    dp.type = null;
+    dp.columns = [];
+    dp.rows = [];
+    dp.rowCount = 0;
+    dp.truncated = false;
+    dp.fileRef = null;
+    dp.errorMessage = '';
+    dp.viewMode = 'table';
+    dp.chartType = 'bar';
+    dp.xCol = '';
+    dp.yCols = [];
+  }
+
+  // ── Table explorer ────────────────────────────────────────────────────────────
+
+  var TABLE_ACTIONS = [
+    { id: 'filter', label: 'Query', tpl: function (t) { return 'Find rows in ' + t + ' where '; }, send: false },
+    { id: 'count',  label: 'Count', tpl: function (t) { return 'How many rows are in ' + t + '?'; }, send: true }
+  ];
+
+  function loadTableList() {
+    fetch(apiUrl('/api/tables'))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var errors = data.datasource_errors || [];
+        errors.forEach(function (ds) { store.dsStatusCache[ds.id] = false; });
+        (data.tables || []).forEach(function (tbl) {
+          if (store.dsStatusCache[tbl.datasource] === undefined) store.dsStatusCache[tbl.datasource] = true;
+        });
+        store.tableList = data.tables || [];
+        store.dsErrors = errors;
+      })
+      .catch(function () {});
+  }
+
+  var dsHeartbeatInterval = null;
+
+  function startDsHeartbeat() {
+    if (dsHeartbeatInterval) return;
+    dsHeartbeatInterval = setInterval(function () {
+      fetch(apiUrl('/api/datasources/status'))
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+          var changed = false;
+          (data.datasources || []).forEach(function (ds) {
+            var prev = store.dsStatusCache[ds.id];
+            if (prev !== undefined && prev !== ds.available) changed = true;
+            store.dsStatusCache[ds.id] = ds.available;
+          });
+          if (changed) loadTableList();
+        })
+        .catch(function () {});
+    }, 20000);
+  }
+
+  function stopDsHeartbeat() {
+    if (dsHeartbeatInterval) { clearInterval(dsHeartbeatInterval); dsHeartbeatInterval = null; }
+  }
+
+  function insertTemplate(text, autoSend) {
+    store.inputText = text;
+    if (autoSend) sendMessage();
+  }
+
+  // ── Admin ─────────────────────────────────────────────────────────────────────
+
+  function loadAdminUsers() {
+    return fetch(apiUrl('/admin/users'))
+      .then(function (r) { return r.json(); })
+      .then(function (data) { return data.users || []; })
+      .catch(function () { return []; });
+  }
+
+  function setUserCanWrite(id, canWrite) {
+    fetch(apiUrl('/admin/users/write'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, can_write: canWrite })
+    }).catch(function () {});
+  }
+
+  function addUser(username, password, role, canWrite) {
+    return fetch(apiUrl('/admin/users'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: username, password: password, role: role, can_write: canWrite })
+    }).then(function (r) { return r.json(); });
+  }
+
+  function deleteAdminUser(id) {
+    return fetch(apiUrl('/admin/users/delete'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id })
+    }).then(function (r) { return r.json(); });
+  }
+
+  function apiFileUrl(session, fileRef) {
+    return apiUrl('/api/file') + '&session=' + encodeURIComponent(session) + '&name=' + encodeURIComponent(fileRef);
+  }
+
+  // ── Export ────────────────────────────────────────────────────────────────────
+
+  window.AppStore = {
+    store: store,
+    TABLE_ACTIONS: TABLE_ACTIONS,
+    checkAuth: checkAuth,
+    login: login,
+    logout: logout,
+    loadSessions: loadSessions,
+    openSession: openSession,
+    deleteSession: deleteSession,
+    newChat: newChat,
+    sendMessage: sendMessage,
+    cancelTurn: cancelTurn,
+    loadTableList: loadTableList,
+    startDsHeartbeat: startDsHeartbeat,
+    stopDsHeartbeat: stopDsHeartbeat,
+    insertTemplate: insertTemplate,
+    loadAdminUsers: loadAdminUsers,
+    setUserCanWrite: setUserCanWrite,
+    addUser: addUser,
+    deleteAdminUser: deleteAdminUser,
+    clearDataPane: clearDataPane,
+    apiFileUrl: apiFileUrl,
+  };
+})();
