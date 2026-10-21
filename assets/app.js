@@ -557,7 +557,7 @@ function parseSqlResult(output) {
     if (line.startsWith('{')) {
       try {
         var obj = JSON.parse(line);
-        if (obj.type === 'table' || obj.type === 'chart' || obj.type === 'error') return obj;
+        if (obj.type === 'table' || obj.type === 'error') return obj;
       } catch(e) {}
     }
   }
@@ -730,17 +730,26 @@ function renderDataPane(result) {
     return;
   }
 
-  // Determine initial view and chart settings
-  var isChartHint = result.type === 'chart';
-  var viewMode  = isChartHint ? 'chart' : 'table';
-  var chartType = result.chartType || 'bar';
-  var xCol      = result.xCol || guessXCol(columns, rows);
-  var yCols     = (result.yCols && result.yCols.length) ? result.yCols.slice() : guessYCols(columns, rows, xCol);
+  // Auto-detect chart vs table: default to chart when numeric Y columns exist
+  var xCol      = guessXCol(columns, rows);
+  var numericYs = columns.filter(function(c, i) { return c !== xCol && isNumericCol(rows, i); });
+  var viewMode  = numericYs.length > 0 ? 'chart' : 'table';
+  var chartType = 'bar';
+  var yCols     = numericYs.length > 0 ? numericYs : (columns.length > 1 ? [columns[1]] : []);
 
-  // Meta
-  dataContent.appendChild(el('div', 'data-meta',
-    count + ' row' + (count === 1 ? '' : 's') +
-    (columns.length ? ' · ' + columns.length + ' col' + (columns.length === 1 ? '' : 's') : '')));
+  // Meta row — show truncation notice when result was capped at 100
+  var metaText = (result.truncated ? ('Showing 100 of ' + count) : count) +
+    ' row' + (count === 1 ? '' : 's') +
+    (columns.length ? ' · ' + columns.length + ' col' + (columns.length === 1 ? '' : 's') : '');
+  dataContent.appendChild(el('div', 'data-meta', metaText));
+
+  // Download link when full result was persisted to CSV
+  if (result.fileRef && currentSession) {
+    var a = el('a', 'data-download-btn', 'Download CSV (' + count + ' rows)');
+    a.href = apiUrl('/api/file') + '&session=' + encodeURIComponent(currentSession) + '&name=' + encodeURIComponent(result.fileRef);
+    a.download = result.fileRef;
+    dataContent.appendChild(a);
+  }
 
   // ── Controls ─────────────────────────────────────────────────────────────
   var controls = el('div', 'data-controls');

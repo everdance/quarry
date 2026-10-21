@@ -23,7 +23,7 @@ def runTask(): Unit receives IO.stdout, sql =
     ORDER BY category, name
   """
   val result = sql.query(stmt)
-  sql.printResult(result, stmt)
+  sql.exportResult(result, stmt)
 
   match result
   case SqlOk(_, _, n) => println n.toString + " products"
@@ -50,7 +50,7 @@ def runTask(): Unit receives IO.stdout, sql =
     ORDER BY total_stock DESC
   """
   val result = sql.query(stmt)
-  sql.printResult(result, stmt)
+  sql.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " categories"
   case SqlErr(msg)    => println msg
@@ -77,7 +77,7 @@ def runTask(): Unit receives IO.stdout, sql =
     ORDER BY o.created_at DESC
   """
   val result = sql.query(stmt)
-  sql.printResult(result, stmt)
+  sql.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " pending orders"
   case SqlErr(msg)    => println msg
@@ -98,7 +98,7 @@ def runTask(): Unit receives IO.stdout, sql =
     ORDER BY stock ASC
   """
   val result = sql.query(stmt)
-  sql.printResult(result, stmt)
+  sql.exportResult(result, stmt)
   match result
   case SqlOk(_, rows, n) =>
     println n.toString + " products below threshold (" + threshold.toString + ")"
@@ -119,7 +119,7 @@ def runTask(): Unit receives IO.stdout, sql =
     WHERE sku = 'AUD-001'
   """
   val result = sql.mutate(stmt)
-  sql.printResult(result, stmt)
+  sql.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println "Updated " + n.toString + " row(s)"
   case SqlErr(msg)    => println "Error: " + msg
@@ -136,7 +136,7 @@ def runTask(): Unit receives IO.stdout, sql =
   println sql.tableSchema("orders")
 ```
 
-## Revenue by category (bar chart, multi-series)
+## Revenue by category (aggregation — UI auto-renders as chart)
 
 ```Jo
 namespace sandbox.guest
@@ -154,13 +154,13 @@ def runTask(): Unit receives IO.stdout, sql =
     ORDER BY revenue DESC
   """
   val result = sql.query(stmt)
-  sql.printChart(result, "bar", "category", ["revenue", "orders"], stmt)
+  sql.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " categories"
   case SqlErr(msg)    => println msg
 ```
 
-## Order status breakdown (pie chart)
+## Order status breakdown (aggregation — UI auto-renders as chart)
 
 ```Jo
 namespace sandbox.guest
@@ -174,7 +174,7 @@ def runTask(): Unit receives IO.stdout, sql =
     ORDER BY count DESC
   """
   val result = sql.query(stmt)
-  sql.printChart(result, "pie", "status", ["count"], stmt)
+  sql.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " status groups"
   case SqlErr(msg)    => println msg
@@ -200,7 +200,7 @@ def runTask(): Unit receives IO.stdout, sql =
     ORDER BY revenue DESC
   """
   val result = sql.query(stmt)
-  sql.printResult(result, stmt)
+  sql.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " products"
   case SqlErr(msg)    => println msg

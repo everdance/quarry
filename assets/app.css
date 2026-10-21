@@ -330,6 +330,14 @@ body.collapsed .opener { display: grid; }
 }
 
 /* ── Data pane: view controls & chart ────────────────────────────────────── */
+.data-download-btn {
+  display: inline-block; margin-bottom: 10px;
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--bg); color: var(--muted); font-size: 12px; text-decoration: none;
+  transition: border-color .12s, color .12s;
+}
+.data-download-btn:hover { border-color: var(--accent); color: var(--accent); }
+
 .data-controls {
   display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;
 }
