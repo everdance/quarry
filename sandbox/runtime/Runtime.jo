@@ -7,8 +7,9 @@
   ! Privilege data is passed from the server via a single environment variable:
   !   HARPE_DATASOURCES   JSON array of datasource descriptors, each with:
   !                         id        — datasource identifier (key in dbs map)
-  !                         dsn       — canonical DSN (sqlite:/// or postgresql://)
-  !                         schema    — PostgreSQL schema (empty for SQLite)
+  !                         kind      — driver type: "sqlite", "postgres", or "mysql"
+  !                         dsn       — canonical DSN
+  !                         schema    — schema/database name (empty for SQLite)
   !                         tables    — comma-separated list of all accessible tables
   !                         can_write — true if the user may INSERT/UPDATE
   !
@@ -49,17 +50,17 @@ private def run(): Unit receives stdout =
   var capsMap: Map[String, SqlCap] = Map()
   for item in py.iter(dsArr) do
     val id       = item["id"].asString
+    val kind     = item["kind"].asString
     val dsn      = item["dsn"].asString
     val schema   = item["schema"].asString
     val tables   = item["tables"].asString.split(",").map(t => t.trim).select(t => t != "")
     val canWrite = item["can_write"].asBool
     val driver: Driver =
-      if dsn.startsWith("sqlite:///") then
-        new SqliteDriver(dsn.split("///")[1])
-      else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
-        new PostgresDriver(dsn, schema)
-      else
-        abort("sandbox: unsupported DSN scheme for datasource '" + id + "': " + dsn)
+      match kind
+      case "sqlite"   => new SqliteDriver(dsn.split("///")[1])
+      case "postgres" => new PostgresDriver(dsn, schema)
+      case "mysql"    => new MySqlDriver(dsn, schema)
+      case _          => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
     val cap: SqlCap = new SqlCapImpl(driver, tables, canWrite)
     capsMap = capsMap ++ Map(id ~ cap)
 
@@ -196,6 +197,10 @@ section Cap
   //[ Construct a SqlCap backed by a PostgreSQL connection. //]
   def postgres(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
     new SqlCapImpl(new PostgresDriver(dsn, schema), tables, canWrite)
+
+  //[ Construct a SqlCap backed by a MySQL connection. //]
+  def mysql(dsn: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new MySqlDriver(dsn, database), tables, canWrite)
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────

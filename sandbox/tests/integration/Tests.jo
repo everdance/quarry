@@ -5,8 +5,10 @@
   !   jo test-sandbox-integration
   !   jo run --spec sandbox/jo.toml sandbox-integration -- SqlCap
   !   jo run --spec sandbox/jo.toml sandbox-integration -- SqlCap/PostgreSQL
+  !   jo run --spec sandbox/jo.toml sandbox-integration -- SqlCap/MySQL
   !
   ! PostgreSQL tests require _DA_TEST_PG_DSN to be set.
+  ! MySQL tests require _DA_TEST_MY_DSN and _DA_TEST_MY_DATABASE to be set.
 //]
 
 namespace sandbox.tests.integration

@@ -16,3 +16,6 @@ pyyaml>=6.0.3
 
 # PostgreSQL driver (optional — only needed when DB_DSN=postgresql://)
 psycopg2-binary>=2.9
+
+# MySQL driver (optional — only needed when kind: mysql in config.yml)
+mysql-connector-python>=8.0

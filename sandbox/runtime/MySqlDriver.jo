@@ -1,0 +1,80 @@
+//[ MySqlDriver.jo
+  !
+  ! MySQL implementation of Driver via mysql-connector-python.
+  ! Constructed with the full mysql:// DSN and the target database name
+  ! (schema field in HARPE_DATASOURCES — MySQL treats schema and database
+  ! as synonyms, so "schema" here is the MySQL database to USE).
+  !
+  ! Opens a fresh connection per operation and closes it immediately after,
+  ! keeping the privilege boundary tight within the sandbox.
+  !
+  ! fetchSchema() uses SHOW CREATE TABLE, which returns the exact DDL MySQL
+  ! uses internally, including ENGINE and CHARSET annotations — more useful
+  ! context for the LLM than a reconstructed description.
+  !
+  ! executeSql() executes verbatim LLM-generated SQL (already validated by
+  ! SqlGuard). No placeholder translation is needed since the sandbox never
+  ! passes parameterised SQL to this layer.
+//]
+
+namespace sandbox.runtime
+
+import sandbox.api.*
+
+class MySqlDriver(dsn: String, schema: String)
+  view Driver
+
+  def fetchSchema(table: String): String =
+    val conn   = connect()
+    val cur    = conn.cursor()
+    val quoted = "`" + table.replace("`", "``") + "`"
+    match py.try(cur.execute("SHOW CREATE TABLE " + quoted))
+    case Err(_) =>
+      conn.close()
+      ""
+    case Ok(_) =>
+      val row = cur.fetchone()
+      conn.close()
+      row[1].asString
+
+  def executeSql(sql: String, isDml: Bool): SqlResult =
+    val conn = connect()
+    val cur  = conn.cursor()
+    cur.execute(sql)
+
+    if isDml then
+      conn.commit()
+      val count = cur.rowcount.asInt
+      conn.close()
+      SqlOk([], [], count)
+    else
+      var cols: List[String] = []
+      var rows: List[List[SqlValue]] = []
+      val desc = cur.description
+      for colDesc in py.iter(desc) do
+        cols = cols + colDesc[0].asString
+      for rawRow in py.iter(cur.fetchall()) do
+        var cells: List[SqlValue] = []
+        for i in 0 to (cols.size - 1) do
+          cells = cells + toSqlValue(rawRow[i])
+        rows = rows + cells
+      conn.close()
+      SqlOk(cols, rows, rows.size)
+
+  // ── private ─────────────────────────────────────────────────────────────────
+
+  private def connect(): py.Dynamic =
+    val mysql    = py.module("mysql.connector")
+    val urlparse = py.module("urllib.parse")
+    val builtins = py.module("builtins")
+    val u        = urlparse.urlparse(dsn)
+    val host     = builtins.str(u.hostname).asString
+    val user     = builtins.str(u.username).asString
+    val pwd      = builtins.str(u.password).asString
+    val db       = if schema != "" then schema
+                   else u.path.asString.split("/")[1]
+    match py.try(mysql.connect(host=host, user=user, password=pwd, database=db))
+    case Err(e)   => abort("MySqlDriver: cannot connect: " + e.message)
+    case Ok(conn) => conn
+
+end

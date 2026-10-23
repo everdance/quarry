@@ -24,3 +24,10 @@ datasources:
     name: My PostgreSQL
     dsn: ${POSTGRES_DB_DSN}
     schema: ${POSTGRES_SCHEMA:public}
+
+# Uncomment to add a MySQL datasource:
+#  - id: mysql
+#    kind: mysql
+#    name: My MySQL
+#    dsn: ${MYSQL_DB_DSN}
+#    schema: ${MYSQL_DATABASE}

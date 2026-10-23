@@ -25,6 +25,8 @@ def dbAdapterSuite(): Unit receives thisSuite =
       sqliteSuite()
     suite: "PostgreSQL", () =>
       pgSuite()
+    suite: "MySQL", () =>
+      mysqlSuite()
 
 // ── SQLite ────────────────────────────────────────────────────────────────────
 
@@ -48,7 +50,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       val adapter ~ path = openTempSqlite()
       val result = adapter.tables()
       adapter.close()
-      checkEquals("empty", result.join(","), "")
+      checkEquals("empty", result, [])
       cleanup(path)
 
   suite: "query()", () =>
@@ -59,7 +61,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       val _ = adapter.exec("INSERT INTO items VALUES (2, 'banana')", py.list())
       val result = adapter.query("SELECT id, name FROM items ORDER BY id", py.list())
       adapter.close()
-      checkEquals("columns", result.columns.join(","), "id,name")
+      checkEquals("columns", result.columns, ["id", "name"])
       checkEquals("row count", py.len(result.rows), 2)
       cleanup(path)
 
@@ -147,7 +149,7 @@ private def pgSuite(): Unit receives thisSuite =
         val adapter = openPg(pgDsn, pgSchema)
         val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
         adapter.close()
-        checkEquals("columns", result.columns.join(","), "id,name")
+        checkEquals("columns", result.columns, ["id", "name"])
         check("one row", py.len(result.rows) == 1)
 
     suite: "exec()", () =>
@@ -162,6 +164,110 @@ private def pgSuite(): Unit receives thisSuite =
         adapter.close()
         checkEquals("one row", count, 1)
 
+// ── MySQL ─────────────────────────────────────────────────────────────────────
+
+private def mysqlSuite(): Unit receives thisSuite =
+  val myDsn = os.getenv("_DA_TEST_MY_DSN", "")
+  val myDb  = os.getenv("_DA_TEST_MY_DATABASE", "")
+
+  if myDsn == "" then
+    test: "skipped — set _DA_TEST_MY_DSN to run MySQL tests", () => pass
+  else
+    val tbl = "_da_test_" + py.module("uuid").uuid4().hex.asString
+
+    suite: "tables()", () =>
+      thisSuite.beforeSuite = () =>
+        val adapter = openMysql(myDsn, myDb)
+        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name VARCHAR(255));")
+        adapter.close()
+
+      test: "includes the test table", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val result  = adapter.tables()
+        adapter.close()
+        check("test table present", result.contains(tbl))
+
+      test: "excludes _sa_* tables", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val result  = adapter.tables()
+        adapter.close()
+        check("no _sa_ leakage", result.select(t => t.startsWith("_sa_")).isEmpty)
+
+    suite: "query()", () =>
+      thisSuite.beforeSuite = () =>
+        val adapter = openMysql(myDsn, myDb)
+        adapter.script(
+          "CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT, name VARCHAR(255));" +
+          "INSERT INTO " + tbl + "_q VALUES (1, 'apple');")
+        adapter.close()
+
+      test: "returns columns and rows", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        adapter.close()
+        checkEquals("columns", result.columns, ["id", "name"])
+        check("one row", py.len(result.rows) == 1)
+
+      test: "returns empty rows for a SELECT with no matches", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val result  = adapter.query("SELECT * FROM " + tbl + "_q WHERE id = -1", py.list())
+        adapter.close()
+        checkEquals("no rows", py.len(result.rows), 0)
+
+    suite: "exec()", () =>
+      thisSuite.beforeSuite = () =>
+        val adapter = openMysql(myDsn, myDb)
+        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT);")
+        adapter.close()
+
+      test: "INSERT returns 1 affected row", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list())
+        adapter.close()
+        checkEquals("one row", count, 1)
+
+      test: "UPDATE returns the count of affected rows", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val _ = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (10)", py.list())
+        val _ = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (20)", py.list())
+        val count = adapter.exec("UPDATE " + tbl + "_e SET x = 99 WHERE x IN (10, 20)", py.list())
+        adapter.close()
+        checkEquals("two rows affected", count, 2)
+
+    suite: "tableColumns()", () =>
+      thisSuite.beforeSuite = () =>
+        val adapter = openMysql(myDsn, myDb)
+        adapter.script(
+          "CREATE TABLE IF NOT EXISTS " + tbl + "_c " +
+          "(id INT NOT NULL, name VARCHAR(255), PRIMARY KEY (id));")
+        adapter.close()
+
+      test: "returns column info for an existing table", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val cols    = adapter.tableColumns(tbl + "_c")
+        adapter.close()
+        checkEquals("two columns", py.len(cols), 2)
+
+      test: "marks nullable columns correctly", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val cols    = adapter.tableColumns(tbl + "_c")
+        adapter.close()
+        check("id is not nullable", !cols[0]["nullable"].asBool)
+        check("name is nullable",    cols[1]["nullable"].asBool)
+
+      test: "marks primary key columns correctly", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val cols    = adapter.tableColumns(tbl + "_c")
+        adapter.close()
+        check("id is pk",        cols[0]["pk"].asBool)
+        check("name is not pk", !cols[1]["pk"].asBool)
+
+      test: "returns empty list for a missing table", () =>
+        val adapter = openMysql(myDsn, myDb)
+        val cols    = adapter.tableColumns("no_such_table")
+        adapter.close()
+        checkEquals("empty", py.len(cols), 0)
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 private def openTempSqlite(): SqliteAdapter ~ String =
@@ -173,6 +279,10 @@ private def openTempSqlite(): SqliteAdapter ~ String =
 
 private def openPg(dsn: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="postgres", dsn=dsn, schema=schema)
+  DB.open(ds)
+
+private def openMysql(dsn: String, database: String): DbAdapter =
+  val ds = new DataSource(id="test", name="test", kind="mysql", dsn=dsn, schema=database)
   DB.open(ds)
 
 private def cleanup(path: String): Unit =

@@ -5,7 +5,7 @@ An LLM-powered SQL admin tool built on the [Harpe](https://harpe.dev) / [Jo](htt
 ## Features
 
 - **Natural-language SQL** — ask questions in plain English; the agent writes and runs the SQL
-- **Multi-database** — connect multiple SQLite or PostgreSQL sources; the agent receives a separate `SqlCap` per datasource and can query across all of them in one session
+- **Multi-database** — connect multiple SQLite, PostgreSQL, or MySQL sources; the agent receives a separate `SqlCap` per datasource and can query across all of them in one session
 - **Capability-based sandbox** — LLM-generated code is compiled against a narrow `SqlCap` interface; it cannot import database drivers, touch the filesystem, or bypass privilege checks
 - **Two-layer SQL enforcement** — compile-time (harpe) + runtime AST validation via [sqlglot](https://github.com/tobymao/sqlglot); DDL and cross-table access are blocked before execution
 - **Per-user privilege control** — admin panel to manage users and assign read/write access
@@ -68,6 +68,7 @@ PROD_DB_DSN=postgresql://user:pass@host:5432/db
 sqlite:///data/local.db               # relative to project root
 sqlite:////abs/path/to/db.sqlite      # absolute path
 postgresql://user:pass@host:5432/db
+mysql://user:pass@host:3306/dbname
 ```
 
 ## Local development
@@ -95,6 +96,7 @@ src/
   DbConfig.jo     factory: open(dsn) dispatches to the right adapter
   SqliteDb.jo     SQLite DbAdapter implementation
   PostgresDb.jo   PostgreSQL DbAdapter implementation
+  MysqlDb.jo      MySQL DbAdapter implementation
 
 sandbox/
   API.jo          SqlValue, SqlResult, SqlCap interface, runTask entry point
@@ -102,6 +104,7 @@ sandbox/
   Driver.jo       internal driver interface (fetchSchema, executeSql)
   SqliteDriver.jo SQLite sandbox driver
   PostgresDriver.jo PostgreSQL sandbox driver
+  MysqlDriver.jo  MySQL sandbox driver
   Task.jo         default guest program (replaced each turn by the LLM)
 
 assets/
@@ -125,10 +128,11 @@ The `_sa_` prefix is reserved for app-owned tables (`_sa_users`, `_sa_audit_log`
 
 ## Requirements
 
-- Python 3.11+
-- Jo 0.13 + Harpe 0.9
+- Python 3.12+ (3.12 required for `sqlite3.connect(autocommit=True)`)
+- Jo 0.14 + Harpe
 - `pip install -r requirements.txt`
 - For PostgreSQL: `psycopg2-binary` (included in requirements)
+- For MySQL: `mysql-connector-python` (included in requirements)
 
 ## License
 
