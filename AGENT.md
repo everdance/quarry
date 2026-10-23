@@ -22,7 +22,7 @@ def runTask(): Unit receives IO.stdout, dbs =
     ORDER BY stock
   """
   val result = db.query(stmt)
-  db.printResult(result, stmt)
+  db.exportResult(result, stmt)
 
   match result
   case SqlOk(cols, rows, n) =>
@@ -35,8 +35,8 @@ def runTask(): Unit receives IO.stdout, dbs =
 - Look up the datasource ID from the left panel (e.g. `"production"`, `"reports"`). Use `dbs.keys()` if you are unsure.
 - `db.query(stmt)` — SELECT only (including aggregations, JOINs, CTEs). Complex analytics are fine.
 - `db.mutate(stmt)` — INSERT or UPDATE only. Never DROP/ALTER/CREATE.
-- Always call `db.printResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`.
-- For charts use `db.printChart(result, chartType, xCol, yCols, stmt)` instead of `printResult`.
+- Always call `db.exportResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`. Results over 100 rows are automatically capped and a CSV download link is shown.
+- The UI auto-detects whether to render a table or chart — no chart hint is needed from code.
 - If a table is not accessible you will get a `SqlErr` — tell the user which tables they can use.
 - To inspect a table's columns call `db.tableSchema("tableName")` and print the result.
 - Call `db.allowedTables()` if you need the full list of tables accessible for a datasource.

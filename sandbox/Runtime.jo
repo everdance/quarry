@@ -91,48 +91,66 @@ private class SqlCapImpl(
     if !canWrite then SqlErr("Write access denied: you do not have write privileges")
     else runSql(sql, true)
 
-  def printResult(result: SqlResult, stmt: String): Unit =
+  def exportResult(result: SqlResult, stmt: String): Unit =
     val json = py.module("json")
     match result
     case SqlOk(columns, rows, rowCount) =>
+      val truncated = rows.length > 100
+      var displayRows = rows
+      if truncated then
+        var cnt = 0
+        var acc: List[List[SqlValue]] = []
+        for row in rows do
+          if cnt < 100 then acc = acc + row
+          cnt = cnt + 1
+        displayRows = acc
       val colArr = py.list()
       for c in columns do colArr.append(c)
-      val rowArr = buildRowArr(rows)
+      val rowArr = buildRowArr(displayRows)
       val obj = py.dict(
         "type"     ~ "table",
         "sql"      ~ stmt,
         "columns"  ~ colArr,
         "rows"     ~ rowArr,
         "rowCount" ~ rowCount)
+      if truncated then
+        val fileRef = autoExportCsv(columns, rows, stmt)
+        if fileRef != "" then
+          obj.set("truncated", true)
+          obj.set("totalRows", rowCount)
+          obj.set("fileRef", fileRef)
       println json.dumps(obj).asString
     case SqlErr(message) =>
       val obj = py.dict("type" ~ "error", "sql" ~ stmt, "message" ~ message)
-      println json.dumps(obj).asString
-
-  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String], stmt: String): Unit =
-    val json = py.module("json")
-    match result
-    case SqlErr(message) =>
-      val obj = py.dict("type" ~ "error", "sql" ~ stmt, "message" ~ message)
-      println json.dumps(obj).asString
-    case SqlOk(columns, rows, rowCount) =>
-      val colArr = py.list()
-      for c in columns do colArr.append(c)
-      val rowArr = buildRowArr(rows)
-      val yColsArr = py.list()
-      for y in yCols do yColsArr.append(y)
-      val obj = py.dict(
-        "type"      ~ "chart",
-        "sql"       ~ stmt,
-        "chartType" ~ chartType,
-        "xCol"      ~ xCol,
-        "yCols"     ~ yColsArr,
-        "columns"   ~ colArr,
-        "rows"      ~ rowArr,
-        "rowCount"  ~ rowCount)
       println json.dumps(obj).asString
 
   // ── private ────────────────────────────────────────────────────────────────
+
+  //[ Write columns + rows to a CSV file at path. //]
+  private def writeCsv(columns: List[String], rows: List[List[SqlValue]], path: String): Unit =
+    val f      = py.module("builtins").open(path, "w")
+    val writer = py.module("csv").writer(f)
+    val header = py.list()
+    for c in columns do header.append(c)
+    writer.writerow(header)
+    for row in rows do
+      val pyRow = py.list()
+      for cell in row do pyRow.append(sqlValueToPy(cell))
+      writer.writerow(pyRow)
+    f.close()
+
+  //[ If HARPE_DATA_DIR is set, write rows to a CSV keyed by a hash of stmt.
+    ! Returns the filename on success, or "" if the data dir is unavailable.
+  //]
+  private def autoExportCsv(columns: List[String], rows: List[List[SqlValue]], stmt: String): String =
+    val dataDir = os.getenv("HARPE_DATA_DIR", "")
+    if dataDir == "" then ""
+    else
+      val h    = py.module("hashlib").md5(py.dynamic(stmt).encode("utf-8")).hexdigest().asString
+      val name = "query_" + h.substring(0, 8) + ".csv"
+      match py.try(writeCsv(columns, rows, os.path.join(dataDir, name)))
+      case Err(_) => ""
+      case Ok(_)  => name
 
   //[ Convert List[List[SqlValue]] to a nested Python list of native Python values
     ! so that json.dumps serializes each cell with the correct JSON type.

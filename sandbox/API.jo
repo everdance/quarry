@@ -60,27 +60,21 @@ interface SqlCap
 
   //[ Print a SqlResult as a structured JSON line for the data pane.
     !
-    ! Always call this after query/mutate so results appear in the UI.
-    ! Pass the same SQL string you gave to query() or mutate() so the UI
-    ! can display it in the SQL inspector.
+    ! Always call this after every query or mutate so results appear in the UI.
+    ! Pass the same SQL string you gave to query() or mutate() — it is embedded
+    ! in the JSON so the UI can display it in the SQL inspector.
+    !
+    ! Results are capped at 100 rows for display. When a result exceeds 100 rows
+    ! the full dataset is automatically saved to a CSV file in the session data
+    ! directory and a download link appears in the UI.
+    !
+    ! The UI auto-detects whether to default to chart or table view based on the
+    ! column types — no hint from the program is needed.
     !
     ! Prints: {"type":"table","sql":"...","columns":[...],"rows":[[...],...],"rowCount":N}
     ! or:     {"type":"error","sql":"...","message":"..."}
   //]
-  def printResult(result: SqlResult, stmt: String): Unit receives stdout
-
-  //[ Print a SqlResult as a chart in the data pane.
-    !
-    ! chartType — "bar" | "line" | "pie"
-    ! xCol      — column name to use as labels / x-axis
-    ! yCols     — one or more column names to plot as data series
-    ! stmt      — the SQL string passed to query() (shown in the SQL inspector)
-    !
-    ! Use instead of printResult when the data is naturally visual.
-    ! The user can still toggle to the table view in the UI.
-    ! Falls back to an error panel if result is SqlErr.
-  //]
-  def printChart(result: SqlResult, chartType: String, xCol: String, yCols: List[String], stmt: String): Unit receives stdout
+  def exportResult(result: SqlResult, stmt: String): Unit receives stdout
 end
 
 //[ The scoped database capabilities for this session, keyed by datasource ID.

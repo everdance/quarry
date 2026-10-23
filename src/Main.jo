@@ -29,18 +29,17 @@ private def serve(): Unit receives stdout, appHome =
     sys.exit(1)
 
   val config = Config.load(appHome)
-  val pyOs   = py.module("os")
 
   // Propagate model and API key to env so Model.default() picks them up.
   if config.model != "" then
-    pyOs.environ.__setitem__("MODEL", config.model)
+    os.environ.set("MODEL", config.model)
   if config.apiKey != "" then
     val keyVar =
       if config.provider == "anthropic"   then "ANTHROPIC_API_KEY"
       else if config.provider == "openai" then "OPENAI_API_KEY"
       else if config.provider == "openrouter" then "OPENROUTER_API_KEY"
       else abort("Config: unknown provider '" + config.provider + "'. Expected: anthropic, openai, or openrouter")
-    pyOs.environ.__setitem__(keyVar, config.apiKey)
+    os.environ.set(keyVar, config.apiKey)
 
   // Open admin DB (always local SQLite), bootstrap on first run.
   val adminDsn = DB.admin(appHome)

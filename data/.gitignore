@@ -1,2 +1,0 @@
-# Ignore generated database files, keep seed.sql tracked
-*.db

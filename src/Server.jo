@@ -117,8 +117,7 @@ section SendFileTool
 class ChatServer(brain: Model, name: String, home: String, adminDb: String, config: AppConfig)
   private val registry       = py.dict()
   private val registryLock   = threading.Lock()
-  private val dsStatus       = py.dict()
-  private val dsStatusLock   = threading.Lock()
+  private val sourceStatus  = py.dict()
   private val admin = new AdminApi(adminDb)
   private val auth  = new Auth(adminDb)
   private val runTool: RunCodeTool =
@@ -133,10 +132,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/")                              => page()
     case Request.Get(path) if path.startsWith("/c/")  => page()
     case Request.Get("/login")                         => page()
-    case Request.Get("/app.css")                       => staticAsset("app.css")
-    case Request.Get("/app.js")                        => staticAsset("app.js")
-    case Request.Get("/chart.umd.min.js")              => staticAsset("chart.umd.min.js")
-    case Request.Get("/markdown-it.min.js")            => staticAsset("markdown-it.min.js")
+    case Request.Get(path) if path.startsWith("/assets/") => staticAsset(path)
 
     // Auth endpoints — no token required
     case Request.Get("/api/auth")                      => handleAuth()
@@ -145,24 +141,24 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
     // Admin endpoints — require role = 'admin'
     case Request.Get("/admin/users")                   => withAdmin(u => admin.listUsers())
-    case Request.Post("/admin/users")                  => withAdminPost(u => admin.createUser())
-    case Request.Post("/admin/users/delete")           => withAdminPost(u => admin.deleteUser())
-    case Request.Post("/admin/users/write")            => withAdminPost(u => admin.setCanWrite())
+    case Request.Post("/admin/users")                  => withAdmin(u => admin.createUser())
+    case Request.Post("/admin/users/delete")           => withAdmin(u => admin.deleteUser())
+    case Request.Post("/admin/users/write")            => withAdmin(u => admin.setCanWrite())
 
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                      => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
     case Request.Get("/api/tables")                    => withAuth(u => handleTablesInfo(u))
-    case Request.Get("/api/datasources/status")        => withAuth(u => handleDsStatus())
-    case Request.Get("/api/sessions")                  => withAuth(u => handleSessions())
-    case Request.Get("/api/history")                   => withAuth(u => handleHistory())
+    case Request.Get("/api/datasources/status")        => withAuth(u => handlesourceStatus())
+    case Request.Get("/api/sessions")                  => withAuth(u => handleSessions(u))
+    case Request.Get("/api/history")                   => withAuth(u => handleHistory(u))
     case Request.Get("/api/subscribe")                 => withAuth(u => handleSubscribe())
     case Request.Get("/api/file")                      => withAuth(u => handleFile())
 
-    case Request.Post("/api/message")                  => withAuthPost(u => handleMessage(u))
-    case Request.Post("/api/stop")                     => withAuthPost(u => handleStop())
-    case Request.Post("/api/approval")                 => withAuthPost(u => handleApproval())
+    case Request.Post("/api/message")                  => withAuth(u => handleMessage(u))
+    case Request.Post("/api/stop")                     => withAuth(u => handleStop())
+    case Request.Post("/api/approval")                 => withAuth(u => handleApproval())
 
-    case Request.Delete("/api/session")                => withAuth(u => handleDeleteSession())
+    case Request.Delete("/api/session")                => withAuth(u => handleDeleteSession(u))
 
     case _ => Response.notFound()
 
@@ -179,74 +175,43 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) => handler(user)
 
-  //[ Wrap a POST handler: validate token from query param. //]
-  private def withAuthPost(handler: UserAuth => Response): Response receives request, appHome =
-    val token = tokenFromQuery()
-    match auth.verify(token)
-    case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
-    case Some(user) => handler(user)
-
   //[ Wrap a GET handler: require role = 'admin'. //]
   private def withAdmin(handler: UserAuth => Response): Response receives request, appHome =
-    val token = tokenFromQuery()
-    match auth.verify(token)
-    case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
-    case Some(user) =>
-      if user.role != "admin" then
-        Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"admin access required\"}")
-      else handler(user)
+    withAuth:
+      user =>
+        if user.role != "admin" then
+          Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"admin access required\"}")
+        else handler(user)
 
-  //[ Wrap a POST handler: require role = 'admin'. //]
-  private def withAdminPost(handler: UserAuth => Response): Response receives request, appHome =
-    val token = tokenFromQuery()
-    match auth.verify(token)
-    case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
-    case Some(user) =>
-      if user.role != "admin" then
-        Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"admin access required\"}")
-      else handler(user)
 
-  // ── auth routes ──────────────────────────────────────────────────────────
-
-  // ── datasource heartbeat ──────────────────────────────────────────────────
+  // ── data source heartbeat ──────────────────────────────────────────────────
 
   //[ Start a background daemon thread that pings each non-SQLite datasource
-    ! every 20 seconds and caches the result in dsStatus.
+    ! every 20 seconds and caches the result in sourceStatus.
   //]
   def startHeartbeat(): Unit =
-    Process.daemon(() => heartbeatLoop()).start()
+    Process.daemon(() => heartbeat()).start()
 
-  private def heartbeatLoop(): Unit =
+  private def heartbeat(): Unit =
     while true do
-      pingDatasources()
+      pingSources()
       py.module("time").sleep(3.0)
 
-  private def pingDatasources(): Unit =
+  private def pingSources(): Unit =
     for ds in config.datasources do
       val ok  = DB.ping(ds)
       val now = Clock.now()
-      dsStatusLock.acquire()
-      dsStatus.set(ds.id, py.dict:
+      sourceStatus.set(ds.id, py.dict:
         "id"           ~ ds.id
         "name"         ~ ds.name
         "available"    ~ ok
         "last_checked" ~ now)
-      dsStatusLock.release()
 
   //[ GET /api/datasources/status — cached liveness for each datasource. //]
-  private def handleDsStatus(): Response =
+  private def handlesourceStatus(): Response =
     val arr = py.list()
-    dsStatusLock.acquire()
-    for ds in config.datasources do
-      val entry =
-        if dsStatus.contains(ds.id) then dsStatus.get(ds.id).cast[py.Dict]
-        else py.dict:
-          "id"           ~ ds.id
-          "name"         ~ ds.name
-          "available"    ~ true
-          "last_checked" ~ 0.0
-      arr.append(entry)
-    dsStatusLock.release()
+    for k ~ v in sourceStatus do
+      arr.append(v)
     Response.json(py.dict("datasources" ~ arr))
 
   //[ GET /api/tables — all data tables across all datasources with structured column info.
@@ -321,15 +286,17 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def indexPath(): String receives appHome =
     os.path.join(appHome, "assets/index.html")
 
-  private val csp = "default-src 'self'; style-src 'self' 'unsafe-inline'"
+  private val csp = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'"
 
   private def page(): Response receives request, appHome =
     val headers = [Http.Header("Content-Security-Policy", csp)]
     Response.html(File.read(indexPath()), headers)
 
-  private def staticAsset(asset: String): Response receives request, appHome =
+  // path is the full request path, e.g. "/assets/components/App.js"
+  private def staticAsset(path: String): Response receives request, appHome =
     val assetsDir = os.path.join(appHome, "assets")
     val headers   = [Http.Header("Content-Security-Policy", csp)]
+    val asset     = path.replace("/assets/", "")
     Response.static(assetsDir, asset, headers)
 
   // ── message / turn ───────────────────────────────────────────────────────
@@ -343,21 +310,21 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     val body        = request.json().getOrElse(py.dict())
     val text        = body.get("text", "").asString
     val reqId       = body.get("session", "").asString
-    val requestedId = sanitizeName(reqId)
+    val sanitizedId = sanitizeName(reqId)
     val attachmentItems = body.get("attachments", py.list()).cast[py.List]
 
     val chunks = py.list()
     val sink: Sink = (obj: py.Dict) =>
       chunks.append(py.dynamic(json.dumps(obj) + "\n"))
 
-    if reqId != "" && requestedId != reqId then
+    if reqId != "" && sanitizedId != reqId then
       sink(py.dict("type" ~ "error", "detail" ~ "invalid session"))
     else if text.trim == "" && attachmentItems.size == 0 then
       sink(py.dict("type" ~ "error", "detail" ~ "empty message"))
     else
       evictIdle()
       val minted  = reqId == ""
-      val session = if minted then createSession(user) else openSession(requestedId, user)
+      val session = if minted then createSession(user) else openSession(sanitizedId, user)
 
       if minted then sink(py.dict("type" ~ "session", "id" ~ session.id))
 
@@ -470,8 +437,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
       baseSystem = File.read(os.path.join(home, "AGENT.md"))
       initial    = []
 
-    val session = new Session(id, Session.forSession(id), brain, tools(id, user), context)
-
+    val session = new Session(id, Session.forSession(id, user.userId), brain, tools(id, user), context)
     registryLock.acquire()
     registry.set(id, session)
     registryLock.release()
@@ -489,9 +455,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case None =>
       val context = new WindowedContext:
         baseSystem = File.read(os.path.join(home, "AGENT.md"))
-        initial    = Session.load(id)
+        initial    = Session.load(id, user.userId)
 
-      val session = new Session(id, Session.forSession(id), brain, tools(id, user), context)
+      val session = new Session(id, Session.forSession(id, user.userId), brain, tools(id, user), context)
 
       registryLock.acquire()
       val winner =
@@ -514,13 +480,13 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
   // ── history & sessions listing ────────────────────────────────────────────
 
-  private def handleSessions(): Response receives request, appHome =
+  private def handleSessions(user: UserAuth): Response receives request, appHome =
     val arr = py.list()
-    for m in Session.listSessions() do
+    for m in Session.listSessions(user.userId) do
       arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time))
     Response.json(py.dict("sessions" ~ arr))
 
-  private def handleDeleteSession(): Response receives request, appHome =
+  private def handleDeleteSession(user: UserAuth): Response receives request, appHome =
     val body      = request.json().getOrElse(py.dict())
     val requested = body.get("session", "").asString
     val id        = sanitizeName(requested)
@@ -544,15 +510,15 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
         match resident
         case Some(session) => session.close()
         case None          => pass
-        Session.removeStored(id)
+        Session.removeStored(id, user.userId)
         Response.json(py.dict("ok" ~ true))
 
-  private def handleHistory(): Response receives request, appHome =
+  private def handleHistory(user: UserAuth): Response receives request, appHome =
     val id      = request.query("session").getOrElse("")
     val dataDir = existingDataDir(id)
 
     val arr = py.list()
-    for record in Session.loadRecords(id) do
+    for record in Session.loadRecords(id, user.userId) do
       for row in py.iter(TurnView.rows(record, dataDir)) do arr.append(row)
 
     Response.json: py.dict("messages" ~ arr, "state" ~ stateToJson(residentState(id)))

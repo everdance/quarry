@@ -184,8 +184,8 @@ class SessionMeta(id: String, title: String, time: Float)
 class SessionFile(name: String, size: Int, mime: String, modified: Float)
 
 section Session
-  def sessionPath(id: String): String receives appHome =
-    os.path.join(appHome, "logs/sessions", id + ".jsonl")
+  def sessionPath(id: String, userId: Int): String receives appHome =
+    os.path.join(appHome, "logs/sessions", userId.toString, id + ".jsonl")
 
   def dataDir(id: String): String receives appHome =
     val dir = os.path.join(appHome, "data", id)
@@ -212,20 +212,21 @@ section Session
             os.path.getmtime(p))
       files.sortBy(f => f.modified).reverse
 
-  def forSession(id: String): Logger receives appHome =
-    new JsonlLogger(sessionPath(id))
+  def forSession(id: String, userId: Int): Logger receives appHome =
+    File.ensureDir(os.path.join(appHome, "logs/sessions", userId.toString))
+    new JsonlLogger(sessionPath(id, userId))
 
-  def removeStored(id: String): Unit receives appHome =
-    val transcript = sessionPath(id)
+  def removeStored(id: String, userId: Int): Unit receives appHome =
+    val transcript = sessionPath(id, userId)
     val data       = os.path.join(appHome, "data", id)
     if os.path.isfile(transcript) then os.unlink(transcript)
     if os.path.isdir(data) then py.module("shutil").rmtree(data)
 
-  def load(id: String): List[Message] receives appHome =
-    Journal.fromEntries(loadEntries(id))
+  def load(id: String, userId: Int): List[Message] receives appHome =
+    Journal.fromEntries(loadEntries(id, userId))
 
-  def loadRecords(id: String): List[Journal.TurnRecord] receives appHome =
-    Journal.records(loadEntries(id))
+  def loadRecords(id: String, userId: Int): List[Journal.TurnRecord] receives appHome =
+    Journal.records(loadEntries(id, userId))
 
   def reply(turn: TurnData): Value =
     var refused = Set.empty[String]
@@ -243,12 +244,12 @@ section Session
           parts = parts + Journal.payload("text" ~ text.trim, "files" ~ files)
     parts
 
-  private def loadEntries(id: String): List[Entry] receives appHome =
-    val path = sessionPath(id)
+  private def loadEntries(id: String, userId: Int): List[Entry] receives appHome =
+    val path = sessionPath(id, userId)
     if File.exists(path) then Entry.readJsonl(path) else []
 
-  def listSessions(): List[SessionMeta] receives appHome =
-    val dir   = os.path.join(appHome, "logs/sessions")
+  def listSessions(userId: Int): List[SessionMeta] receives appHome =
+    val dir   = os.path.join(appHome, "logs/sessions", userId.toString)
     var metas: List[SessionMeta] = []
     if os.path.isdir(dir) then
       for nameDyn in os.listdir(dir) do

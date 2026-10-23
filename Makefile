@@ -4,6 +4,8 @@ MD_IT_URL    := https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it
 MD_IT_OUT    := assets/markdown-it.min.js
 CHART_JS_URL := https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js
 CHART_JS_OUT := assets/chart.umd.min.js
+VUE_URL      := https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js
+VUE_OUT      := assets/vue.global.prod.js
 
 .PHONY: dev seed reset vendor help
 
@@ -29,8 +31,10 @@ dev:
 vendor:
 	@curl -sSL "$(MD_IT_URL)"    -o "$(MD_IT_OUT)"
 	@curl -sSL "$(CHART_JS_URL)" -o "$(CHART_JS_OUT)"
+	@curl -sSL "$(VUE_URL)"      -o "$(VUE_OUT)"
 	@echo "Vendored markdown-it → $(MD_IT_OUT)"
 	@echo "Vendored Chart.js    → $(CHART_JS_OUT)"
+	@echo "Vendored Vue 3       → $(VUE_OUT)"
 
 ## Apply seed data (creates data/local.db if missing)
 seed:
