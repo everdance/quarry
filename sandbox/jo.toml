@@ -61,7 +61,7 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["SqlGuard.jo", "tests/unit/"]
+src = ["runtime/SqlGuard.jo", "tests/unit/"]
 
 packages = [
   { name = "jtest-python", version = "0.2" },
