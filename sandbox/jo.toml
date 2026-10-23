@@ -12,7 +12,7 @@ depth = 1
 kind = "lib"
 platform = "python"
 enable-ffi = true
-src = ["SqlGuard.jo", "Runtime.jo", "Driver.jo", "PostgresDriver.jo", "SqliteDriver.jo"]
+src = ["runtime/"]
 depth = 2
 
 modules = ["api"]

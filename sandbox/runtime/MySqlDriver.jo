@@ -1,4 +1,4 @@
-//[ MysqlDriver.jo
+//[ MySqlDriver.jo
   !
   ! MySQL implementation of Driver via mysql-connector-python.
   ! Constructed with the full mysql:// DSN and the target database name
@@ -21,7 +21,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class MysqlDriver(dsn: String, schema: String)
+class MySqlDriver(dsn: String, schema: String)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -74,7 +74,7 @@ class MysqlDriver(dsn: String, schema: String)
     val db       = if schema != "" then schema
                    else u.path.asString.split("/")[1]
     match py.try(mysql.connect(host=host, user=user, password=pwd, database=db))
-    case Err(e)   => abort("MysqlDriver: cannot connect: " + e.message)
+    case Err(e)   => abort("MySqlDriver: cannot connect: " + e.message)
     case Ok(conn) => conn
 
 end
