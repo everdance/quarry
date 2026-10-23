@@ -24,6 +24,8 @@ def sqlCapSuite(): Unit receives thisSuite =
       sqliteSuite()
     suite: "PostgreSQL", () =>
       pgSuite()
+    suite: "MySQL", () =>
+      mysqlSuite()
 
 // ── SQLite ────────────────────────────────────────────────────────────────────
 
@@ -146,6 +148,64 @@ private def pgSuite(): Unit receives thisSuite =
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
         check("write denied", isErr(result))
 
+// ── MySQL ─────────────────────────────────────────────────────────────────────
+
+private def mysqlSuite(): Unit receives thisSuite =
+  val myDsn = os.getenv("_DA_TEST_MY_DSN", "")
+  val myDb  = os.getenv("_DA_TEST_MY_DATABASE", "")
+
+  if myDsn == "" then
+    test: "skipped — set _DA_TEST_MY_DSN to run MySQL tests", () => pass
+  else
+    val tbl = "_da_test_" + py.module("uuid").uuid4().hex.asString
+
+    suite: "query()", () =>
+      thisSuite.beforeSuite = () =>
+        myExecDirect(myDsn, myDb, "CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name VARCHAR(255))")
+        myExecDirect(myDsn, myDb, "INSERT INTO " + tbl + " VALUES (1, 'hello')")
+
+      test: "returns rows from an allowed table", () =>
+        val cap    = Cap.mysql(myDsn, myDb, [tbl], false)
+        val result = cap.query("SELECT id, name FROM " + tbl)
+        check("is SqlOk",   isOk(result))
+        check("has rows",   rowCount(result) >= 1)
+
+      test: "returns SqlErr for table not in allowed set", () =>
+        val cap    = Cap.mysql(myDsn, myDb, [], false)
+        val result = cap.query("SELECT * FROM " + tbl)
+        check("blocked", isErr(result))
+
+    suite: "tableSchema()", () =>
+      thisSuite.beforeSuite = () =>
+        myExecDirect(myDsn, myDb,
+          "CREATE TABLE IF NOT EXISTS " + tbl + "_s (id INT NOT NULL, name VARCHAR(255), PRIMARY KEY (id))")
+
+      test: "returns DDL for an allowed table", () =>
+        val cap    = Cap.mysql(myDsn, myDb, [tbl + "_s"], false)
+        val schema = cap.tableSchema(tbl + "_s")
+        check("contains CREATE TABLE", schema.contains("CREATE TABLE"))
+        check("contains column name", schema.contains("id"))
+
+      test: "returns error message for a table not in the allowed set", () =>
+        val cap    = Cap.mysql(myDsn, myDb, [], false)
+        val schema = cap.tableSchema(tbl + "_s")
+        check("blocked", schema.contains("not in your accessible set"))
+
+    suite: "mutate()", () =>
+      thisSuite.beforeSuite = () =>
+        myExecDirect(myDsn, myDb, "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT)")
+
+      test: "INSERT with write access succeeds", () =>
+        val cap    = Cap.mysql(myDsn, myDb, [tbl + "_m"], true)
+        val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (42)")
+        check("is SqlOk", isOk(result))
+
+      test: "INSERT denied when canWrite is false", () =>
+        val cap    = Cap.mysql(myDsn, myDb, [tbl + "_m"], false)
+        val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
+        check("write denied", isErr(result))
+        check("mentions write", errMsg(result).contains("Write access denied"))
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 private def tempCap(tables: List[String], canWrite: Bool): String ~ SqlCap =
@@ -175,6 +235,23 @@ private def pgExecDirect(dsn: String, schema: String, sql: String): Unit =
   val cur  = conn.cursor()
   val _    = cur.execute("SET search_path TO " + schema)
   val _    = cur.execute(sql)
+  conn.commit()
+  conn.close()
+
+// Execute SQL directly via mysql-connector (bypasses the cap — for test setup DDL/DML).
+private def myExecDirect(dsn: String, database: String, sql: String): Unit =
+  val mysql    = py.module("mysql.connector")
+  val urlparse = py.module("urllib.parse")
+  val builtins = py.module("builtins")
+  val u        = urlparse.urlparse(dsn)
+  val host     = builtins.str(u.hostname).asString
+  val user     = builtins.str(u.username).asString
+  val pwd      = builtins.str(u.password).asString
+  val db       = if database != "" then database
+                 else u.path.asString.split("/")[1]
+  val conn     = mysql.connect(host=host, user=user, password=pwd, database=db)
+  val cur      = conn.cursor()
+  cur.execute(sql)
   conn.commit()
   conn.close()
 

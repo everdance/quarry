@@ -5,8 +5,10 @@
   !   jo test-integration
   !   jo run integration -- Auth
   !   jo run integration -- DbAdapter/PostgreSQL
+  !   jo run integration -- DbAdapter/MySQL
   !
   ! PostgreSQL tests require _DA_TEST_PG_DSN to be set.
+  ! MySQL tests require _DA_TEST_MY_DSN and _DA_TEST_MY_DATABASE to be set.
 //]
 
 namespace tests.integration

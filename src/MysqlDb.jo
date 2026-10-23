@@ -1,0 +1,82 @@
+//[ MysqlDb.jo
+  !
+  ! MySQL implementation of DbAdapter via mysql-connector-python.
+  !
+  ! Placeholder translation: ? in caller SQL → %s for mysql-connector-python.
+  ! tables()       — queries information_schema for the target database
+  ! tableColumns() — queries information_schema.columns
+  ! script()       — splits on ";", executes each statement, then commits
+//]
+
+namespace admin
+
+class MysqlAdapter(conn: py.Dynamic, database: String)
+  view DbAdapter
+
+  def query(sql: String, params: py.List): QueryResult =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    val desc = cur.description
+    var cols: List[String] = []
+    var rows = cur.fetchall()
+    for colDesc in py.iter(desc) do
+      cols = cols + colDesc[0].asString
+    new QueryResult(cols, rows.cast[py.List])
+
+  def exec(sql: String, params: py.List): Int =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    cur.rowcount.asInt
+
+  def script(ddl: String): Unit =
+    val cur      = conn.cursor()
+    val builtins = py.module("builtins")
+    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
+      val stmt = builtins.str(rawStmt).strip().asString
+      if stmt != "" then cur.execute(stmt)
+    conn.commit()
+
+  def tables(): List[String] =
+    val cur = conn.cursor()
+    cur.execute("""
+      SELECT table_name
+      FROM information_schema.tables
+      WHERE table_schema = %s
+        AND table_type = 'BASE TABLE'
+        AND table_name NOT LIKE '\_sa\_%'
+      ORDER BY table_name
+    """, py.list(database))
+    var result: List[String] = []
+    for row in py.iter(cur.fetchall()) do
+      result = result + row[0].asString
+    result
+
+  def tableColumns(name: String): py.List =
+    val cur = conn.cursor()
+    cur.execute("""
+      SELECT column_name,
+             column_type,
+             is_nullable,
+             column_key
+      FROM information_schema.columns
+      WHERE table_schema = %s AND table_name = %s
+      ORDER BY ordinal_position
+    """, py.list(database, name))
+    val result = py.list()
+    for row in py.iter(cur.fetchall()) do
+      result.append(py.dict:
+        "name"     ~ row[0].asString
+        "type"     ~ row[1].asString
+        "nullable" ~ (row[2].asString == "YES")
+        "pk"       ~ (row[3].asString == "PRI"))
+    result
+
+  def close(): Unit =
+    conn.close()
+
+  // ── private ─────────────────────────────────────────────────────────────────
+
+  //[ Translate ? placeholders to %s for mysql-connector-python. //]
+  private def translatePlaceholders(sql: String): String =
+    sql.replace("?", "%s")
+end

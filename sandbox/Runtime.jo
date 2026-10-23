@@ -58,6 +58,8 @@ private def run(): Unit receives stdout =
         new SqliteDriver(dsn.split("///")[1])
       else if dsn.startsWith("postgresql://") || dsn.startsWith("postgres://") then
         new PostgresDriver(dsn, schema)
+      else if dsn.startsWith("mysql://") then
+        new MysqlDriver(dsn, schema)
       else
         abort("sandbox: unsupported DSN scheme for datasource '" + id + "': " + dsn)
     val cap: SqlCap = new SqlCapImpl(driver, tables, canWrite)
@@ -196,6 +198,10 @@ section Cap
   //[ Construct a SqlCap backed by a PostgreSQL connection. //]
   def postgres(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
     new SqlCapImpl(new PostgresDriver(dsn, schema), tables, canWrite)
+
+  //[ Construct a SqlCap backed by a MySQL connection. //]
+  def mysql(dsn: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new MysqlDriver(dsn, database), tables, canWrite)
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────

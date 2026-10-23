@@ -97,8 +97,23 @@ section DB
         conn.commit()
         new PostgresAdapter(conn, ds.schema)
 
+    case "mysql" =>
+      val mysql    = py.module("mysql.connector")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val host     = builtins.str(u.hostname).asString
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val dbName   = if ds.schema != "" then ds.schema
+                     else u.path.asString.split("/")[1]
+      match py.try(mysql.connect(host=host, user=user, password=pwd, database=dbName))
+      case Err(e) => abort("DB.open: cannot connect to MySQL: " + e.message)
+      case Ok(conn) =>
+        new MysqlAdapter(conn, dbName)
+
     case _ =>
-      abort("DB.open: unsupported DSN scheme (expected sqlite:/// or postgresql://): " + ds.dsn)
+      abort("DB.open: unsupported DSN scheme (expected sqlite:///, postgresql://, or mysql://): " + ds.dsn)
 
   //[ Ping a remote datasource to test liveness. Returns true if a connection can
     ! be established. SQLite DSNs are always local — they return true immediately
@@ -111,6 +126,21 @@ section DB
       val tDsn = ds.dsn + sep + "connect_timeout=5"
       val psycopg2 = py.module("psycopg2")
       match py.try(psycopg2.connect(tDsn))
+      case Err(_)   => false
+      case Ok(conn) =>
+        conn.close()
+        true
+    case "mysql" =>
+      val mysql    = py.module("mysql.connector")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val host     = builtins.str(u.hostname).asString
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val dbName   = if ds.schema != "" then ds.schema
+                     else u.path.asString.split("/")[1]
+      match py.try(mysql.connect(host=host, user=user, password=pwd, database=dbName, connection_timeout=5))
       case Err(_)   => false
       case Ok(conn) =>
         conn.close()
