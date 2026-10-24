@@ -42,6 +42,7 @@
 
 namespace admin
 
+import jo.IO.stdout
 import harpe.ffi.secrets
 import harpe.util.Clock
 import harpe.ffi.time
@@ -189,18 +190,20 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   //[ Start a background daemon thread that pings each non-SQLite datasource
     ! every 20 seconds and caches the result in sourceStatus.
   //]
-  def startHeartbeat(): Unit =
+  def startHeartbeat(): Unit receives stdout =
     Process.daemon(() => heartbeat()).start()
 
-  private def heartbeat(): Unit =
+  private def heartbeat(): Unit receives stdout =
     while true do
       pingSources()
       py.module("time").sleep(3.0)
 
-  private def pingSources(): Unit =
+  private def pingSources(): Unit receives stdout =
     for ds in config.datasources do
-      val ok  = DB.ping(ds)
+      val ok ~ err  = DB.ping(ds)
       val now = Clock.now()
+      if !ok then
+        println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
       sourceStatus.set(ds.id, py.dict:
         "id"           ~ ds.id
         "name"         ~ ds.name

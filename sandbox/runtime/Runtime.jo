@@ -60,6 +60,7 @@ private def run(): Unit receives stdout =
       case "sqlite"   => new SqliteDriver(dsn.split("///")[1])
       case "postgres" => new PostgresDriver(dsn, schema)
       case "mysql"    => new MySqlDriver(dsn, schema)
+      case "bigquery" => new BigqueryDriver(dsn, schema)
       case _          => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
     val cap: SqlCap = new SqlCapImpl(driver, tables, canWrite)
     capsMap = capsMap ++ Map(id ~ cap)
@@ -201,6 +202,10 @@ section Cap
   //[ Construct a SqlCap backed by a MySQL connection. //]
   def mysql(dsn: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
     new SqlCapImpl(new MySqlDriver(dsn, database), tables, canWrite)
+
+  //[ Construct a SqlCap backed by a BigQuery project/dataset. //]
+  def bigquery(dsn: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new BigqueryDriver(dsn, dataset), tables, canWrite)
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────

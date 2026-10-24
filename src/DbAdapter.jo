@@ -15,6 +15,7 @@
 
 namespace admin
 
+import jo.IO.stdout
 import harpe.ffi.os
 import harpe.util.File
 
@@ -112,24 +113,32 @@ section DB
       case Ok(conn) =>
         new MysqlAdapter(conn, dbName)
 
+    case "bigquery" =>
+      val bq      = py.module("google.cloud.bigquery")
+      val project = ds.dsn.split("//")[1]
+      match py.try(bq.Client(project=project))
+      case Err(e) => abort("DB.open: cannot connect to BigQuery project '" + project + "': " + e.message)
+      case Ok(client) =>
+        new BigqueryAdapter(client, project, ds.schema)
+
     case _ =>
-      abort("DB.open: unsupported DSN scheme (expected sqlite:///, postgresql://, or mysql://): " + ds.dsn)
+      abort("DB.open: unsupported DSN scheme (expected sqlite:///, postgresql://, mysql://, or bigquery://): " + ds.dsn)
 
   //[ Ping a remote datasource to test liveness. Returns true if a connection can
     ! be established. SQLite DSNs are always local — they return true immediately
     ! without any network attempt. PostgreSQL connections use a 5-second timeout.
   //]
-  def ping(ds: DataSource): Bool =
+  def ping(ds: DataSource): Bool ~ String =
     match ds.kind
     case "postgres" =>
       val sep  = if ds.dsn.contains("?") then "&" else "?"
       val tDsn = ds.dsn + sep + "connect_timeout=5"
       val psycopg2 = py.module("psycopg2")
       match py.try(psycopg2.connect(tDsn))
-      case Err(_)   => false
+      case Err(e)   => false ~ e.message
       case Ok(conn) =>
         conn.close()
-        true
+        true ~ ""
     case "mysql" =>
       val mysql    = py.module("mysql.connector")
       val urlparse = py.module("urllib.parse")
@@ -141,12 +150,18 @@ section DB
       val dbName   = if ds.schema != "" then ds.schema
                      else u.path.asString.split("/")[1]
       match py.try(mysql.connect(host=host, user=user, password=pwd, database=dbName, connection_timeout=5))
-      case Err(_)   => false
+      case Err(e)   => false ~ e.message
       case Ok(conn) =>
         conn.close()
-        true
-    case "sqlite" => true
-    case _ =>  false
+        true ~ ""
+    case "bigquery" =>
+      val bq      = py.module("google.cloud.bigquery")
+      val project = ds.dsn.split("//")[1]
+      match py.try(bq.Client(project=project).query("SELECT 1").result())
+      case Err(e) => false ~ e.message
+      case Ok(_)  => true ~ ""
+    case "sqlite" => true ~ ""
+    case _ =>  false ~ "unknown source"
 
 //[ Resolve relative SQLite paths against appHome. //]
   def resolveDsn(appHome: String, raw: String): String =

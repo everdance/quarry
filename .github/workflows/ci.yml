@@ -43,6 +43,10 @@ jobs:
       _DA_TEST_PG_DSN: postgresql://postgres:testpass@localhost:5432/testdb
       _DA_TEST_MY_DSN: mysql://root:testpass@localhost:3306/testdb
       _DA_TEST_MY_DATABASE: testdb
+      # BigQuery tests require GCP credentials — configure via repository secrets.
+      # Tests are skipped automatically when these are not set.
+      _DA_TEST_BQ_DSN: ${{ secrets.BQ_TEST_DSN }}
+      _DA_TEST_BQ_DATASET: ${{ secrets.BQ_TEST_DATASET }}
 
     steps:
       - name: Checkout

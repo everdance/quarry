@@ -26,6 +26,8 @@ def sqlCapSuite(): Unit receives thisSuite =
       pgSuite()
     suite: "MySQL", () =>
       mysqlSuite()
+    suite: "BigQuery", () =>
+      bqCapSuite()
 
 // ── SQLite ────────────────────────────────────────────────────────────────────
 
@@ -206,6 +208,64 @@ private def mysqlSuite(): Unit receives thisSuite =
         check("write denied", isErr(result))
         check("mentions write", errMsg(result).contains("Write access denied"))
 
+// ── BigQuery ──────────────────────────────────────────────────────────────────
+
+private def bqCapSuite(): Unit receives thisSuite =
+  val bqDsn     = os.getenv("_DA_TEST_BQ_DSN", "")
+  val bqDataset = os.getenv("_DA_TEST_BQ_DATASET", "")
+
+  if bqDsn == "" then
+    test: "skipped — set _DA_TEST_BQ_DSN to run BigQuery tests", () => pass
+  else
+    val tbl = "_da_test_" + py.module("uuid").uuid4().hex.asString
+
+    suite: "query()", () =>
+      thisSuite.beforeSuite = () =>
+        bqExecDirect(bqDsn, bqDataset, "CREATE TABLE IF NOT EXISTS " + tbl + " (id INT64, name STRING)")
+        bqExecDirect(bqDsn, bqDataset, "INSERT INTO " + tbl + " VALUES (1, 'hello')")
+
+      test: "returns rows from an allowed table", () =>
+        val cap    = Cap.bigquery(bqDsn, bqDataset, [tbl], false)
+        val result = cap.query("SELECT id, name FROM " + tbl)
+        check("is SqlOk",   isOk(result))
+        check("has rows",   rowCount(result) >= 1)
+
+      test: "returns SqlErr for table not in allowed set", () =>
+        val cap    = Cap.bigquery(bqDsn, bqDataset, [], false)
+        val result = cap.query("SELECT * FROM " + tbl)
+        check("blocked", isErr(result))
+
+    suite: "tableSchema()", () =>
+      thisSuite.beforeSuite = () =>
+        bqExecDirect(bqDsn, bqDataset,
+          "CREATE TABLE IF NOT EXISTS " + tbl + "_s (id INT64 NOT NULL, name STRING)")
+
+      test: "returns DDL for an allowed table", () =>
+        val cap    = Cap.bigquery(bqDsn, bqDataset, [tbl + "_s"], false)
+        val schema = cap.tableSchema(tbl + "_s")
+        check("contains CREATE TABLE", schema.contains("CREATE TABLE"))
+        check("contains column name",  schema.contains("id"))
+
+      test: "returns error message for a table not in the allowed set", () =>
+        val cap    = Cap.bigquery(bqDsn, bqDataset, [], false)
+        val schema = cap.tableSchema(tbl + "_s")
+        check("blocked", schema.contains("not in your accessible set"))
+
+    suite: "mutate()", () =>
+      thisSuite.beforeSuite = () =>
+        bqExecDirect(bqDsn, bqDataset, "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT64)")
+
+      test: "INSERT with write access succeeds", () =>
+        val cap    = Cap.bigquery(bqDsn, bqDataset, [tbl + "_m"], true)
+        val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (42)")
+        check("is SqlOk", isOk(result))
+
+      test: "INSERT denied when canWrite is false", () =>
+        val cap    = Cap.bigquery(bqDsn, bqDataset, [tbl + "_m"], false)
+        val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
+        check("write denied", isErr(result))
+        check("mentions write", errMsg(result).contains("Write access denied"))
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 private def tempCap(tables: List[String], canWrite: Bool): String ~ SqlCap =
@@ -254,6 +314,15 @@ private def myExecDirect(dsn: String, database: String, sql: String): Unit =
   cur.execute(sql)
   conn.commit()
   conn.close()
+
+// Execute SQL directly via BigQuery client (bypasses the cap — for test setup DDL/DML).
+private def bqExecDirect(dsn: String, dataset: String, sql: String): Unit =
+  val bq        = py.module("google.cloud.bigquery")
+  val project   = dsn.split("//")[1]
+  val client    = bq.Client(project=project)
+  val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
+  val _         = client.query(sql, job_config=jobConfig).result()
+  client.close()
 
 private def isOk(r: SqlResult): Bool =
   match r
