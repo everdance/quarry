@@ -33,8 +33,8 @@ datasources:
 #    schema: ${MYSQL_DATABASE}
 
 # Uncomment to add a BigQuery datasource:
-#  - id: bigquery
-#    kind: bigquery
-#    name: My BigQuery
-#    dsn: bigquery://${GCP_PROJECT_ID}
-#    schema: ${BQ_DATASET}
+  - id: bigquery
+    kind: bigquery
+    name: My BigQuery
+    dsn: bigquery://${GCP_PROJECT_ID}
+    schema: ${BQ_DATASET}
