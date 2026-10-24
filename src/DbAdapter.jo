@@ -112,8 +112,16 @@ section DB
       case Ok(conn) =>
         new MysqlAdapter(conn, dbName)
 
+    case "bigquery" =>
+      val bq      = py.module("google.cloud.bigquery")
+      val project = ds.dsn.split("//")[1]
+      match py.try(bq.Client(project=project))
+      case Err(e) => abort("DB.open: cannot connect to BigQuery project '" + project + "': " + e.message)
+      case Ok(client) =>
+        new BigqueryAdapter(client, project, ds.schema)
+
     case _ =>
-      abort("DB.open: unsupported DSN scheme (expected sqlite:///, postgresql://, or mysql://): " + ds.dsn)
+      abort("DB.open: unsupported DSN scheme (expected sqlite:///, postgresql://, mysql://, or bigquery://): " + ds.dsn)
 
   //[ Ping a remote datasource to test liveness. Returns true if a connection can
     ! be established. SQLite DSNs are always local — they return true immediately
@@ -145,6 +153,12 @@ section DB
       case Ok(conn) =>
         conn.close()
         true
+    case "bigquery" =>
+      val bq      = py.module("google.cloud.bigquery")
+      val project = ds.dsn.split("//")[1]
+      match py.try(bq.Client(project=project).query("SELECT 1").result())
+      case Err(_) => false
+      case Ok(_)  => true
     case "sqlite" => true
     case _ =>  false
 

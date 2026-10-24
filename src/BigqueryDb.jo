@@ -1,0 +1,96 @@
+//[ BigqueryDb.jo
+  !
+  ! Google BigQuery implementation of DbAdapter via google-cloud-bigquery.
+  !
+  ! DSN format:   bigquery://project-id
+  ! Schema field: BigQuery dataset name
+  !
+  ! Authentication uses Application Default Credentials (ADC). Set
+  ! GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json in .env, or run
+  ! `gcloud auth application-default login` before starting the server.
+  !
+  ! Placeholder style: BigQuery uses named parameters (@name) with explicit
+  ! type annotations — incompatible with the ? placeholder convention.
+  ! query() and exec() abort if called with a non-empty params list.
+  ! In practice this is never reached: user-datasource adapters are only
+  ! called through tables() and tableColumns() from the server, both of
+  ! which use the BigQuery client API directly and require no parameters.
+  !
+  ! Transaction model: BigQuery has no transactions. Every DML statement is
+  ! an auto-committed background job. exec() returns num_dml_affected_rows.
+  !
+  ! default_dataset is set on every query so the LLM can write unqualified
+  ! table names (e.g. SELECT * FROM orders) without knowing the project or
+  ! dataset.
+//]
+
+namespace admin
+
+class BigqueryAdapter(client: py.Dynamic, project: String, dataset: String)
+  view DbAdapter
+
+  def query(sql: String, params: py.List): QueryResult =
+    if py.len(params) > 0 then
+      abort("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
+    val bq        = py.module("google.cloud.bigquery")
+    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
+    val iter      = client.query(sql, job_config=jobConfig).result()
+    var cols: List[String] = []
+    for field in py.iter(iter.schema) do
+      cols = cols + field.name.asString
+    val pyRows = py.list()
+    for row in py.iter(iter) do
+      pyRows.append(row)
+    new QueryResult(cols, pyRows)
+
+  def exec(sql: String, params: py.List): Int =
+    if py.len(params) > 0 then
+      abort("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
+    val bq        = py.module("google.cloud.bigquery")
+    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
+    val result    = client.query(sql, job_config=jobConfig).result()
+    match py.try(result.num_dml_affected_rows.asInt)
+    case Ok(n)  => n
+    case Err(_) => 0
+
+  def script(ddl: String): Unit =
+    val bq        = py.module("google.cloud.bigquery")
+    val builtins  = py.module("builtins")
+    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
+    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
+      val stmt = builtins.str(rawStmt).strip().asString
+      if stmt != "" then
+        val _ = client.query(stmt, job_config=jobConfig).result()
+
+  def tables(): List[String] =
+    val sql  = "SELECT table_name FROM `" + project + "." + dataset +
+               ".INFORMATION_SCHEMA.TABLES` WHERE table_type = 'BASE TABLE' ORDER BY table_name"
+    val iter = client.query(sql).result()
+    var result: List[String] = []
+    for row in py.iter(iter) do
+      val name = row[0].asString
+      if !name.startsWith("_sa_") then
+        result = result + name
+    result
+
+  //[ Uses client.get_table() for column metadata. BigQuery does not enforce
+    ! primary keys on most tables, so pk is always false.
+    ! REPEATED fields are surfaced with nullable=true (they are array-typed).
+  //]
+  def tableColumns(name: String): py.List =
+    val tableRef = project + "." + dataset + "." + name
+    match py.try(client.get_table(tableRef))
+    case Err(_) => py.list()
+    case Ok(tbl) =>
+      val result = py.list()
+      for field in py.iter(tbl.schema) do
+        result.append(py.dict:
+          "name"     ~ field.name.asString
+          "type"     ~ field.field_type.asString
+          "nullable" ~ (field.mode.asString != "REQUIRED")
+          "pk"       ~ false)
+      result
+
+  def close(): Unit =
+    val _ = py.try(client.close())
+end

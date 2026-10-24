@@ -19,3 +19,6 @@ psycopg2-binary>=2.9
 
 # MySQL driver (optional — only needed when kind: mysql in config.yml)
 mysql-connector-python>=8.0
+
+# BigQuery driver (optional — only needed when kind: bigquery in config.yml)
+google-cloud-bigquery>=3.0

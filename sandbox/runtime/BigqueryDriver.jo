@@ -1,0 +1,80 @@
+//[ BigqueryDriver.jo
+  !
+  ! Google BigQuery implementation of Driver via google-cloud-bigquery.
+  !
+  ! DSN format:   bigquery://project-id
+  ! Schema field: BigQuery dataset name
+  !
+  ! Opens a fresh Client per operation and closes it immediately after,
+  ! keeping the privilege boundary tight within the sandbox.
+  !
+  ! fetchSchema() uses client.get_table() to retrieve the native table schema
+  ! and formats it as a CREATE TABLE-like description for the LLM.
+  ! REPEATED fields are shown as ARRAY<type>.
+  !
+  ! executeSql() sets QueryJobConfig(default_dataset=...) so the LLM can
+  ! write unqualified table names (e.g. SELECT * FROM products) without
+  ! needing to know the project or dataset.
+//]
+
+namespace sandbox.runtime
+
+import sandbox.api.*
+
+class BigqueryDriver(dsn: String, schema: String)
+  view Driver
+
+  def fetchSchema(table: String): String =
+    val client   = openClient()
+    val tableRef = project() + "." + schema + "." + table
+    match py.try(client.get_table(tableRef))
+    case Err(_) =>
+      client.close()
+      ""
+    case Ok(tbl) =>
+      var lines: List[String] = []
+      for field in py.iter(tbl.schema) do
+        val fname   = field.name.asString
+        val ftype   = field.field_type.asString
+        val fmode   = field.mode.asString
+        val colType = if fmode == "REPEATED" then "ARRAY<" + ftype + ">" else ftype
+        var colDef  = "  " + fname + " " + colType
+        if fmode == "REQUIRED" then colDef = colDef + " NOT NULL"
+        lines = lines + colDef
+      client.close()
+      "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
+
+  def executeSql(sql: String, isDml: Bool): SqlResult =
+    val bq        = py.module("google.cloud.bigquery")
+    val client    = openClient()
+    val jobConfig = bq.QueryJobConfig(default_dataset=project() + "." + schema)
+    val iter      = client.query(sql, job_config=jobConfig).result()
+
+    if isDml then
+      val count = match py.try(iter.num_dml_affected_rows.asInt)
+        case Ok(n)  => n
+        case Err(_) => 0
+      client.close()
+      SqlOk([], [], count)
+    else
+      var cols: List[String] = []
+      var rows: List[List[SqlValue]] = []
+      for colField in py.iter(iter.schema) do
+        cols = cols + colField.name.asString
+      for rawRow in py.iter(iter) do
+        var cells: List[SqlValue] = []
+        for i in 0 to (cols.size - 1) do
+          cells = cells + toSqlValue(rawRow[i])
+        rows = rows + cells
+      client.close()
+      SqlOk(cols, rows, rows.size)
+
+  // ── private ─────────────────────────────────────────────────────────────────
+
+  private def project(): String =
+    dsn.split("//")[1]
+
+  private def openClient(): py.Dynamic =
+    py.module("google.cloud.bigquery").Client(project=project())
+
+end

@@ -5,7 +5,7 @@ An LLM-powered SQL admin tool built on the [Harpe](https://harpe.dev) / [Jo](htt
 ## Features
 
 - **Natural-language SQL** — ask questions in plain English; the agent writes and runs the SQL
-- **Multi-database** — connect multiple SQLite, PostgreSQL, or MySQL sources; the agent receives a separate `SqlCap` per datasource and can query across all of them in one session
+- **Multi-database** — connect multiple SQLite, PostgreSQL, MySQL, or BigQuery sources; the agent receives a separate `SqlCap` per datasource and can query across all of them in one session
 - **Capability-based sandbox** — LLM-generated code is compiled against a narrow `SqlCap` interface; it cannot import database drivers, touch the filesystem, or bypass privilege checks
 - **Two-layer SQL enforcement** — compile-time (harpe) + runtime AST validation via [sqlglot](https://github.com/tobymao/sqlglot); DDL and cross-table access are blocked before execution
 - **Per-user privilege control** — admin panel to manage users and assign read/write access
@@ -69,6 +69,7 @@ sqlite:///data/local.db               # relative to project root
 sqlite:////abs/path/to/db.sqlite      # absolute path
 postgresql://user:pass@host:5432/db
 mysql://user:pass@host:3306/dbname
+bigquery://project-id              # dataset in the schema field; auth via GOOGLE_APPLICATION_CREDENTIALS
 ```
 
 ## Local development
@@ -97,15 +98,18 @@ src/
   SqliteDb.jo     SQLite DbAdapter implementation
   PostgresDb.jo   PostgreSQL DbAdapter implementation
   MysqlDb.jo      MySQL DbAdapter implementation
+  BigqueryDb.jo   BigQuery DbAdapter implementation
 
 sandbox/
-  API.jo          SqlValue, SqlResult, SqlCap interface, runTask entry point
-  Runtime.jo      builds Map[String, SqlCap] from HARPE_DATASOURCES env; SQL guard
-  Driver.jo       internal driver interface (fetchSchema, executeSql)
-  SqliteDriver.jo SQLite sandbox driver
-  PostgresDriver.jo PostgreSQL sandbox driver
-  MysqlDriver.jo  MySQL sandbox driver
-  Task.jo         default guest program (replaced each turn by the LLM)
+  API.jo             SqlValue, SqlResult, SqlCap interface, runTask entry point
+  runtime/
+    Runtime.jo       builds Map[String, SqlCap] from HARPE_DATASOURCES env; SQL guard
+    Driver.jo        internal driver interface (fetchSchema, executeSql)
+    SqliteDriver.jo  SQLite sandbox driver
+    PostgresDriver.jo PostgreSQL sandbox driver
+    MySqlDriver.jo   MySQL sandbox driver
+    BigqueryDriver.jo BigQuery sandbox driver
+  Task.jo            default guest program (replaced each turn by the LLM)
 
 assets/
   index.html      split-pane UI (chat + data pane)
@@ -133,6 +137,7 @@ The `_sa_` prefix is reserved for app-owned tables (`_sa_users`, `_sa_audit_log`
 - `pip install -r requirements.txt`
 - For PostgreSQL: `psycopg2-binary` (included in requirements)
 - For MySQL: `mysql-connector-python` (included in requirements)
+- For BigQuery: `google-cloud-bigquery` (included in requirements) + `GOOGLE_APPLICATION_CREDENTIALS` or ADC
 
 ## License
 

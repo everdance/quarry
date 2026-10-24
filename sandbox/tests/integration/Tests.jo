@@ -9,6 +9,7 @@
   !
   ! PostgreSQL tests require _DA_TEST_PG_DSN to be set.
   ! MySQL tests require _DA_TEST_MY_DSN and _DA_TEST_MY_DATABASE to be set.
+  ! BigQuery tests require _DA_TEST_BQ_DSN and _DA_TEST_BQ_DATASET to be set.
 //]
 
 namespace sandbox.tests.integration
