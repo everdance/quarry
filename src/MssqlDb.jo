@@ -1,0 +1,99 @@
+//[ MssqlDb.jo
+  !
+  ! Microsoft SQL Server / Azure SQL implementation of DbAdapter via pymssql.
+  !
+  ! DSN format:   mssql://user:password@host:1433/database
+  ! Schema field: SQL Server schema name (default: dbo)
+  !
+  ! Authentication uses SQL Server credentials embedded in the DSN.
+  ! Windows/Azure AD auth is not supported through this adapter.
+  !
+  ! Placeholder style: pymssql uses %s (pyformat).
+  ! translatePlaceholders() converts ? → %s.
+  !
+  ! Transaction model: pymssql starts transactions implicitly. exec() does not
+  ! auto-commit — call commit() after a logical unit of work. script() commits.
+//]
+
+namespace admin
+
+class MssqlAdapter(conn: py.Dynamic, schema: String)
+  view DbAdapter
+
+  def query(sql: String, params: py.List): QueryResult =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    val desc = cur.description
+    var cols: List[String] = []
+    var rows = cur.fetchall()
+    for colDesc in py.iter(desc) do
+      cols = cols + colDesc[0].asString
+    new QueryResult(cols, rows.cast[py.List])
+
+  def exec(sql: String, params: py.List): Int =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    cur.rowcount.asInt
+
+  def script(ddl: String): Unit =
+    val cur      = conn.cursor()
+    val builtins = py.module("builtins")
+    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
+      val stmt = builtins.str(rawStmt).strip().asString
+      if stmt != "" then cur.execute(stmt)
+    conn.commit()
+
+  def tables(): List[String] =
+    val cur = conn.cursor()
+    cur.execute("""
+      SELECT TABLE_NAME
+      FROM INFORMATION_SCHEMA.TABLES
+      WHERE TABLE_SCHEMA = %s
+        AND TABLE_TYPE = 'BASE TABLE'
+        AND TABLE_NAME NOT LIKE '\_sa\_%'
+      ORDER BY TABLE_NAME
+    """, py.list(schema))
+    var result: List[String] = []
+    for row in py.iter(cur.fetchall()) do
+      result = result + row[0].asString
+    result
+
+  def tableColumns(name: String): py.List =
+    val cur = conn.cursor()
+    cur.execute("""
+      SELECT c.COLUMN_NAME,
+             c.DATA_TYPE,
+             c.IS_NULLABLE,
+             CAST(CASE WHEN pk.COLUMN_NAME IS NOT NULL THEN 1 ELSE 0 END AS BIT)
+      FROM INFORMATION_SCHEMA.COLUMNS c
+      LEFT JOIN (
+        SELECT ku.COLUMN_NAME
+        FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+        JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku
+          ON tc.CONSTRAINT_NAME = ku.CONSTRAINT_NAME
+         AND tc.TABLE_SCHEMA    = ku.TABLE_SCHEMA
+         AND tc.TABLE_NAME      = ku.TABLE_NAME
+        WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
+          AND tc.TABLE_SCHEMA = %s AND tc.TABLE_NAME = %s
+      ) pk ON c.COLUMN_NAME = pk.COLUMN_NAME
+      WHERE c.TABLE_SCHEMA = %s AND c.TABLE_NAME = %s
+      ORDER BY c.ORDINAL_POSITION
+    """, py.list(schema, name, schema, name))
+    val result = py.list()
+    for row in py.iter(cur.fetchall()) do
+      result.append(py.dict:
+        "name"     ~ row[0].asString
+        "type"     ~ row[1].asString
+        "nullable" ~ (row[2].asString == "YES")
+        "pk"       ~ row[3].asBool)
+    result
+
+  def close(): Unit =
+    conn.close()
+
+  // ── private ─────────────────────────────────────────────────────────────────
+
+  //[ Translate ? placeholders to %s for pymssql. //]
+  private def translatePlaceholders(sql: String): String =
+    sql.replace("?", "%s")
+end

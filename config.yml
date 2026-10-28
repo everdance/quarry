@@ -38,3 +38,38 @@ datasources:
     name: My BigQuery
     dsn: bigquery://${GCP_PROJECT_ID}
     schema: ${BQ_DATASET}
+
+# Uncomment to add a Snowflake datasource:
+#  - id: snowflake
+#    kind: snowflake
+#    name: My Snowflake
+#    dsn: snowflake://${SF_USER}:${SF_PASSWORD}@${SF_ACCOUNT}/${SF_DATABASE}?warehouse=${SF_WAREHOUSE}
+#    schema: ${SF_SCHEMA:PUBLIC}
+
+# Uncomment to add an Amazon Redshift datasource:
+#  - id: redshift
+#    kind: redshift
+#    name: My Redshift
+#    dsn: redshift://${RS_USER}:${RS_PASSWORD}@${RS_HOST}:5439/${RS_DATABASE}
+#    schema: ${RS_SCHEMA:public}
+
+# Uncomment to add a SQL Server / Azure SQL datasource:
+#  - id: mssql
+#    kind: mssql
+#    name: My SQL Server
+#    dsn: mssql://${MS_USER}:${MS_PASSWORD}@${MS_HOST}:1433/${MS_DATABASE}
+#    schema: ${MS_SCHEMA:dbo}
+
+# Uncomment to add a ClickHouse datasource:
+#  - id: clickhouse
+#    kind: clickhouse
+#    name: My ClickHouse
+#    dsn: clickhouse://${CH_USER}:${CH_PASSWORD}@${CH_HOST}:8123/${CH_DATABASE}
+#    schema: ${CH_DATABASE}
+
+# Uncomment to add a Databricks SQL Warehouse datasource:
+#  - id: databricks
+#    kind: databricks
+#    name: My Databricks
+#    dsn: databricks://${DATABRICKS_TOKEN}@${DATABRICKS_SERVER_HOSTNAME}/sql/1.0/warehouses/${DATABRICKS_WAREHOUSE_ID}
+#    schema: ${DATABRICKS_SCHEMA:default}

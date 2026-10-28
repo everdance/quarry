@@ -1,0 +1,108 @@
+//[ ClickhouseDriver.jo
+  !
+  ! ClickHouse implementation of Driver via clickhouse-connect.
+  !
+  ! DSN format:   clickhouse://user:password@host:8123/database
+  ! Schema field: ClickHouse database name
+  !
+  ! Opens a fresh client per operation and closes it immediately after,
+  ! keeping the privilege boundary tight within the sandbox.
+  !
+  ! fetchSchema() queries system.columns for metadata. Nullable columns have
+  ! their type wrapped as Nullable(T). is_in_primary_key reflects columns
+  ! declared in the table ENGINE's primary key tuple.
+  !
+  ! executeSql() uses client.query() for SELECT and client.command() for DML.
+  ! ClickHouse has no transactions; all statements are auto-committed.
+  ! DML row counts are not always available via the HTTP interface so 0 is returned.
+//]
+
+namespace sandbox.runtime
+
+import sandbox.api.*
+
+class ClickhouseDriver(dsn: String, schema: String)
+  view Driver
+
+  def fetchSchema(table: String): String =
+    val client = openClient()
+    val db     = schema
+    val sql    = "SELECT name, type, is_in_primary_key FROM system.columns" +
+                 " WHERE database = '" + db.replace("'", "\\'") + "'" +
+                 " AND table = '" + table.replace("'", "\\'") + "'" +
+                 " ORDER BY position"
+    match py.try(client.query(sql))
+    case Err(_) =>
+      client.close()
+      ""
+    case Ok(res) =>
+      val rows = res.result_rows
+      if py.len(rows) == 0 then
+        client.close()
+        ""
+      else
+        var lines: List[String] = []
+        var pkCols: List[String] = []
+        for row in py.iter(rows) do
+          val colName = row[0].asString
+          val colType = row[1].asString
+          val inPk    = row[2].asInt != 0
+          val nullable = colType.startsWith("Nullable(")
+          var colDef  = "  " + colName + " " + colType
+          if !nullable then colDef = colDef + " NOT NULL"
+          lines = lines + colDef
+          if inPk then pkCols = pkCols + colName
+        if !pkCols.isEmpty then
+          lines = lines + "  PRIMARY KEY (" + pkCols.join(", ") + ")"
+        client.close()
+        "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
+
+  def executeSql(sql: String, isDml: Bool): SqlResult =
+    val client = openClient()
+
+    if isDml then
+      match py.try(client.command(sql))
+      case Err(e) =>
+        client.close()
+        SqlErr("Execution error: " + e.message)
+      case Ok(_) =>
+        client.close()
+        SqlOk([], [], 0)
+    else
+      match py.try(client.query(sql))
+      case Err(e) =>
+        client.close()
+        SqlErr("Execution error: " + e.message)
+      case Ok(res) =>
+        var cols: List[String] = []
+        var rows: List[List[SqlValue]] = []
+        for name in py.iter(res.column_names) do
+          cols = cols + name.asString
+        for rawRow in py.iter(res.result_rows) do
+          var cells: List[SqlValue] = []
+          for i in 0 to (cols.size - 1) do
+            cells = cells + toSqlValue(rawRow[i])
+          rows = rows + cells
+        client.close()
+        SqlOk(cols, rows, rows.size)
+
+  // ── private ─────────────────────────────────────────────────────────────────
+
+  private def openClient(): py.Dynamic =
+    val ch       = py.module("clickhouse_connect")
+    val urlparse = py.module("urllib.parse")
+    val builtins = py.module("builtins")
+    val u        = urlparse.urlparse(dsn)
+    val host     = builtins.str(u.hostname).asString
+    val user     = builtins.str(u.username).asString
+    val pwd      = builtins.str(u.password).asString
+    val database = if schema != "" then schema
+                   else builtins.str(u.path).asString.split("/")[1]
+    val port     = match py.try(u.port.asInt)
+      case Ok(p)  => p
+      case Err(_) => 8123
+    match py.try(ch.get_client(host=host, port=port, username=user, password=pwd, database=database))
+    case Err(e)   => abort("ClickhouseDriver: cannot connect: " + e.message)
+    case Ok(c)    => c
+
+end

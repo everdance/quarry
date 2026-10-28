@@ -121,8 +121,91 @@ section DB
       case Ok(client) =>
         new BigqueryAdapter(client, project, ds.schema)
 
+    case "snowflake" =>
+      val sf       = py.module("snowflake.connector")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val account  = builtins.str(u.hostname).asString
+      val database = builtins.str(u.path).asString.split("/")[1]
+      val qparams  = urlparse.parse_qs(builtins.str(u.query).asString)
+      val wh       = match py.try(qparams["warehouse"])
+        case Ok(v)  => v[0].asString
+        case Err(_) => ""
+      match py.try(sf.connect(user=user, password=pwd, account=account,
+                               database=database, schema=ds.schema, warehouse=wh))
+      case Err(e)   => abort("DB.open: cannot connect to Snowflake: " + e.message)
+      case Ok(conn) => new SnowflakeAdapter(conn, database, ds.schema)
+
+    case "redshift" =>
+      val rs       = py.module("redshift_connector")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val host     = builtins.str(u.hostname).asString
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val database = builtins.str(u.path).asString.split("/")[1]
+      val port     = match py.try(u.port.asInt)
+        case Ok(p)  => p
+        case Err(_) => 5439
+      match py.try(rs.connect(host=host, database=database, user=user, password=pwd, port=port))
+      case Err(e)   => abort("DB.open: cannot connect to Redshift: " + e.message)
+      case Ok(conn) =>
+        val schema = if ds.schema != "" then ds.schema else "public"
+        new RedshiftAdapter(conn, schema)
+
+    case "mssql" =>
+      val pymssql  = py.module("pymssql")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val host     = builtins.str(u.hostname).asString
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val database = builtins.str(u.path).asString.split("/")[1]
+      val port     = match py.try(u.port.asInt)
+        case Ok(p)  => p
+        case Err(_) => 1433
+      match py.try(pymssql.connect(server=host, user=user, password=pwd, database=database, port=port))
+      case Err(e)   => abort("DB.open: cannot connect to SQL Server: " + e.message)
+      case Ok(conn) =>
+        val schema = if ds.schema != "" then ds.schema else "dbo"
+        new MssqlAdapter(conn, schema)
+
+    case "clickhouse" =>
+      val ch       = py.module("clickhouse_connect")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val host     = builtins.str(u.hostname).asString
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val database = if ds.schema != "" then ds.schema
+                     else builtins.str(u.path).asString.split("/")[1]
+      val port     = match py.try(u.port.asInt)
+        case Ok(p)  => p
+        case Err(_) => 8123
+      match py.try(ch.get_client(host=host, port=port, username=user, password=pwd, database=database))
+      case Err(e)   => abort("DB.open: cannot connect to ClickHouse: " + e.message)
+      case Ok(client) => new ClickhouseAdapter(client, database)
+
+    case "databricks" =>
+      val dbsql    = py.module("databricks.sql")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val token    = builtins.str(u.username).asString
+      val host     = builtins.str(u.hostname).asString
+      val httpPath = builtins.str(u.path).asString
+      match py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
+      case Err(e)   => abort("DB.open: cannot connect to Databricks: " + e.message)
+      case Ok(conn) => new DatabricksAdapter(conn, ds.schema)
+
     case _ =>
-      abort("DB.open: unsupported DSN scheme (expected sqlite:///, postgresql://, mysql://, or bigquery://): " + ds.dsn)
+      abort("DB.open: unsupported DSN scheme (expected sqlite:///, postgresql://, mysql://, bigquery://, snowflake://, redshift://, mssql://, clickhouse://, or databricks://): " + ds.dsn)
 
   //[ Ping a remote datasource to test liveness. Returns true if a connection can
     ! be established. SQLite DSNs are always local — they return true immediately
@@ -160,6 +243,94 @@ section DB
       match py.try(bq.Client(project=project).query("SELECT 1").result())
       case Err(e) => false ~ e.message
       case Ok(_)  => true ~ ""
+    case "snowflake" =>
+      val sf       = py.module("snowflake.connector")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val account  = builtins.str(u.hostname).asString
+      val database = builtins.str(u.path).asString.split("/")[1]
+      val qparams  = urlparse.parse_qs(builtins.str(u.query).asString)
+      val wh       = match py.try(qparams["warehouse"])
+        case Ok(v)  => v[0].asString
+        case Err(_) => ""
+      match py.try(sf.connect(user=user, password=pwd, account=account,
+                               database=database, schema=ds.schema, warehouse=wh,
+                               login_timeout=5))
+      case Err(e)   => false ~ e.message
+      case Ok(conn) =>
+        conn.close()
+        true ~ ""
+    case "redshift" =>
+      val rs       = py.module("redshift_connector")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val host     = builtins.str(u.hostname).asString
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val database = builtins.str(u.path).asString.split("/")[1]
+      val port     = match py.try(u.port.asInt)
+        case Ok(p)  => p
+        case Err(_) => 5439
+      match py.try(rs.connect(host=host, database=database, user=user, password=pwd,
+                               port=port, timeout=5))
+      case Err(e)   => false ~ e.message
+      case Ok(conn) =>
+        conn.close()
+        true ~ ""
+    case "mssql" =>
+      val pymssql  = py.module("pymssql")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val host     = builtins.str(u.hostname).asString
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val database = builtins.str(u.path).asString.split("/")[1]
+      val port     = match py.try(u.port.asInt)
+        case Ok(p)  => p
+        case Err(_) => 1433
+      match py.try(pymssql.connect(server=host, user=user, password=pwd,
+                                    database=database, port=port, login_timeout=5))
+      case Err(e)   => false ~ e.message
+      case Ok(conn) =>
+        conn.close()
+        true ~ ""
+    case "clickhouse" =>
+      val ch       = py.module("clickhouse_connect")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val host     = builtins.str(u.hostname).asString
+      val user     = builtins.str(u.username).asString
+      val pwd      = builtins.str(u.password).asString
+      val database = if ds.schema != "" then ds.schema
+                     else builtins.str(u.path).asString.split("/")[1]
+      val port     = match py.try(u.port.asInt)
+        case Ok(p)  => p
+        case Err(_) => 8123
+      match py.try(ch.get_client(host=host, port=port, username=user, password=pwd,
+                                  database=database, connect_timeout=5))
+      case Err(e)   => false ~ e.message
+      case Ok(client) =>
+        client.close()
+        true ~ ""
+    case "databricks" =>
+      val dbsql    = py.module("databricks.sql")
+      val urlparse = py.module("urllib.parse")
+      val builtins = py.module("builtins")
+      val u        = urlparse.urlparse(ds.dsn)
+      val token    = builtins.str(u.username).asString
+      val host     = builtins.str(u.hostname).asString
+      val httpPath = builtins.str(u.path).asString
+      match py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
+      case Err(e)   => false ~ e.message
+      case Ok(conn) =>
+        conn.close()
+        true ~ ""
     case "sqlite" => true ~ ""
     case _ =>  false ~ "unknown source"
 

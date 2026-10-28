@@ -57,11 +57,16 @@ private def run(): Unit receives stdout =
     val canWrite = item["can_write"].asBool
     val driver: Driver =
       match kind
-      case "sqlite"   => new SqliteDriver(dsn.split("///")[1])
-      case "postgres" => new PostgresDriver(dsn, schema)
-      case "mysql"    => new MySqlDriver(dsn, schema)
-      case "bigquery" => new BigqueryDriver(dsn, schema)
-      case _          => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
+      case "sqlite"     => new SqliteDriver(dsn.split("///")[1])
+      case "postgres"   => new PostgresDriver(dsn, schema)
+      case "mysql"      => new MySqlDriver(dsn, schema)
+      case "bigquery"   => new BigqueryDriver(dsn, schema)
+      case "snowflake"  => new SnowflakeDriver(dsn, schema)
+      case "redshift"   => new RedshiftDriver(dsn, schema)
+      case "mssql"      => new MssqlDriver(dsn, schema)
+      case "clickhouse" => new ClickhouseDriver(dsn, schema)
+      case "databricks" => new DatabricksDriver(dsn, schema)
+      case _            => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
     val cap: SqlCap = new SqlCapImpl(driver, tables, canWrite)
     capsMap = capsMap ++ Map(id ~ cap)
 
@@ -206,6 +211,26 @@ section Cap
   //[ Construct a SqlCap backed by a BigQuery project/dataset. //]
   def bigquery(dsn: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
     new SqlCapImpl(new BigqueryDriver(dsn, dataset), tables, canWrite)
+
+  //[ Construct a SqlCap backed by a Snowflake connection. //]
+  def snowflake(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new SnowflakeDriver(dsn, schema), tables, canWrite)
+
+  //[ Construct a SqlCap backed by an Amazon Redshift connection. //]
+  def redshift(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new RedshiftDriver(dsn, schema), tables, canWrite)
+
+  //[ Construct a SqlCap backed by a SQL Server / Azure SQL connection. //]
+  def mssql(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new MssqlDriver(dsn, schema), tables, canWrite)
+
+  //[ Construct a SqlCap backed by a ClickHouse connection. //]
+  def clickhouse(dsn: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new ClickhouseDriver(dsn, database), tables, canWrite)
+
+  //[ Construct a SqlCap backed by a Databricks SQL Warehouse connection. //]
+  def databricks(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new DatabricksDriver(dsn, schema), tables, canWrite)
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────

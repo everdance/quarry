@@ -1,0 +1,84 @@
+//[ ClickhouseDb.jo
+  !
+  ! ClickHouse implementation of DbAdapter via clickhouse-connect.
+  !
+  ! DSN format:   clickhouse://user:password@host:8123/database
+  ! Schema field: ClickHouse database name (ClickHouse has no schema layer below database)
+  !
+  ! Authentication uses user/password credentials embedded in the DSN.
+  !
+  ! Placeholder style: clickhouse-connect uses named {param:Type} style — incompatible
+  ! with the ? placeholder convention. query() and exec() abort if called with a
+  ! non-empty params list. In practice this is only reached via tables() and
+  ! tableColumns() which build queries with inline literal values.
+  !
+  ! Transaction model: ClickHouse has no traditional transactions. Every statement
+  ! is auto-committed. exec() returns 0 as affected row count (the HTTP interface
+  ! does not expose DML row counts reliably for all statement types).
+//]
+
+namespace admin
+
+class ClickhouseAdapter(client: py.Dynamic, database: String)
+  view DbAdapter
+
+  def query(sql: String, params: py.List): QueryResult =
+    if py.len(params) > 0 then
+      abort("ClickhouseAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
+    val res  = client.query(sql)
+    var cols: List[String] = []
+    for name in py.iter(res.column_names) do
+      cols = cols + name.asString
+    val pyRows = py.list()
+    for row in py.iter(res.result_rows) do
+      pyRows.append(row)
+    new QueryResult(cols, pyRows)
+
+  def exec(sql: String, params: py.List): Int =
+    if py.len(params) > 0 then
+      abort("ClickhouseAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
+    val _ = client.command(sql)
+    0
+
+  def script(ddl: String): Unit =
+    val builtins = py.module("builtins")
+    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
+      val stmt = builtins.str(rawStmt).strip().asString
+      if stmt != "" then
+        val _ = client.command(stmt)
+
+  def tables(): List[String] =
+    val sql  = "SELECT name FROM system.tables WHERE database = '" +
+               database.replace("'", "\\'") + "' AND engine NOT LIKE 'System%'" +
+               " AND name NOT LIKE '\\_sa\\_%' ORDER BY name"
+    val res  = client.query(sql)
+    var result: List[String] = []
+    for row in py.iter(res.result_rows) do
+      result = result + row[0].asString
+    result
+
+  //[ Uses system.columns for metadata. ClickHouse PKs are part of the
+    ! ORDER BY ENGINE clause, not constraints; is_in_primary_key reflects
+    ! columns declared in the table's primary key tuple.
+    ! Nullable columns have type wrapped as Nullable(T).
+  //]
+  def tableColumns(name: String): py.List =
+    val sql  = "SELECT name, type, is_in_primary_key FROM system.columns" +
+               " WHERE database = '" + database.replace("'", "\\'") + "'" +
+               " AND table = '" + name.replace("'", "\\'") + "'" +
+               " ORDER BY position"
+    val res  = client.query(sql)
+    val result = py.list()
+    for row in py.iter(res.result_rows) do
+      val colName = row[0].asString
+      val colType = row[1].asString
+      result.append(py.dict:
+        "name"     ~ colName
+        "type"     ~ colType
+        "nullable" ~ colType.startsWith("Nullable(")
+        "pk"       ~ (row[2].asInt != 0))
+    result
+
+  def close(): Unit =
+    val _ = py.try(client.close())
+end

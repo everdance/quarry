@@ -1,0 +1,99 @@
+//[ RedshiftDb.jo
+  !
+  ! Amazon Redshift implementation of DbAdapter via redshift_connector.
+  !
+  ! DSN format:   redshift://user:password@host:5439/database
+  ! Schema field: Redshift schema name (default: public)
+  !
+  ! Authentication uses user/password credentials embedded in the DSN.
+  ! IAM auth is not supported through this adapter; use database user credentials.
+  !
+  ! Placeholder style: redshift_connector uses %s (psycopg2-compatible).
+  ! translatePlaceholders() converts ? → %s.
+  !
+  ! Transaction model: Redshift supports transactions. exec() does not
+  ! auto-commit — call commit() after a logical unit of work. script() commits.
+//]
+
+namespace admin
+
+class RedshiftAdapter(conn: py.Dynamic, schema: String)
+  view DbAdapter
+
+  def query(sql: String, params: py.List): QueryResult =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    val desc = cur.description
+    var cols: List[String] = []
+    var rows = cur.fetchall()
+    for colDesc in py.iter(desc) do
+      cols = cols + colDesc[0].asString
+    new QueryResult(cols, rows.cast[py.List])
+
+  def exec(sql: String, params: py.List): Int =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    cur.rowcount.asInt
+
+  def script(ddl: String): Unit =
+    val cur      = conn.cursor()
+    val builtins = py.module("builtins")
+    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
+      val stmt = builtins.str(rawStmt).strip().asString
+      if stmt != "" then cur.execute(stmt)
+    conn.commit()
+
+  def tables(): List[String] =
+    val cur = conn.cursor()
+    cur.execute("""
+      SELECT table_name
+      FROM information_schema.tables
+      WHERE table_schema = %s
+        AND table_type = 'BASE TABLE'
+        AND table_name NOT LIKE '\\_sa\\_%'
+      ORDER BY table_name
+    """, py.list(schema))
+    var result: List[String] = []
+    for row in py.iter(cur.fetchall()) do
+      result = result + row[0].asString
+    result
+
+  def tableColumns(name: String): py.List =
+    val cur = conn.cursor()
+    cur.execute("""
+      SELECT c.column_name,
+             c.data_type,
+             c.is_nullable,
+             CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END
+      FROM information_schema.columns c
+      LEFT JOIN (
+        SELECT kcu.column_name
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+          ON tc.constraint_name = kcu.constraint_name
+         AND tc.table_schema    = kcu.table_schema
+         AND tc.table_name      = kcu.table_name
+        WHERE tc.constraint_type = 'PRIMARY KEY'
+          AND tc.table_schema = %s AND tc.table_name = %s
+      ) pk ON c.column_name = pk.column_name
+      WHERE c.table_schema = %s AND c.table_name = %s
+      ORDER BY c.ordinal_position
+    """, py.list(schema, name, schema, name))
+    val result = py.list()
+    for row in py.iter(cur.fetchall()) do
+      result.append(py.dict:
+        "name"     ~ row[0].asString
+        "type"     ~ row[1].asString
+        "nullable" ~ (row[2].asString == "YES")
+        "pk"       ~ row[3].asBool)
+    result
+
+  def close(): Unit =
+    conn.close()
+
+  // ── private ─────────────────────────────────────────────────────────────────
+
+  //[ Translate ? placeholders to %s for redshift_connector. //]
+  private def translatePlaceholders(sql: String): String =
+    sql.replace("?", "%s")
+end

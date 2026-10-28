@@ -1,0 +1,99 @@
+//[ SnowflakeDriver.jo
+  !
+  ! Snowflake implementation of Driver via snowflake-connector-python.
+  !
+  ! DSN format:   snowflake://user:password@account.region/database?warehouse=WAREHOUSE
+  ! Schema field: Snowflake schema name (e.g. PUBLIC)
+  !
+  ! Opens a fresh connection per operation and closes it immediately after,
+  ! keeping the privilege boundary tight within the sandbox.
+  !
+  ! fetchSchema() queries information_schema.columns to reconstruct a
+  ! CREATE TABLE–style description. pk is always false because Snowflake
+  ! primary keys are unenforced constraints not reliably queryable via
+  ! information_schema without additional privilege checks.
+  !
+  ! executeSql() executes verbatim LLM-generated SQL (already validated by
+  ! SqlGuard). Snowflake auto-commits DML in autocommit mode (the default).
+//]
+
+namespace sandbox.runtime
+
+import sandbox.api.*
+
+class SnowflakeDriver(dsn: String, schema: String)
+  view Driver
+
+  def fetchSchema(table: String): String =
+    val conn = connect()
+    val cur  = conn.cursor()
+    match py.try(cur.execute("""
+      SELECT column_name, data_type, is_nullable
+      FROM information_schema.columns
+      WHERE table_schema = %s AND table_name = %s
+      ORDER BY ordinal_position
+    """, py.list(schema.toUpper(), table.toUpper())))
+    case Err(_) =>
+      conn.close()
+      ""
+    case Ok(_) =>
+      val rows = cur.fetchall()
+      if py.len(rows) == 0 then
+        conn.close()
+        ""
+      else
+        var lines: List[String] = []
+        for row in py.iter(rows) do
+          val colName  = row[0].asString
+          val dataType = row[1].asString
+          val nullable = row[2].asString == "YES"
+          var colDef   = "  " + colName + " " + dataType
+          if !nullable then colDef = colDef + " NOT NULL"
+          lines = lines + colDef
+        conn.close()
+        "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
+
+  def executeSql(sql: String, isDml: Bool): SqlResult =
+    val conn = connect()
+    val cur  = conn.cursor()
+    cur.execute(sql)
+
+    if isDml then
+      val count = cur.rowcount.asInt
+      conn.close()
+      SqlOk([], [], count)
+    else
+      var cols: List[String] = []
+      var rows: List[List[SqlValue]] = []
+      val desc = cur.description
+      for colDesc in py.iter(desc) do
+        cols = cols + colDesc[0].asString
+      for rawRow in py.iter(cur.fetchall()) do
+        var cells: List[SqlValue] = []
+        for i in 0 to (cols.size - 1) do
+          cells = cells + toSqlValue(rawRow[i])
+        rows = rows + cells
+      conn.close()
+      SqlOk(cols, rows, rows.size)
+
+  // ── private ─────────────────────────────────────────────────────────────────
+
+  private def connect(): py.Dynamic =
+    val sf       = py.module("snowflake.connector")
+    val urlparse = py.module("urllib.parse")
+    val builtins = py.module("builtins")
+    val u        = urlparse.urlparse(dsn)
+    val user     = builtins.str(u.username).asString
+    val pwd      = builtins.str(u.password).asString
+    val account  = builtins.str(u.hostname).asString
+    val database = builtins.str(u.path).asString.split("/")[1]
+    val qparams  = urlparse.parse_qs(builtins.str(u.query).asString)
+    val whList   = match py.try(qparams["warehouse"])
+      case Ok(v)  => v[0].asString
+      case Err(_) => ""
+    match py.try(sf.connect(user=user, password=pwd, account=account,
+                             database=database, schema=schema, warehouse=whList))
+    case Err(e)   => abort("SnowflakeDriver: cannot connect: " + e.message)
+    case Ok(conn) => conn
+
+end
