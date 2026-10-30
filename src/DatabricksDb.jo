@@ -61,7 +61,7 @@ class DatabricksAdapter(conn: py.Dynamic, schema: String)
 
   def tableColumns(name: String): List[Column] =
     val parts    = schema.split("\\.")
-    val dbSchema = if py.len(py.dynamic(parts)) > 1 then parts[1] else parts[0]
+    val dbSchema = if parts.size > 1 then parts[1] else parts[0]
     val cur = conn.cursor()
     cur.execute("""
       SELECT column_name, full_data_type, is_nullable

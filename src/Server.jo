@@ -198,7 +198,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def heartbeat(): Unit receives stdout =
     while true do
       pingSources()
-      py.module("time").sleep(3.0)
+      py.module("time").sleep(10.0)
 
   private def pingSources(): Unit receives stdout =
     for ds in config.datasources do
@@ -416,7 +416,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   //[ Environment variables handed to every guest program for this user.
     !
     ! HARPE_DATASOURCES — JSON array of datasource descriptors, each with:
-    !                       id, kind, dsn, schema, tables (comma-separated), can_write (bool)
+    !                       id, kind, host, port, user, password, database, schema,
+    !                       warehouse, http_path, dsn (SQLite only),
+    !                       tables (comma-separated), can_write (bool)
     !
     ! The sandbox runtime reads this and constructs one SqlCapImpl per datasource,
     ! exposed to guest code as dbs["<id>"]. The guest code cannot see or override them.
@@ -433,7 +435,14 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
           "id"        ~ ds.id
           "kind"      ~ ds.kind
           "dsn"       ~ ds.dsn
+          "host"      ~ ds.host
+          "port"      ~ ds.port
+          "user"      ~ ds.user
+          "password"  ~ ds.password
+          "database"  ~ ds.database
           "schema"    ~ ds.schema
+          "warehouse" ~ ds.warehouse
+          "http_path" ~ ds.httpPath
           "tables"    ~ allTables.join(",")
           "can_write" ~ user.canWrite)
     Map(

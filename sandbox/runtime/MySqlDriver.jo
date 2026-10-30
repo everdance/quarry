@@ -1,9 +1,6 @@
 //[ MySqlDriver.jo
   !
   ! MySQL implementation of Driver via mysql-connector-python.
-  ! Constructed with the full mysql:// DSN and the target database name
-  ! (schema field in HARPE_DATASOURCES — MySQL treats schema and database
-  ! as synonyms, so "schema" here is the MySQL database to USE).
   !
   ! Opens a fresh connection per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
@@ -21,7 +18,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class MySqlDriver(dsn: String, schema: String)
+class MySqlDriver(host: String, port: Int, user: String, password: String, database: String)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -64,15 +61,9 @@ class MySqlDriver(dsn: String, schema: String)
   // ── private ─────────────────────────────────────────────────────────────────
 
   private def connect(): py.Dynamic =
-    val mysql    = py.module("mysql.connector")
-    val urlparse = py.module("urllib.parse")
-    val u        = urlparse.urlparse(dsn)
-    val host     = u.hostname.asString
-    val user     = u.username.asString
-    val pwd      = u.password.asString
-    val db       = if schema != "" then schema
-                   else u.path.asString.split("/")[1]
-    match py.try(mysql.connect(host=host, user=user, password=pwd, database=db))
+    val mysql = py.module("mysql.connector")
+    val p     = if port != 0 then port else 3306
+    match py.try(mysql.connect(host=host, user=user, password=password, database=database, port=p))
     case Err(e)   => abort("MySqlDriver: cannot connect: " + e.message)
     case Ok(conn) => conn
 

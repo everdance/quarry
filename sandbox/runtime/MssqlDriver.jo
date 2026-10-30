@@ -2,9 +2,6 @@
   !
   ! Microsoft SQL Server / Azure SQL implementation of Driver via pymssql.
   !
-  ! DSN format:   mssql://user:password@host:1433/database
-  ! Schema field: SQL Server schema name (default: dbo)
-  !
   ! Opens a fresh connection per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
   !
@@ -20,7 +17,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class MssqlDriver(dsn: String, schema: String)
+class MssqlDriver(host: String, port: Int, user: String, password: String, database: String, schema: String)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -93,17 +90,10 @@ class MssqlDriver(dsn: String, schema: String)
   // ── private ─────────────────────────────────────────────────────────────────
 
   private def connect(): py.Dynamic =
-    val pymssql  = py.module("pymssql")
-    val urlparse = py.module("urllib.parse")
-    val u        = urlparse.urlparse(dsn)
-    val host     = u.hostname.asString
-    val user     = u.username.asString
-    val pwd      = u.password.asString
-    val database = u.path.asString.split("/")[1]
-    val port     = match py.try(u.port.asInt)
-      case Ok(p)  => p
-      case Err(_) => 1433
-    match py.try(pymssql.connect(server=host, user=user, password=pwd, database=database, port=port))
+    val pymssql = py.module("pymssql")
+    val p       = if port != 0 then port else 1433
+    match py.try(pymssql.connect(server=host, user=user, password=password,
+                                  database=database, port=p))
     case Err(e)   => abort("MssqlDriver: cannot connect: " + e.message)
     case Ok(conn) => conn
 

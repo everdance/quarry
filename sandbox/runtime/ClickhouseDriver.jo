@@ -2,8 +2,7 @@
   !
   ! ClickHouse implementation of Driver via clickhouse-connect.
   !
-  ! DSN format:   clickhouse://user:password@host:8123/database
-  ! Schema field: ClickHouse database name
+  ! database: ClickHouse database name (ClickHouse has no schema layer below database)
   !
   ! Opens a fresh client per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
@@ -21,14 +20,13 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class ClickhouseDriver(dsn: String, schema: String)
+class ClickhouseDriver(host: String, port: Int, user: String, password: String, database: String)
   view Driver
 
   def fetchSchema(table: String): String =
     val client = openClient()
-    val db     = schema
     val sql    = "SELECT name, type, is_in_primary_key FROM system.columns" +
-                 " WHERE database = '" + db.replace("'", "\\'") + "'" +
+                 " WHERE database = '" + database.replace("'", "\\'") + "'" +
                  " AND table = '" + table.replace("'", "\\'") + "'" +
                  " ORDER BY position"
     match py.try(client.query(sql))
@@ -89,19 +87,11 @@ class ClickhouseDriver(dsn: String, schema: String)
   // ── private ─────────────────────────────────────────────────────────────────
 
   private def openClient(): py.Dynamic =
-    val ch       = py.module("clickhouse_connect")
-    val urlparse = py.module("urllib.parse")
-    val u        = urlparse.urlparse(dsn)
-    val host     = u.hostname.asString
-    val user     = u.username.asString
-    val pwd      = u.password.asString
-    val database = if schema != "" then schema
-                   else u.path.asString.split("/")[1]
-    val port     = match py.try(u.port.asInt)
-      case Ok(p)  => p
-      case Err(_) => 8123
-    match py.try(ch.get_client(host=host, port=port, username=user, password=pwd, database=database))
-    case Err(e)   => abort("ClickhouseDriver: cannot connect: " + e.message)
-    case Ok(c)    => c
+    val ch = py.module("clickhouse_connect")
+    val p  = if port != 0 then port else 8123
+    match py.try(ch.get_client(host=host, port=p, username=user, password=password,
+                                database=database))
+    case Err(e) => abort("ClickhouseDriver: cannot connect: " + e.message)
+    case Ok(c)  => c
 
 end

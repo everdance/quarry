@@ -2,11 +2,11 @@
   !
   ! Databricks SQL Warehouse implementation of Driver via databricks-sql-connector.
   !
-  ! DSN format:   databricks://token@server_hostname/sql/1.0/warehouses/warehouse_id
-  !               The token is the Databricks personal access token (username component).
-  !               The path is the SQL Warehouse HTTP path.
-  ! Schema field: catalog.schema or schema (e.g. "main.default" or "default").
-  !               If schema contains a dot the first segment is the catalog name.
+  ! host:     Databricks workspace hostname (e.g. my-workspace.azuredatabricks.net)
+  ! httpPath: SQL Warehouse HTTP path (e.g. /sql/1.0/warehouses/my_warehouse_id)
+  ! token:    Databricks personal access token
+  ! schema:   catalog.schema or schema (e.g. "main.default" or "default").
+  !           If schema contains a dot the first segment is the catalog name.
   !
   ! Opens a fresh connection per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
@@ -22,14 +22,14 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class DatabricksDriver(dsn: String, schema: String)
+class DatabricksDriver(host: String, httpPath: String, token: String, schema: String)
   view Driver
 
   def fetchSchema(table: String): String =
     val conn     = connect()
     val cur      = conn.cursor()
     val parts    = schema.split("\\.")
-    val dbSchema = if py.len(py.dynamic(parts)) > 1 then parts[1] else parts[0]
+    val dbSchema = if parts.size > 1 then parts[1] else parts[0]
     match py.try(cur.execute("""
       SELECT column_name, full_data_type, is_nullable
       FROM information_schema.columns
@@ -83,12 +83,7 @@ class DatabricksDriver(dsn: String, schema: String)
   // ── private ─────────────────────────────────────────────────────────────────
 
   private def connect(): py.Dynamic =
-    val dbsql    = py.module("databricks.sql")
-    val urlparse = py.module("urllib.parse")
-    val u        = urlparse.urlparse(dsn)
-    val token    = u.username.asString
-    val host     = u.hostname.asString
-    val httpPath = u.path.asString
+    val dbsql = py.module("databricks.sql")
     match py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
     case Err(e)   => abort("DatabricksDriver: cannot connect: " + e.message)
     case Ok(conn) => conn

@@ -7,9 +7,16 @@
   ! Privilege data is passed from the server via a single environment variable:
   !   HARPE_DATASOURCES   JSON array of datasource descriptors, each with:
   !                         id        — datasource identifier (key in dbs map)
-  !                         kind      — driver type: "sqlite", "postgres", or "mysql"
-  !                         dsn       — canonical DSN
-  !                         schema    — schema/database name (empty for SQLite)
+  !                         kind      — driver type (sqlite, postgres, mysql, ...)
+  !                         host      — server hostname; BigQuery: project ID
+  !                         port      — server port (0 = driver default)
+  !                         user      — database username
+  !                         password  — database password; Databricks: access token
+  !                         database  — database name
+  !                         schema    — schema name (empty for SQLite/ClickHouse)
+  !                         warehouse — Snowflake warehouse name
+  !                         http_path — Databricks SQL warehouse HTTP path
+  !                         dsn       — file-path DSN for SQLite only
   !                         tables    — comma-separated list of all accessible tables
   !                         can_write — true if the user may INSERT/UPDATE
   !
@@ -51,21 +58,28 @@ private def run(): Unit receives stdout =
   for item in py.iter(dsArr) do
     val id       = item["id"].asString
     val kind     = item["kind"].asString
-    val dsn      = item["dsn"].asString
+    val host     = item["host"].asString
+    val port     = item["port"].asInt
+    val user     = item["user"].asString
+    val password = item["password"].asString
+    val database = item["database"].asString
     val schema   = item["schema"].asString
+    val warehouse = item["warehouse"].asString
+    val httpPath  = item["http_path"].asString
+    val dsn      = item["dsn"].asString
     val tables   = item["tables"].asString.split(",").map(t => t.trim).select(t => t != "")
     val canWrite = item["can_write"].asBool
     val driver: Driver =
       match kind
       case "sqlite"     => new SqliteDriver(dsn.split("///")[1])
-      case "postgres"   => new PostgresDriver(dsn, schema)
-      case "mysql"      => new MySqlDriver(dsn, schema)
-      case "bigquery"   => new BigqueryDriver(dsn, schema)
-      case "snowflake"  => new SnowflakeDriver(dsn, schema)
-      case "redshift"   => new RedshiftDriver(dsn, schema)
-      case "mssql"      => new MssqlDriver(dsn, schema)
-      case "clickhouse" => new ClickhouseDriver(dsn, schema)
-      case "databricks" => new DatabricksDriver(dsn, schema)
+      case "postgres"   => new PostgresDriver(host, port, user, password, database, schema)
+      case "mysql"      => new MySqlDriver(host, port, user, password, database)
+      case "bigquery"   => new BigqueryDriver(host, schema)
+      case "snowflake"  => new SnowflakeDriver(host, user, password, database, warehouse, schema)
+      case "redshift"   => new RedshiftDriver(host, port, user, password, database, schema)
+      case "mssql"      => new MssqlDriver(host, port, user, password, database, schema)
+      case "clickhouse" => new ClickhouseDriver(host, port, user, password, database)
+      case "databricks" => new DatabricksDriver(host, httpPath, password, schema)
       case _            => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
     val cap: SqlCap = new SqlCapImpl(driver, tables, canWrite)
     capsMap = capsMap ++ Map(id ~ cap)
@@ -201,36 +215,36 @@ section Cap
     new SqlCapImpl(new SqliteDriver(dbPath), tables, canWrite)
 
   //[ Construct a SqlCap backed by a PostgreSQL connection. //]
-  def postgres(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(new PostgresDriver(dsn, schema), tables, canWrite)
+  def postgres(host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new PostgresDriver(host, port, user, password, database, schema), tables, canWrite)
 
   //[ Construct a SqlCap backed by a MySQL connection. //]
-  def mysql(dsn: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(new MySqlDriver(dsn, database), tables, canWrite)
+  def mysql(host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new MySqlDriver(host, port, user, password, database), tables, canWrite)
 
   //[ Construct a SqlCap backed by a BigQuery project/dataset. //]
-  def bigquery(dsn: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(new BigqueryDriver(dsn, dataset), tables, canWrite)
+  def bigquery(project: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new BigqueryDriver(project, dataset), tables, canWrite)
 
   //[ Construct a SqlCap backed by a Snowflake connection. //]
-  def snowflake(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(new SnowflakeDriver(dsn, schema), tables, canWrite)
+  def snowflake(account: String, user: String, password: String, database: String, warehouse: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new SnowflakeDriver(account, user, password, database, warehouse, schema), tables, canWrite)
 
   //[ Construct a SqlCap backed by an Amazon Redshift connection. //]
-  def redshift(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(new RedshiftDriver(dsn, schema), tables, canWrite)
+  def redshift(host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new RedshiftDriver(host, port, user, password, database, schema), tables, canWrite)
 
   //[ Construct a SqlCap backed by a SQL Server / Azure SQL connection. //]
-  def mssql(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(new MssqlDriver(dsn, schema), tables, canWrite)
+  def mssql(host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new MssqlDriver(host, port, user, password, database, schema), tables, canWrite)
 
   //[ Construct a SqlCap backed by a ClickHouse connection. //]
-  def clickhouse(dsn: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(new ClickhouseDriver(dsn, database), tables, canWrite)
+  def clickhouse(host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new ClickhouseDriver(host, port, user, password, database), tables, canWrite)
 
   //[ Construct a SqlCap backed by a Databricks SQL Warehouse connection. //]
-  def databricks(dsn: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(new DatabricksDriver(dsn, schema), tables, canWrite)
+  def databricks(host: String, httpPath: String, token: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
+    new SqlCapImpl(new DatabricksDriver(host, httpPath, token, schema), tables, canWrite)
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────

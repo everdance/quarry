@@ -1,7 +1,8 @@
 //[ DbAdapter.jo
   !
   ! Interface for a live database connection. Abstracts the underlying driver
-  ! (SQLite, PostgreSQL).
+  ! (SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift, SQL Server,
+  ! ClickHouse, Databricks).
   !
   ! Obtain an instance via DB.open(ds).
   ! Always call close() when done — connections are held open until explicitly closed.
@@ -85,246 +86,171 @@ section DB
       case Err(e) => abort("DB.open: cannot connect to " + dsn + ": " + e.message)
       case Ok(conn) => conn
 
-  //[ Open a connection for the given DSN with an explicit schema //]
+  //[ Open a connection for the given DataSource. //]
   def open(ds: DataSource): DbAdapter =
     match ds.kind
     case "sqlite" => new SqliteAdapter(openSqlite(ds.dsn))
 
     case "postgres" =>
       val psycopg2 = py.module("psycopg2")
-      match py.try(psycopg2.connect(ds.dsn))
+      val port     = if ds.port != 0 then ds.port else 5432
+      match py.try(psycopg2.connect(host=ds.host, user=ds.user, password=ds.password,
+                                    dbname=ds.database, port=port))
       case Err(e) => abort("DB.open: cannot connect to PostgreSQL: " + e.message)
       case Ok(conn) =>
+        val schema = if ds.schema != "" then ds.schema else "public"
         val cur = conn.cursor()
-        cur.execute("SET search_path TO " + ds.schema)
+        cur.execute("SET search_path TO " + schema)
         conn.commit()
-        new PostgresAdapter(conn, ds.schema)
+        new PostgresAdapter(conn, schema)
 
     case "mysql" =>
-      val mysql    = py.module("mysql.connector")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val host     = u.hostname.asString
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val dbName   = if ds.schema != "" then ds.schema
-                     else u.path.asString.split("/")[1]
-      match py.try(mysql.connect(host=host, user=user, password=pwd, database=dbName))
+      val mysql = py.module("mysql.connector")
+      val port  = if ds.port != 0 then ds.port else 3306
+      match py.try(mysql.connect(host=ds.host, user=ds.user, password=ds.password,
+                                 database=ds.database, port=port))
       case Err(e) => abort("DB.open: cannot connect to MySQL: " + e.message)
       case Ok(conn) =>
-        new MysqlAdapter(conn, dbName)
+        new MysqlAdapter(conn, ds.database)
 
     case "bigquery" =>
-      val bq      = py.module("google.cloud.bigquery")
-      val project = ds.dsn.split("//")[1]
-      match py.try(bq.Client(project=project))
-      case Err(e) => abort("DB.open: cannot connect to BigQuery project '" + project + "': " + e.message)
+      val bq = py.module("google.cloud.bigquery")
+      match py.try(bq.Client(project=ds.host))
+      case Err(e) => abort("DB.open: cannot connect to BigQuery project '" + ds.host + "': " + e.message)
       case Ok(client) =>
-        new BigqueryAdapter(client, project, ds.schema)
+        new BigqueryAdapter(client, ds.host, ds.schema)
 
     case "snowflake" =>
-      val sf       = py.module("snowflake.connector")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val account  = u.hostname.asString
-      val database = u.path.asString.split("/")[1]
-      val qparams  = urlparse.parse_qs(u.query.asString)
-      val wh       = match py.try(qparams["warehouse"])
-        case Ok(v)  => v[0].asString
-        case Err(_) => ""
-      match py.try(sf.connect(user=user, password=pwd, account=account,
-                               database=database, schema=ds.schema, warehouse=wh))
+      val sf = py.module("snowflake.connector")
+      match py.try(sf.connect(user=ds.user, password=ds.password, account=ds.host,
+                               database=ds.database, schema=ds.schema, warehouse=ds.warehouse))
       case Err(e)   => abort("DB.open: cannot connect to Snowflake: " + e.message)
-      case Ok(conn) => new SnowflakeAdapter(conn, database, ds.schema)
+      case Ok(conn) => new SnowflakeAdapter(conn, ds.database, ds.schema)
 
     case "redshift" =>
-      val rs       = py.module("redshift_connector")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val host     = u.hostname.asString
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val database = u.path.asString.split("/")[1]
-      val port     = match py.try(u.port.asInt)
-        case Ok(p)  => p
-        case Err(_) => 5439
-      match py.try(rs.connect(host=host, database=database, user=user, password=pwd, port=port))
+      val rs   = py.module("redshift_connector")
+      val port = if ds.port != 0 then ds.port else 5439
+      match py.try(rs.connect(host=ds.host, database=ds.database, user=ds.user,
+                               password=ds.password, port=port))
       case Err(e)   => abort("DB.open: cannot connect to Redshift: " + e.message)
       case Ok(conn) =>
         val schema = if ds.schema != "" then ds.schema else "public"
         new RedshiftAdapter(conn, schema)
 
     case "mssql" =>
-      val pymssql  = py.module("pymssql")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val host     = u.hostname.asString
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val database = u.path.asString.split("/")[1]
-      val port     = match py.try(u.port.asInt)
-        case Ok(p)  => p
-        case Err(_) => 1433
-      match py.try(pymssql.connect(server=host, user=user, password=pwd, database=database, port=port))
+      val pymssql = py.module("pymssql")
+      val port    = if ds.port != 0 then ds.port else 1433
+      match py.try(pymssql.connect(server=ds.host, user=ds.user, password=ds.password,
+                                   database=ds.database, port=port))
       case Err(e)   => abort("DB.open: cannot connect to SQL Server: " + e.message)
       case Ok(conn) =>
         val schema = if ds.schema != "" then ds.schema else "dbo"
         new MssqlAdapter(conn, schema)
 
     case "clickhouse" =>
-      val ch       = py.module("clickhouse_connect")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val host     = u.hostname.asString
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val database = if ds.schema != "" then ds.schema
-                     else u.path.asString.split("/")[1]
-      val port     = match py.try(u.port.asInt)
-        case Ok(p)  => p
-        case Err(_) => 8123
-      match py.try(ch.get_client(host=host, port=port, username=user, password=pwd, database=database))
+      val ch   = py.module("clickhouse_connect")
+      val port = if ds.port != 0 then ds.port else 8123
+      match py.try(ch.get_client(host=ds.host, port=port, username=ds.user,
+                                  password=ds.password, database=ds.database))
       case Err(e)   => abort("DB.open: cannot connect to ClickHouse: " + e.message)
-      case Ok(client) => new ClickhouseAdapter(client, database)
+      case Ok(client) => new ClickhouseAdapter(client, ds.database)
 
     case "databricks" =>
-      val dbsql    = py.module("databricks.sql")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val token    = u.username.asString
-      val host     = u.hostname.asString
-      val httpPath = u.path.asString
-      match py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
+      val dbsql = py.module("databricks.sql")
+      match py.try(dbsql.connect(server_hostname=ds.host, http_path=ds.httpPath,
+                                  access_token=ds.password))
       case Err(e)   => abort("DB.open: cannot connect to Databricks: " + e.message)
       case Ok(conn) => new DatabricksAdapter(conn, ds.schema)
 
     case _ =>
-      abort("DB.open: unsupported DSN scheme (expected sqlite:///, postgresql://, mysql://, bigquery://, snowflake://, redshift://, mssql://, clickhouse://, or databricks://): " + ds.dsn)
+      abort("DB.open: unsupported datasource kind '" + ds.kind + "' for datasource '" + ds.id + "'")
 
   //[ Ping a remote datasource to test liveness. Returns true if a connection can
-    ! be established. SQLite DSNs are always local — they return true immediately
-    ! without any network attempt. PostgreSQL connections use a 5-second timeout.
+    ! be established. SQLite is always local — returns true immediately.
   //]
   def ping(ds: DataSource): Bool ~ String =
     match ds.kind
+    case "sqlite" => true ~ ""
+
     case "postgres" =>
-      val sep  = if ds.dsn.contains("?") then "&" else "?"
-      val tDsn = ds.dsn + sep + "connect_timeout=5"
       val psycopg2 = py.module("psycopg2")
-      match py.try(psycopg2.connect(tDsn))
+      val port     = if ds.port != 0 then ds.port else 5432
+      match py.try(psycopg2.connect(host=ds.host, user=ds.user, password=ds.password,
+                                    dbname=ds.database, port=port, connect_timeout=5))
       case Err(e)   => false ~ e.message
       case Ok(conn) =>
         conn.close()
         true ~ ""
+
     case "mysql" =>
-      val mysql    = py.module("mysql.connector")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val host     = u.hostname.asString
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val dbName   = if ds.schema != "" then ds.schema
-                     else u.path.asString.split("/")[1]
-      match py.try(mysql.connect(host=host, user=user, password=pwd, database=dbName, connection_timeout=5))
+      val mysql = py.module("mysql.connector")
+      val port  = if ds.port != 0 then ds.port else 3306
+      match py.try(mysql.connect(host=ds.host, user=ds.user, password=ds.password,
+                                 database=ds.database, port=port, connection_timeout=5))
       case Err(e)   => false ~ e.message
       case Ok(conn) =>
         conn.close()
         true ~ ""
+
     case "bigquery" =>
-      val bq      = py.module("google.cloud.bigquery")
-      val project = ds.dsn.split("//")[1]
-      match py.try(bq.Client(project=project).query("SELECT 1").result())
+      val bq = py.module("google.cloud.bigquery")
+      match py.try(bq.Client(project=ds.host).query("SELECT 1").result())
       case Err(e) => false ~ e.message
       case Ok(_)  => true ~ ""
+
     case "snowflake" =>
-      val sf       = py.module("snowflake.connector")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val account  = u.hostname.asString
-      val database = u.path.asString.split("/")[1]
-      val qparams  = urlparse.parse_qs(u.query.asString)
-      val wh       = match py.try(qparams["warehouse"])
-        case Ok(v)  => v[0].asString
-        case Err(_) => ""
-      match py.try(sf.connect(user=user, password=pwd, account=account,
-                               database=database, schema=ds.schema, warehouse=wh,
+      val sf = py.module("snowflake.connector")
+      match py.try(sf.connect(user=ds.user, password=ds.password, account=ds.host,
+                               database=ds.database, schema=ds.schema, warehouse=ds.warehouse,
                                login_timeout=5))
       case Err(e)   => false ~ e.message
       case Ok(conn) =>
         conn.close()
         true ~ ""
+
     case "redshift" =>
-      val rs       = py.module("redshift_connector")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val host     = u.hostname.asString
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val database = u.path.asString.split("/")[1]
-      val port     = match py.try(u.port.asInt)
-        case Ok(p)  => p
-        case Err(_) => 5439
-      match py.try(rs.connect(host=host, database=database, user=user, password=pwd,
-                               port=port, timeout=5))
+      val rs   = py.module("redshift_connector")
+      val port = if ds.port != 0 then ds.port else 5439
+      match py.try(rs.connect(host=ds.host, database=ds.database, user=ds.user,
+                               password=ds.password, port=port, timeout=5))
       case Err(e)   => false ~ e.message
       case Ok(conn) =>
         conn.close()
         true ~ ""
+
     case "mssql" =>
-      val pymssql  = py.module("pymssql")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val host     = u.hostname.asString
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val database = u.path.asString.split("/")[1]
-      val port     = match py.try(u.port.asInt)
-        case Ok(p)  => p
-        case Err(_) => 1433
-      match py.try(pymssql.connect(server=host, user=user, password=pwd,
-                                    database=database, port=port, login_timeout=5))
+      val pymssql = py.module("pymssql")
+      val port    = if ds.port != 0 then ds.port else 1433
+      match py.try(pymssql.connect(server=ds.host, user=ds.user, password=ds.password,
+                                   database=ds.database, port=port, login_timeout=5))
       case Err(e)   => false ~ e.message
       case Ok(conn) =>
         conn.close()
         true ~ ""
+
     case "clickhouse" =>
-      val ch       = py.module("clickhouse_connect")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val host     = u.hostname.asString
-      val user     = u.username.asString
-      val pwd      = u.password.asString
-      val database = if ds.schema != "" then ds.schema
-                     else u.path.asString.split("/")[1]
-      val port     = match py.try(u.port.asInt)
-        case Ok(p)  => p
-        case Err(_) => 8123
-      match py.try(ch.get_client(host=host, port=port, username=user, password=pwd,
-                                  database=database, connect_timeout=5))
+      val ch   = py.module("clickhouse_connect")
+      val port = if ds.port != 0 then ds.port else 8123
+      match py.try(ch.get_client(host=ds.host, port=port, username=ds.user,
+                                  password=ds.password, database=ds.database,
+                                  connect_timeout=5))
       case Err(e)   => false ~ e.message
       case Ok(client) =>
         client.close()
         true ~ ""
+
     case "databricks" =>
-      val dbsql    = py.module("databricks.sql")
-      val urlparse = py.module("urllib.parse")
-      val u        = urlparse.urlparse(ds.dsn)
-      val token    = u.username.asString
-      val host     = u.hostname.asString
-      val httpPath = u.path.asString
-      match py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
+      val dbsql = py.module("databricks.sql")
+      match py.try(dbsql.connect(server_hostname=ds.host, http_path=ds.httpPath,
+                                  access_token=ds.password))
       case Err(e)   => false ~ e.message
       case Ok(conn) =>
         conn.close()
         true ~ ""
-    case "sqlite" => true ~ ""
-    case _ =>  false ~ "unknown source"
 
-//[ Resolve relative SQLite paths against appHome. //]
+    case _ => false ~ "unknown datasource kind"
+
+  //[ Resolve relative SQLite paths against appHome. //]
   def resolveDsn(appHome: String, raw: String): String =
     if !raw.startsWith("sqlite:///") then
       return raw

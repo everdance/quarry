@@ -29,7 +29,7 @@ Open `http://localhost:8765` — log in with the admin credentials from `config.
 
 ## Configuration
 
-All configuration lives in **`config.yml`** (committed; safe to share). Secrets are referenced as `${ENV_VAR}` or `${ENV_VAR:default}` and resolved from **`.env`** at startup.
+All configuration lives in **`config.yml`** (committed; safe to share). Only credential fields (`user`, `password`, `token`, `api_key`) use `${ENV_VAR}` placeholders resolved from **`.env`** at startup. Everything else — hosts, ports, database names, schemas — is written directly in `config.yml`.
 
 ```yaml
 server:
@@ -45,37 +45,43 @@ admin:
 
 datasources:
   - id: local
+    kind: sqlite
     name: Local
     dsn: sqlite:///data/local.db
 
   - id: production
+    kind: postgres
     name: Production DB
-    dsn: ${PROD_DB_DSN}
-    schema: ${PROD_DB_SCHEMA:public}   # default used if var is unset
+    host: my-postgres-host
+    port: 5432
+    database: my_database
+    user: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+    schema: public
 ```
 
-**`.env`** holds only the secrets that `config.yml` references:
+**`.env`** holds only the credentials that `config.yml` references:
 
 ```
 ANTHROPIC_API_KEY=sk-ant-...
 ADMIN_PASSWORD=changeme
-PROD_DB_DSN=postgresql://user:pass@host:5432/db
+POSTGRES_USER=myuser
+POSTGRES_PASSWORD=mypassword
 ```
 
-**Supported DSN schemes:**
+**Datasource fields by kind:**
 
-```
-sqlite:///data/local.db                                                   # relative to project root
-sqlite:////abs/path/to/db.sqlite                                          # absolute path
-postgresql://user:pass@host:5432/db
-mysql://user:pass@host:3306/dbname
-bigquery://project-id                                                     # dataset in schema field; auth via GOOGLE_APPLICATION_CREDENTIALS or ADC
-snowflake://user:pass@account.region/database?warehouse=WAREHOUSE         # schema field = Snowflake schema (e.g. PUBLIC)
-redshift://user:pass@host:5439/database                                   # schema field = Redshift schema (default: public)
-mssql://user:pass@host:1433/database                                      # schema field = SQL Server schema (default: dbo)
-clickhouse://user:pass@host:8123/database                                 # schema field = ClickHouse database name
-databricks://token@server_hostname/sql/1.0/warehouses/warehouse_id        # schema field = catalog.schema or schema (e.g. main.default)
-```
+| kind | fields |
+|------|--------|
+| `sqlite` | `dsn` (file path) |
+| `postgres` | `host`, `port` (5432), `database`, `user`, `password`, `schema` |
+| `mysql` | `host`, `port` (3306), `database`, `user`, `password` |
+| `bigquery` | `project`, `schema` (dataset); auth via `GOOGLE_APPLICATION_CREDENTIALS` or ADC |
+| `snowflake` | `host` (account), `database`, `warehouse`, `user`, `password`, `schema` |
+| `redshift` | `host`, `port` (5439), `database`, `user`, `password`, `schema` |
+| `mssql` | `host`, `port` (1433), `database`, `user`, `password`, `schema` |
+| `clickhouse` | `host`, `port` (8123), `database`, `user`, `password` |
+| `databricks` | `host`, `http_path`, `token`, `schema` |
 
 ## Local development
 

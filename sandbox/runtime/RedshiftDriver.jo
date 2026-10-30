@@ -2,9 +2,6 @@
   !
   ! Amazon Redshift implementation of Driver via redshift_connector.
   !
-  ! DSN format:   redshift://user:password@host:5439/database
-  ! Schema field: Redshift schema name (default: public)
-  !
   ! Opens a fresh connection per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
   !
@@ -20,7 +17,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class RedshiftDriver(dsn: String, schema: String)
+class RedshiftDriver(host: String, port: Int, user: String, password: String, database: String, schema: String)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -93,17 +90,9 @@ class RedshiftDriver(dsn: String, schema: String)
   // ── private ─────────────────────────────────────────────────────────────────
 
   private def connect(): py.Dynamic =
-    val rs       = py.module("redshift_connector")
-    val urlparse = py.module("urllib.parse")
-    val u        = urlparse.urlparse(dsn)
-    val host     = u.hostname.asString
-    val user     = u.username.asString
-    val pwd      = u.password.asString
-    val database = u.path.asString.split("/")[1]
-    val port     = match py.try(u.port.asInt)
-      case Ok(p)  => p
-      case Err(_) => 5439
-    match py.try(rs.connect(host=host, database=database, user=user, password=pwd, port=port))
+    val rs = py.module("redshift_connector")
+    val p  = if port != 0 then port else 5439
+    match py.try(rs.connect(host=host, database=database, user=user, password=password, port=p))
     case Err(e)   => abort("RedshiftDriver: cannot connect: " + e.message)
     case Ok(conn) => conn
 
