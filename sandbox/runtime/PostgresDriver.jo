@@ -1,13 +1,7 @@
 //[ PostgresDriver.jo
   !
   ! PostgreSQL implementation of Driver via psycopg2.
-  ! Constructed with the full postgresql:// DSN.
   ! Opens a fresh connection per operation and closes it immediately after.
-  !
-  ! Placeholder translation: the SQL guard in Runtime.jo passes SQL with no
-  ! placeholders (LLM-generated, validated verbatim). translateSql() is kept
-  ! for correctness in case literals contain ? characters, but in practice all
-  ! SQL here is parameter-free.
   !
   ! fetchSchema() builds a CREATE TABLE description using pg_catalog system
   ! catalogs: format_type() for native PG types, pg_get_constraintdef() for
@@ -18,7 +12,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class PostgresDriver(dsn: String, schema: String)
+class PostgresDriver(host: String, port: Int, user: String, password: String, database: String, schema: String)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -102,7 +96,9 @@ class PostgresDriver(dsn: String, schema: String)
   // ── private ────────────────────────────────────────────────────────────────
 
   private def connect(): py.Dynamic =
-    val conn = py.module("psycopg2").connect(dsn)
+    val p    = if port != 0 then port else 5432
+    val conn = py.module("psycopg2").connect(host=host, user=user, password=password,
+                                              dbname=database, port=p)
     val cur  = conn.cursor()
     cur.execute("SET search_path TO " + schema)
     conn.commit()

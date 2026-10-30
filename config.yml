@@ -1,5 +1,6 @@
 # Data Agent configuration.
-# Secrets are referenced as ${ENV_VAR} and resolved from .env at startup.
+# Only credential fields (user, password, token, api_key) use ${ENV_VAR} placeholders
+# resolved from .env at startup. All other values are set directly here.
 
 server:
   host: 127.0.0.1
@@ -22,19 +23,78 @@ datasources:
   - id: postgres
     kind: postgres
     name: My PostgreSQL
-    dsn: ${POSTGRES_DB_DSN}
-    schema: ${POSTGRES_SCHEMA:public}
+    host: 127.0.0.1
+    port: 5432
+    database: catalog
+    user: ${POSTGRES_USER}
+    password: ${POSTGRES_PASSWORD}
+    schema: catalog
 
 # Uncomment to add a MySQL datasource:
 #  - id: mysql
 #    kind: mysql
 #    name: My MySQL
-#    dsn: ${MYSQL_DB_DSN}
-#    schema: ${MYSQL_DATABASE}
+#    host: my-mysql-host
+#    port: 3306
+#    database: my_database
+#    user: ${MYSQL_USER}
+#    password: ${MYSQL_PASSWORD}
 
 # Uncomment to add a BigQuery datasource:
   - id: bigquery
     kind: bigquery
     name: My BigQuery
-    dsn: bigquery://${GCP_PROJECT_ID}
-    schema: ${BQ_DATASET}
+    project: my-gcp-project
+    schema: my_dataset
+
+# Uncomment to add a Snowflake datasource:
+#  - id: snowflake
+#    kind: snowflake
+#    name: My Snowflake
+#    host: my-account.snowflakecomputing.com
+#    database: my_database
+#    warehouse: my_warehouse
+#    user: ${SF_USER}
+#    password: ${SF_PASSWORD}
+#    schema: PUBLIC
+
+# Uncomment to add an Amazon Redshift datasource:
+#  - id: redshift
+#    kind: redshift
+#    name: My Redshift
+#    host: my-cluster.us-east-1.redshift.amazonaws.com
+#    port: 5439
+#    database: my_database
+#    user: ${RS_USER}
+#    password: ${RS_PASSWORD}
+#    schema: public
+
+# Uncomment to add a SQL Server / Azure SQL datasource:
+#  - id: mssql
+#    kind: mssql
+#    name: My SQL Server
+#    host: my-server.database.windows.net
+#    port: 1433
+#    database: my_database
+#    user: ${MS_USER}
+#    password: ${MS_PASSWORD}
+#    schema: dbo
+
+# Uncomment to add a ClickHouse datasource:
+#  - id: clickhouse
+#    kind: clickhouse
+#    name: My ClickHouse
+#    host: my-clickhouse-host
+#    port: 8123
+#    database: my_database
+#    user: ${CH_USER}
+#    password: ${CH_PASSWORD}
+
+# Uncomment to add a Databricks SQL Warehouse datasource:
+#  - id: databricks
+#    kind: databricks
+#    name: My Databricks
+#    host: my-workspace.azuredatabricks.net
+#    http_path: /sql/1.0/warehouses/my_warehouse_id
+#    token: ${DATABRICKS_TOKEN}
+#    schema: default

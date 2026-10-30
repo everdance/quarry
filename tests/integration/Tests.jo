@@ -7,9 +7,8 @@
   !   jo run integration -- DbAdapter/PostgreSQL
   !   jo run integration -- DbAdapter/MySQL
   !
-  ! PostgreSQL tests require _DA_TEST_PG_DSN to be set.
-  ! MySQL tests require _DA_TEST_MY_DSN and _DA_TEST_MY_DATABASE to be set.
-  ! BigQuery tests require _DA_TEST_BQ_DSN and _DA_TEST_BQ_DATASET to be set.
+  ! Each database suite is skipped unless its host env var is set.
+  ! See DbAdapterTest.jo for the full list of required env vars per driver.
 //]
 
 namespace tests.integration

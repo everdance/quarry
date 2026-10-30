@@ -1,13 +1,17 @@
 # Example Programs
 
-## List accessible tables
+All programs receive `dbs: Map[String, SqlCap]` — a map of datasource ID → capability.
+Replace `"mydb"` with the actual datasource ID from your `config.yml`.
+
+## List accessible tables across all datasources
 
 ```Jo
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
-  println "Accessible tables: " + sql.allowedTables().join(", ")
+def runTask(): Unit receives IO.stdout, dbs =
+  for k ~ db in dbs do
+    println k + ": " + db.allowedTables().join(", ")
 ```
 
 ## Query with data pane output
@@ -16,15 +20,15 @@ def runTask(): Unit receives IO.stdout, sql =
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
+def runTask(): Unit receives IO.stdout, dbs =
+  val db   = dbs["mydb"]
   val stmt = """
     SELECT name, category, price, stock, sku
     FROM products
     ORDER BY category, name
   """
-  val result = sql.query(stmt)
-  sql.exportResult(result, stmt)
-
+  val result = db.query(stmt)
+  db.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " products"
   case SqlErr(msg)    => println "Error: " + msg
@@ -36,7 +40,8 @@ def runTask(): Unit receives IO.stdout, sql =
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
+def runTask(): Unit receives IO.stdout, dbs =
+  val db   = dbs["mydb"]
   val stmt = """
     SELECT
       category,
@@ -49,8 +54,8 @@ def runTask(): Unit receives IO.stdout, sql =
     GROUP BY category
     ORDER BY total_stock DESC
   """
-  val result = sql.query(stmt)
-  sql.exportResult(result, stmt)
+  val result = db.query(stmt)
+  db.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " categories"
   case SqlErr(msg)    => println msg
@@ -62,7 +67,8 @@ def runTask(): Unit receives IO.stdout, sql =
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
+def runTask(): Unit receives IO.stdout, dbs =
+  val db   = dbs["mydb"]
   val stmt = """
     SELECT
       o.id           AS order_id,
@@ -76,8 +82,8 @@ def runTask(): Unit receives IO.stdout, sql =
     WHERE o.status = 'pending'
     ORDER BY o.created_at DESC
   """
-  val result = sql.query(stmt)
-  sql.exportResult(result, stmt)
+  val result = db.query(stmt)
+  db.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " pending orders"
   case SqlErr(msg)    => println msg
@@ -89,7 +95,8 @@ def runTask(): Unit receives IO.stdout, sql =
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
+def runTask(): Unit receives IO.stdout, dbs =
+  val db        = dbs["mydb"]
   val threshold = 20
   val stmt = """
     SELECT name, sku, stock, price
@@ -97,10 +104,10 @@ def runTask(): Unit receives IO.stdout, sql =
     WHERE stock < """ + threshold.toString + """
     ORDER BY stock ASC
   """
-  val result = sql.query(stmt)
-  sql.exportResult(result, stmt)
+  val result = db.query(stmt)
+  db.exportResult(result, stmt)
   match result
-  case SqlOk(_, rows, n) =>
+  case SqlOk(_, _, n) =>
     println n.toString + " products below threshold (" + threshold.toString + ")"
   case SqlErr(msg) =>
     println "Error: " + msg
@@ -112,14 +119,15 @@ def runTask(): Unit receives IO.stdout, sql =
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
+def runTask(): Unit receives IO.stdout, dbs =
+  val db   = dbs["mydb"]
   val stmt = """
     UPDATE products
     SET stock = stock + 50
     WHERE sku = 'AUD-001'
   """
-  val result = sql.mutate(stmt)
-  sql.exportResult(result, stmt)
+  val result = db.mutate(stmt)
+  db.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println "Updated " + n.toString + " row(s)"
   case SqlErr(msg)    => println "Error: " + msg
@@ -131,9 +139,10 @@ def runTask(): Unit receives IO.stdout, sql =
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
-  println sql.tableSchema("products")
-  println sql.tableSchema("orders")
+def runTask(): Unit receives IO.stdout, dbs =
+  val db = dbs["mydb"]
+  println db.tableSchema("products")
+  println db.tableSchema("orders")
 ```
 
 ## Revenue by category (aggregation — UI auto-renders as chart)
@@ -142,7 +151,8 @@ def runTask(): Unit receives IO.stdout, sql =
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
+def runTask(): Unit receives IO.stdout, dbs =
+  val db   = dbs["mydb"]
   val stmt = """
     SELECT
       p.category,
@@ -153,8 +163,8 @@ def runTask(): Unit receives IO.stdout, sql =
     GROUP BY p.category
     ORDER BY revenue DESC
   """
-  val result = sql.query(stmt)
-  sql.exportResult(result, stmt)
+  val result = db.query(stmt)
+  db.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " categories"
   case SqlErr(msg)    => println msg
@@ -166,15 +176,16 @@ def runTask(): Unit receives IO.stdout, sql =
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
+def runTask(): Unit receives IO.stdout, dbs =
+  val db   = dbs["mydb"]
   val stmt = """
     SELECT status, COUNT(*) AS count
     FROM orders
     GROUP BY status
     ORDER BY count DESC
   """
-  val result = sql.query(stmt)
-  sql.exportResult(result, stmt)
+  val result = db.query(stmt)
+  db.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " status groups"
   case SqlErr(msg)    => println msg
@@ -186,22 +197,51 @@ def runTask(): Unit receives IO.stdout, sql =
 namespace sandbox.guest
 import sandbox.api.*
 
-def runTask(): Unit receives IO.stdout, sql =
+def runTask(): Unit receives IO.stdout, dbs =
+  val db   = dbs["mydb"]
   val stmt = """
     SELECT
       p.name,
       p.category,
-      COUNT(o.id)          AS order_count,
-      SUM(o.quantity)      AS units_sold,
+      COUNT(o.id)               AS order_count,
+      SUM(o.quantity)           AS units_sold,
       SUM(o.quantity * p.price) AS revenue
     FROM products p
     LEFT JOIN orders o ON o.product_id = p.id
     GROUP BY p.id, p.name, p.category
     ORDER BY revenue DESC
   """
-  val result = sql.query(stmt)
-  sql.exportResult(result, stmt)
+  val result = db.query(stmt)
+  db.exportResult(result, stmt)
   match result
   case SqlOk(_, _, n) => println n.toString + " products"
   case SqlErr(msg)    => println msg
+```
+
+## Cross-datasource query (two databases)
+
+```Jo
+namespace sandbox.guest
+import sandbox.api.*
+
+def runTask(): Unit receives IO.stdout, dbs =
+  val warehouse = dbs["warehouse"]
+  val crm       = dbs["crm"]
+
+  val salesStmt = """
+    SELECT product_id, SUM(quantity) AS units_sold
+    FROM orders
+    WHERE status = 'completed'
+    GROUP BY product_id
+  """
+  val sales = warehouse.query(salesStmt)
+  warehouse.exportResult(sales, salesStmt)
+
+  val custStmt = "SELECT id, name, email FROM customers ORDER BY name"
+  val custs    = crm.query(custStmt)
+  crm.exportResult(custs, custStmt)
+
+  match sales
+  case SqlOk(_, _, n) => println n.toString + " products with completed sales"
+  case SqlErr(msg)    => println "Sales error: " + msg
 ```

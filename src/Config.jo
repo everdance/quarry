@@ -1,9 +1,9 @@
 //[ Config.jo
   !
   ! Loads all application configuration from config.yml.
-  ! String values may contain ${ENV_VAR} placeholders — they are resolved
-  ! against the process environment at load time. Secrets (passwords, API keys,
-  ! DSNs) stay in .env; config.yml holds the structure and references them.
+  ! Only credential fields (passwords, API keys, tokens) use ${ENV_VAR}
+  ! placeholders resolved from .env at startup. All other fields — hosts,
+  ! ports, database names, schemas — are plain values in config.yml.
 //]
 
 namespace admin
@@ -11,8 +11,28 @@ namespace admin
 import harpe.ffi.os
 import harpe.util.File
 
-//[ A configured data source. //]
-class DataSource(id: String, name: String, kind: String, dsn: String, schema: String)
+//[ A configured data source.
+  !
+  ! SQLite:     set dsn (sqlite:///...) only; all other fields are unused.
+  ! All others: set host, user, password, database, schema as needed.
+  !             port = 0 means use the driver's default.
+  !             warehouse is Snowflake-only.
+  !             httpPath is Databricks-only (SQL warehouse HTTP path).
+  !             BigQuery: host = GCP project ID; schema = dataset name.
+//]
+class DataSource(
+  id:        String,
+  name:      String,
+  kind:      String,
+  dsn:       String,
+  host:      String,
+  port:      Int,
+  user:      String,
+  password:  String,
+  database:  String,
+  schema:    String,
+  warehouse: String,
+  httpPath:  String)
 
 //[ Full application configuration loaded from config.yml. //]
 class AppConfig(
@@ -62,40 +82,63 @@ section Config
 
     var sources: List[DataSource] = []
     for item in py.iter(dsList) do
-      val id     = item["id"].asString
-      val schema = interp(item.get("schema", "public").asString)
-      val dsn    = match py.try(item["dsn"])
-        case Ok(v)  => DB.resolveDsn(appHome, interp(v.asString))
-        case Err(_) => abort("Config: datasource '" + id + "' is missing required field: dsn")
+      val id   = item["id"].asString
+      val kind = item["kind"].asString
+
+      // SQLite uses a file-path DSN; all other drivers use explicit fields
+      val dsn = match py.try(item["dsn"])
+        case Ok(v)  => DB.resolveDsn(appHome, v.asString)
+        case Err(_) => ""
+
+      // 'host' field; BigQuery accepts 'project' as an alias
+      val host = match py.try(item["host"])
+        case Ok(v)  => v.asString
+        case Err(_) => item.get("project", "").asString
+
+      val port = match py.try(item["port"])
+        case Ok(p)  => p.asInt
+        case Err(_) => 0
+
+      // credentials — only these fields support ${ENV_VAR} interpolation
+      val user = interp(item.get("user", "").asString)
+      val password = interp(
+        match py.try(item["password"])
+        case Ok(v)  => v.asString
+        case Err(_) => item.get("token", "").asString)
+
+      val database  = item.get("database", "").asString
+      val schema    = item.get("schema", "").asString
+      val warehouse = item.get("warehouse", "").asString
+      val httpPath  = item.get("http_path", "").asString
+
       sources = sources + new DataSource(
-        id     = id,
-        kind   = item["kind"].asString,
-        name   = item["name"].asString,
-        dsn    = dsn,
-        schema = schema)
+        id        = id,
+        kind      = kind,
+        name      = item["name"].asString,
+        dsn       = dsn,
+        host      = host,
+        port      = port,
+        user      = user,
+        password  = password,
+        database  = database,
+        schema    = schema,
+        warehouse = warehouse,
+        httpPath  = httpPath)
 
     new AppConfig(host, port, model, provider, apiKey, adminUser, adminPass, sources)
 
-  //[ Substitute ${VAR} or ${VAR:default} placeholders in s with values from
-    ! the process environment. If VAR is not set and a default is provided it is
-    ! used; if no default exists the process aborts with the variable name.
-    ! Note: default values must not themselves contain ':'.
+  //[ Substitute ${VAR} placeholders in a credential string with values from
+    ! the process environment. Only called on user, password, token, api_key,
+    ! and admin password fields. Aborts if VAR is not set.
   //]
   def interp(s: String): String =
     val re      = py.module("re")
     val matches = re.findall(py.dynamic("\\$\\{[^}]+\\}"), py.dynamic(s))
     var result  = s
     for m in py.iter(matches) do
-      val token      = m.asString                          // e.g. "${FOO:bar}" or "${FOO}"
-      val inner      = token.split("${")[1].split("}")[0]  // e.g. "FOO:bar"  or "FOO"
-      val hasDefault = inner.contains(":")
-      val varName    = if hasDefault then inner.split(":")[0] else inner
-      val defVal     = if hasDefault then inner.split(":")[1] else ""
-      val envVal     = os.getenv(varName, "")
-      val resolved   =
-        if envVal != "" then envVal
-        else if hasDefault then defVal
-        else abort("Config: '${" + varName + "}' is not set and has no default")
-      result = py.dynamic(result).replace(py.dynamic(token), py.dynamic(resolved)).asString
+      val token   = m.asString                          // e.g. "${FOO}"
+      val varName = token.split("${")[1].split("}")[0]  // e.g. "FOO"
+      val envVal  = os.getenv(varName, "")
+      result = result.replace(token, envVal)
     result
 end

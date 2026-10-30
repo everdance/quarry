@@ -1,0 +1,89 @@
+//[ DatabricksDb.jo
+  !
+  ! Databricks SQL Warehouse implementation of DbAdapter via databricks-sql-connector.
+  !
+  ! DSN format:   databricks://token@server_hostname/sql/1.0/warehouses/warehouse_id
+  !               The token is the Databricks personal access token (encoded as the
+  !               username component). The path is the SQL Warehouse HTTP path.
+  ! Schema field: catalog.schema or just schema (e.g. "main.default" or "default").
+  !               If schema contains a dot, the first segment is treated as the catalog.
+  !
+  ! Placeholder style: databricks-sql-connector uses %s (DB-API 2.0 pyformat).
+  ! translatePlaceholders() converts ? → %s.
+  !
+  ! Transaction model: Databricks SQL supports transactions for Delta tables.
+  ! exec() does not auto-commit — call commit() when ready. script() commits.
+//]
+
+namespace admin
+
+class DatabricksAdapter(conn: py.Dynamic, schema: String)
+  view DbAdapter
+
+  def query(sql: String, params: py.List): QueryResult =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    val desc = cur.description
+    var cols: List[String] = []
+    var rows = cur.fetchall()
+    for colDesc in py.iter(desc) do
+      cols = cols + colDesc[0].asString
+    new QueryResult(cols, rows.cast[py.List])
+
+  def exec(sql: String, params: py.List): Int =
+    val cur = conn.cursor()
+    cur.execute(translatePlaceholders(sql), params)
+    cur.rowcount.asInt
+
+  def script(ddl: String): Unit =
+    val cur = conn.cursor()
+    for rawStmt in ddl.split(";") do
+      val stmt = rawStmt.trim
+      if stmt != "" then cur.execute(stmt)
+    conn.commit()
+
+  def tables(): List[String] =
+    val parts    = schema.split("\\.")
+    val dbSchema = if py.len(py.dynamic(parts)) > 1 then parts[1] else parts[0]
+    val cur = conn.cursor()
+    cur.execute("""
+      SELECT table_name
+      FROM information_schema.tables
+      WHERE table_schema = %s
+        AND table_type = 'BASE TABLE'
+        AND table_name NOT LIKE '\\_sa\\_%'
+      ORDER BY table_name
+    """, py.list(dbSchema))
+    var result: List[String] = []
+    for row in py.iter(cur.fetchall()) do
+      result = result + row[0].asString
+    result
+
+  def tableColumns(name: String): List[Column] =
+    val parts    = schema.split("\\.")
+    val dbSchema = if parts.size > 1 then parts[1] else parts[0]
+    val cur = conn.cursor()
+    cur.execute("""
+      SELECT column_name, full_data_type, is_nullable
+      FROM information_schema.columns
+      WHERE table_schema = %s AND table_name = %s
+      ORDER BY ordinal_position
+    """, py.list(dbSchema, name))
+    var result: List[Column] = []
+    for row in py.iter(cur.fetchall()) do
+      result = result + new Column(
+        name     = row[0].asString,
+        colType  = row[1].asString,
+        nullable = row[2].asString == "YES",
+        pk       = false)
+    result
+
+  def close(): Unit =
+    conn.close()
+
+  // ── private ─────────────────────────────────────────────────────────────────
+
+  //[ Translate ? placeholders to %s for databricks-sql-connector. //]
+  private def translatePlaceholders(sql: String): String =
+    sql.replace("?", "%s")
+end

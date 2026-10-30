@@ -2,8 +2,8 @@
   !
   ! Google BigQuery implementation of Driver via google-cloud-bigquery.
   !
-  ! DSN format:   bigquery://project-id
-  ! Schema field: BigQuery dataset name
+  ! project: GCP project ID
+  ! dataset: BigQuery dataset name (the schema field in config.yml)
   !
   ! Opens a fresh Client per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
@@ -21,12 +21,12 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class BigqueryDriver(dsn: String, schema: String)
+class BigqueryDriver(project: String, dataset: String)
   view Driver
 
   def fetchSchema(table: String): String =
     val client   = openClient()
-    val tableRef = project() + "." + schema + "." + table
+    val tableRef = project + "." + dataset + "." + table
     match py.try(client.get_table(tableRef))
     case Err(_) =>
       client.close()
@@ -47,7 +47,7 @@ class BigqueryDriver(dsn: String, schema: String)
   def executeSql(sql: String, isDml: Bool): SqlResult =
     val bq        = py.module("google.cloud.bigquery")
     val client    = openClient()
-    val jobConfig = bq.QueryJobConfig(default_dataset=project() + "." + schema)
+    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
     val iter      = client.query(sql, job_config=jobConfig).result()
 
     if isDml then
@@ -71,10 +71,7 @@ class BigqueryDriver(dsn: String, schema: String)
 
   // ── private ─────────────────────────────────────────────────────────────────
 
-  private def project(): String =
-    dsn.split("//")[1]
-
   private def openClient(): py.Dynamic =
-    py.module("google.cloud.bigquery").Client(project=project())
+    py.module("google.cloud.bigquery").Client(project=project)
 
 end

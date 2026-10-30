@@ -39,18 +39,18 @@ class SqliteAdapter(conn: SqliteConn)
       result = result + row[0].asString
     result
 
-  def tableColumns(name: String): py.List =
+  def tableColumns(name: String): List[Column] =
     // PRAGMA does not support parameterised queries; quote the identifier manually.
     val quoted = "\"" + name.replace("\"", "\"\"") + "\""
     val cur    = conn.execute("PRAGMA table_info(" + quoted + ")", py.list())
-    val result = py.list()
+    // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
+    var result: List[Column] = []
     for row in py.iter(cur.fetchall()) do
-      // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
-      result.append(py.dict:
-        "name"     ~ row[1].asString
-        "type"     ~ row[2].asString
-        "nullable" ~ (row[3].asInt == 0)
-        "pk"       ~ (row[5].asInt > 0))
+      result = result + new Column(
+        name     = row[1].asString,
+        colType  = row[2].asString,
+        nullable = row[3].asInt == 0,
+        pk       = row[5].asInt > 0)
     result
 
 

@@ -115,10 +115,12 @@ section SendFileTool
 
 // ── ChatServer ────────────────────────────────────────────────────────────────
 
+class DsStatus(id: String, name: String, available: Bool, lastChecked: Float)
+
 class ChatServer(brain: Model, name: String, home: String, adminDb: String, config: AppConfig)
-  private val registry       = py.dict()
+  private var registry      : Map[String, Session]   = Map()
   private val registryLock   = threading.Lock()
-  private val sourceStatus  = py.dict()
+  private var sourceStatus  : Map[String, DsStatus]  = Map()
   private val admin = new AdminApi(adminDb)
   private val auth  = new Auth(adminDb)
   private val runTool: RunCodeTool =
@@ -196,25 +198,24 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def heartbeat(): Unit receives stdout =
     while true do
       pingSources()
-      py.module("time").sleep(3.0)
+      py.module("time").sleep(10.0)
 
   private def pingSources(): Unit receives stdout =
     for ds in config.datasources do
-      val ok ~ err  = DB.ping(ds)
-      val now = Clock.now()
+      val ok ~ err = DB.ping(ds)
       if !ok then
         println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
-      sourceStatus.set(ds.id, py.dict:
-        "id"           ~ ds.id
-        "name"         ~ ds.name
-        "available"    ~ ok
-        "last_checked" ~ now)
+      sourceStatus = sourceStatus ++ Map(ds.id ~ new DsStatus(ds.id, ds.name, ok, Clock.now()))
 
   //[ GET /api/datasources/status — cached liveness for each datasource. //]
   private def handlesourceStatus(): Response =
     val arr = py.list()
-    for k ~ v in sourceStatus do
-      arr.append(v)
+    for _ ~ s in sourceStatus do
+      arr.append(py.dict:
+        "id"           ~ s.id
+        "name"         ~ s.name
+        "available"    ~ s.available
+        "last_checked" ~ s.lastChecked)
     Response.json(py.dict("datasources" ~ arr))
 
   //[ GET /api/tables — all data tables across all datasources with structured column info.
@@ -234,14 +235,20 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
           "error" ~ e.message)
       case Ok(db) =>
         for tbl in db.tables() do
-          val cols = db.tableColumns(tbl)
+          val colArr = py.list()
+          for col in db.tableColumns(tbl) do
+            colArr.append(py.dict:
+              "name"     ~ col.name
+              "type"     ~ col.colType
+              "nullable" ~ col.nullable
+              "pk"       ~ col.pk)
           arr.append(py.dict:
             "datasource"      ~ ds.id
             "datasource_name" ~ ds.name
             "name"            ~ tbl
             "can_read"        ~ true
             "can_write"       ~ user.canWrite
-            "columns"         ~ cols)
+            "columns"         ~ colArr)
         db.close()
     Response.json(py.dict("tables" ~ arr, "datasource_errors" ~ errors))
 
@@ -344,7 +351,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     val id   = body.get("session", "").asString
 
     registryLock.acquire()
-    if registry.contains(id) then registry.get(id).cast[Session].requestStop()
+    if registry.getOpt(id) is Some(session) then session.requestStop()
     registryLock.release()
 
     Response.json(py.dict("ok" ~ true))
@@ -385,8 +392,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
   private def residentSession(id: String): Option[Session] =
     registryLock.acquire()
-    val found: Option[Session] =
-      if registry.contains(id) then Some(registry.get(id).cast[Session]) else None
+    val found = registry.getOpt(id)
     registryLock.release()
     found
 
@@ -410,7 +416,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   //[ Environment variables handed to every guest program for this user.
     !
     ! HARPE_DATASOURCES — JSON array of datasource descriptors, each with:
-    !                       id, kind, dsn, schema, tables (comma-separated), can_write (bool)
+    !                       id, kind, host, port, user, password, database, schema,
+    !                       warehouse, http_path, dsn (SQLite only),
+    !                       tables (comma-separated), can_write (bool)
     !
     ! The sandbox runtime reads this and constructs one SqlCapImpl per datasource,
     ! exposed to guest code as dbs["<id>"]. The guest code cannot see or override them.
@@ -427,7 +435,14 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
           "id"        ~ ds.id
           "kind"      ~ ds.kind
           "dsn"       ~ ds.dsn
+          "host"      ~ ds.host
+          "port"      ~ ds.port
+          "user"      ~ ds.user
+          "password"  ~ ds.password
+          "database"  ~ ds.database
           "schema"    ~ ds.schema
+          "warehouse" ~ ds.warehouse
+          "http_path" ~ ds.httpPath
           "tables"    ~ allTables.join(",")
           "can_write" ~ user.canWrite)
     Map(
@@ -442,15 +457,14 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
     val session = new Session(id, Session.forSession(id, user.userId), brain, tools(id, user), context)
     registryLock.acquire()
-    registry.set(id, session)
+    registry = registry ++ Map(id ~ session)
     registryLock.release()
 
     session
 
   private def openSession(id: String, user: UserAuth): Session receives appHome =
     registryLock.acquire()
-    val resident: Option[Session] =
-      if registry.contains(id) then Some(registry.get(id).cast[Session]) else None
+    val resident = registry.getOpt(id)
     registryLock.release()
 
     match resident
@@ -464,9 +478,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
       registryLock.acquire()
       val winner =
-        if registry.contains(id) then registry.get(id).cast[Session]
+        if registry.getOpt(id) is Some(existing) then existing
         else
-          registry.set(id, session)
+          registry = registry ++ Map(id ~ session)
           session
       registryLock.release()
 
@@ -475,10 +489,10 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def evictIdle(): Unit =
     val cutoff = Clock.now() - 1800.0
     registryLock.acquire()
-    val stale = py.list()
-    for k in py.iter(registry.keys()) do
-      if registry.get(k).cast[Session].lastActive < cutoff then stale.append(k)
-    for k in py.iter(stale) do val _ = registry.pop(k)
+    var kept: Map[String, Session] = Map()
+    for k ~ v in registry do
+      if v.lastActive >= cutoff then kept = kept ++ Map(k ~ v)
+    registry = kept
     registryLock.release()
 
   // ── history & sessions listing ────────────────────────────────────────────
@@ -498,13 +512,11 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
       Response.complete(Status.BadRequest, Mime.Json, "{\"ok\":false,\"error\":\"invalid session\"}")
     else
       registryLock.acquire()
-      val resident: Option[Session] =
-        if registry.contains(id) then Some(registry.get(id).cast[Session]) else None
+      val resident = registry.getOpt(id)
       val active =
-        match resident
-        case Some(session) => session.state is Active(_)
-        case None          => false
-      if !active && registry.contains(id) then val _ = registry.pop(id)
+        if registry.getOpt(id) is Some(session) then session.state is Active(_)
+        else false
+      if !active then registry = registry.remove(id)
       registryLock.release()
 
       if active then
