@@ -317,10 +317,11 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     ! The client receives the full NDJSON body when the turn finishes.
   //]
   private def handleMessage(user: UserAuth): Response receives request, appHome =
-    val body        = request.json().getOrElse(py.dict())
-    val text        = body.get("text", "").asString
-    val reqId       = body.get("session", "").asString
-    val sanitizedId = sanitizeName(reqId)
+    val body            = request.json().getOrElse(py.dict())
+    val text            = body.get("text", "").asString
+    val reqId           = body.get("session", "").asString
+    val datasourceId    = body.get("datasource", "").asString
+    val sanitizedId     = sanitizeName(reqId)
     val attachmentItems = body.get("attachments", py.list()).cast[py.List]
 
     val chunks = py.list()
@@ -338,13 +339,47 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
       if minted then sink(py.dict("type" ~ "session", "id" ~ session.id))
 
+      // Inject schema only on first message or when datasource changes
+      val prevDs           = session.currentDatasource
+      val shouldInjectSchema = datasourceId != "" && (
+        prevDs.isEmpty || prevDs != Some(datasourceId))
+
+      if datasourceId != "" then
+        session.currentDatasource = Some(datasourceId)
+        if !session.usedDatasources.contains(datasourceId) then
+          session.usedDatasources = session.usedDatasources + datasourceId
+
       val attachments = parseAttachments(attachmentItems, Session.dataDir(session.id))
-      val turnReq     = Journal.payload("text" ~ text, "files" ~ uploadedFiles(attachments))
-      val prompt      = Model.userContent(text, attachments)
-      session.runTurn(turnReq, prompt, sink)
+      val turnReq     = Journal.payload("text" ~ text, "datasource" ~ datasourceId, "files" ~ uploadedFiles(attachments))
+      val basePrompt  = Model.userContent(text, attachments)
+      val schemaBlock = if shouldInjectSchema then buildSchemaBlock(datasourceId) else ""
+      val fullPrompt  = if schemaBlock != "" then schemaBlock + "\n\n" + basePrompt else basePrompt
+      session.runTurn(turnReq, fullPrompt, sink)
 
     val ndjson = py.dynamic("").join(chunks).asString
     Response.complete(Status.Success, Mime.Ndjson, ndjson)
+
+  //[ Build a compact schema block for the given datasource to inject into the
+    ! LLM prompt. Only called on first message or when the datasource changes.
+    ! Returns "" if the datasource is not found or unreachable.
+  //]
+  private def buildSchemaBlock(dsId: String): String =
+    var result = ""
+    for ds in config.datasources if ds.id == dsId do
+      match py.try(DB.open(ds))
+      case Err(_) => pass
+      case Ok(db) =>
+        var block = "<datasource-context>\nActive datasource: " + ds.name + " (id: " + dsId + ")\n\nTables:\n"
+        for tbl in db.tables() do
+          var cols: List[String] = []
+          for col in db.tableColumns(tbl) do
+            val pkNote = if col.pk then " PK" else ""
+            val nnNote = if !col.nullable && !col.pk then " NOT NULL" else ""
+            cols = cols + (col.name + " " + col.colType + pkNote + nnNote)
+          block = block + "  " + tbl + " (" + cols.join(", ") + ")\n"
+        db.close()
+        result = block + "</datasource-context>"
+    result
 
   private def handleStop(): Response receives request =
     val body = request.json().getOrElse(py.dict())
@@ -500,7 +535,17 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def handleSessions(user: UserAuth): Response receives request, appHome =
     val arr = py.list()
     for m in Session.listSessions(user.userId) do
-      arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time))
+      // Merge JSONL-derived list with any new in-memory additions this session
+      val liveDsList = match residentSession(m.id)
+        case Some(session) =>
+          var merged = m.datasources
+          for ds in session.usedDatasources do
+            if !merged.contains(ds) then merged = merged + ds
+          merged
+        case None => m.datasources
+      val dsArr = py.list()
+      for ds in liveDsList do dsArr.append(ds)
+      arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time, "datasources" ~ dsArr))
     Response.json(py.dict("sessions" ~ arr))
 
   private def handleDeleteSession(user: UserAuth): Response receives request, appHome =
@@ -536,7 +581,14 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     for record in Session.loadRecords(id, user.userId) do
       for row in py.iter(TurnView.rows(record, dataDir)) do arr.append(row)
 
-    Response.json: py.dict("messages" ~ arr, "state" ~ stateToJson(residentState(id)))
+    val currentDs = match residentSession(id)
+      case Some(session) => session.currentDatasource.getOrElse("")
+      case None          => Session.readCurrentDatasource(id, user.userId)
+
+    Response.json: py.dict:
+      "messages"           ~ arr
+      "state"              ~ stateToJson(residentState(id))
+      "current_datasource" ~ currentDs
 
   private def stateToJson(state: SessionState): py.Dict =
     match state
