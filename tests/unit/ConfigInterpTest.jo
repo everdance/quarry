@@ -1,7 +1,7 @@
 //[ ConfigInterpTest.jo
   !
-  ! Unit tests for Config.interp — the ${VAR} and ${VAR:default} placeholder
-  ! substitution logic applied to config.yml string values.
+  ! Unit tests for Config.interp — the ${VAR} placeholder substitution logic
+  ! applied to credential fields in config.yml.
 //]
 
 namespace tests.unit.ConfigInterpTest
@@ -25,15 +25,6 @@ def configInterpSuite(): Unit receives thisSuite =
       py.module("os").environ.update(py.dict("_DA_TEST_INTERP_A" ~ "resolved"))
       checkEquals("resolves", Config.interp("${_DA_TEST_INTERP_A}"), "resolved")
 
-    test: "uses default when env var is absent", () =>
-      checkEquals("default",
-        Config.interp("${_DA_TEST_INTERP_ABSENT:fallback}"), "fallback")
-
-    test: "set env var overrides the default", () =>
-      py.module("os").environ.update(py.dict("_DA_TEST_INTERP_B" ~ "actual"))
-      checkEquals("env wins",
-        Config.interp("${_DA_TEST_INTERP_B:fallback}"), "actual")
-
     test: "substitutes multiple placeholders in one string", () =>
       py.module("os").environ.update(
         py.dict("_DA_TEST_INTERP_C" ~ "hello", "_DA_TEST_INTERP_D" ~ "world"))
@@ -47,7 +38,3 @@ def configInterpSuite(): Unit receives thisSuite =
         Config.interp("postgresql+${_DA_TEST_INTERP_E}://host"),
         "postgresql+pg://host")
 
-    test: "default value can contain non-colon special chars", () =>
-      checkEquals("default with slash",
-        Config.interp("${_DA_TEST_INTERP_ABSENT:/tmp/db.sqlite}"),
-        "/tmp/db.sqlite")
