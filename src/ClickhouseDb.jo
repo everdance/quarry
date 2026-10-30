@@ -41,9 +41,8 @@ class ClickhouseAdapter(client: py.Dynamic, database: String)
     0
 
   def script(ddl: String): Unit =
-    val builtins = py.module("builtins")
-    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
-      val stmt = builtins.str(rawStmt).strip().asString
+    for rawStmt in ddl.split(";") do
+      val stmt = rawStmt.trim
       if stmt != "" then
         val _ = client.command(stmt)
 
@@ -62,21 +61,20 @@ class ClickhouseAdapter(client: py.Dynamic, database: String)
     ! columns declared in the table's primary key tuple.
     ! Nullable columns have type wrapped as Nullable(T).
   //]
-  def tableColumns(name: String): py.List =
-    val sql  = "SELECT name, type, is_in_primary_key FROM system.columns" +
-               " WHERE database = '" + database.replace("'", "\\'") + "'" +
-               " AND table = '" + name.replace("'", "\\'") + "'" +
-               " ORDER BY position"
-    val res  = client.query(sql)
-    val result = py.list()
+  def tableColumns(name: String): List[Column] =
+    val sql = "SELECT name, type, is_in_primary_key FROM system.columns" +
+              " WHERE database = '" + database.replace("'", "\\'") + "'" +
+              " AND table = '" + name.replace("'", "\\'") + "'" +
+              " ORDER BY position"
+    val res = client.query(sql)
+    var result: List[Column] = []
     for row in py.iter(res.result_rows) do
-      val colName = row[0].asString
       val colType = row[1].asString
-      result.append(py.dict:
-        "name"     ~ colName
-        "type"     ~ colType
-        "nullable" ~ colType.startsWith("Nullable(")
-        "pk"       ~ (row[2].asInt != 0))
+      result = result + new Column(
+        name     = row[0].asString,
+        colType  = colType,
+        nullable = colType.startsWith("Nullable("),
+        pk       = row[2].asInt != 0)
     result
 
   def close(): Unit =

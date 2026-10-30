@@ -95,12 +95,11 @@ class RedshiftDriver(dsn: String, schema: String)
   private def connect(): py.Dynamic =
     val rs       = py.module("redshift_connector")
     val urlparse = py.module("urllib.parse")
-    val builtins = py.module("builtins")
     val u        = urlparse.urlparse(dsn)
-    val host     = builtins.str(u.hostname).asString
-    val user     = builtins.str(u.username).asString
-    val pwd      = builtins.str(u.password).asString
-    val database = builtins.str(u.path).asString.split("/")[1]
+    val host     = u.hostname.asString
+    val user     = u.username.asString
+    val pwd      = u.password.asString
+    val database = u.path.asString.split("/")[1]
     val port     = match py.try(u.port.asInt)
       case Ok(p)  => p
       case Err(_) => 5439

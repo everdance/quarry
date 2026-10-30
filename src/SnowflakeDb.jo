@@ -40,10 +40,9 @@ class SnowflakeAdapter(conn: py.Dynamic, database: String, schema: String)
     cur.rowcount.asInt
 
   def script(ddl: String): Unit =
-    val cur      = conn.cursor()
-    val builtins = py.module("builtins")
-    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
-      val stmt = builtins.str(rawStmt).strip().asString
+    val cur = conn.cursor()
+    for rawStmt in ddl.split(";") do
+      val stmt = rawStmt.trim
       if stmt != "" then cur.execute(stmt)
     conn.commit()
 
@@ -62,7 +61,7 @@ class SnowflakeAdapter(conn: py.Dynamic, database: String, schema: String)
       result = result + row[0].asString
     result
 
-  def tableColumns(name: String): py.List =
+  def tableColumns(name: String): List[Column] =
     val cur = conn.cursor()
     cur.execute("""
       SELECT column_name, data_type, is_nullable
@@ -70,13 +69,13 @@ class SnowflakeAdapter(conn: py.Dynamic, database: String, schema: String)
       WHERE table_schema = %s AND table_name = %s
       ORDER BY ordinal_position
     """, py.list(schema.toUpper(), name.toUpper()))
-    val result = py.list()
+    var result: List[Column] = []
     for row in py.iter(cur.fetchall()) do
-      result.append(py.dict:
-        "name"     ~ row[0].asString
-        "type"     ~ row[1].asString
-        "nullable" ~ (row[2].asString == "YES")
-        "pk"       ~ false)
+      result = result + new Column(
+        name     = row[0].asString,
+        colType  = row[1].asString,
+        nullable = row[2].asString == "YES",
+        pk       = false)
     result
 
   def close(): Unit =

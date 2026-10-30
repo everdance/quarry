@@ -24,6 +24,9 @@ import harpe.util.File
 //]
 class QueryResult(columns: List[String], rows: py.List)
 
+//[ Metadata for a single column returned by tableColumns(). //]
+class Column(name: String, colType: String, nullable: Bool, pk: Bool)
+
 //[ Abstraction over a live SQL database connection. //]
 interface DbAdapter
   //[ Execute a parameterized SELECT query. Use ? placeholders. //]
@@ -42,11 +45,10 @@ interface DbAdapter
   //[ List all non-app user tables. Excludes _sa_* and any driver system tables. //]
   def tables(): List[String]
 
-  //[ Return structured column info for the named table as a py.List of py.Dict:
-    !   {name: String, type: String, nullable: Bool, pk: Bool}
+  //[ Return structured column info for the named table.
     ! Returns an empty list if the table is not found.
   //]
-  def tableColumns(name: String): py.List
+  def tableColumns(name: String): List[Column]
 
   //[ Close the connection. //]
   def close(): Unit
@@ -101,11 +103,10 @@ section DB
     case "mysql" =>
       val mysql    = py.module("mysql.connector")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val host     = builtins.str(u.hostname).asString
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
+      val host     = u.hostname.asString
+      val user     = u.username.asString
+      val pwd      = u.password.asString
       val dbName   = if ds.schema != "" then ds.schema
                      else u.path.asString.split("/")[1]
       match py.try(mysql.connect(host=host, user=user, password=pwd, database=dbName))
@@ -124,13 +125,12 @@ section DB
     case "snowflake" =>
       val sf       = py.module("snowflake.connector")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
-      val account  = builtins.str(u.hostname).asString
-      val database = builtins.str(u.path).asString.split("/")[1]
-      val qparams  = urlparse.parse_qs(builtins.str(u.query).asString)
+      val user     = u.username.asString
+      val pwd      = u.password.asString
+      val account  = u.hostname.asString
+      val database = u.path.asString.split("/")[1]
+      val qparams  = urlparse.parse_qs(u.query.asString)
       val wh       = match py.try(qparams["warehouse"])
         case Ok(v)  => v[0].asString
         case Err(_) => ""
@@ -142,12 +142,11 @@ section DB
     case "redshift" =>
       val rs       = py.module("redshift_connector")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val host     = builtins.str(u.hostname).asString
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
-      val database = builtins.str(u.path).asString.split("/")[1]
+      val host     = u.hostname.asString
+      val user     = u.username.asString
+      val pwd      = u.password.asString
+      val database = u.path.asString.split("/")[1]
       val port     = match py.try(u.port.asInt)
         case Ok(p)  => p
         case Err(_) => 5439
@@ -160,12 +159,11 @@ section DB
     case "mssql" =>
       val pymssql  = py.module("pymssql")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val host     = builtins.str(u.hostname).asString
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
-      val database = builtins.str(u.path).asString.split("/")[1]
+      val host     = u.hostname.asString
+      val user     = u.username.asString
+      val pwd      = u.password.asString
+      val database = u.path.asString.split("/")[1]
       val port     = match py.try(u.port.asInt)
         case Ok(p)  => p
         case Err(_) => 1433
@@ -178,13 +176,12 @@ section DB
     case "clickhouse" =>
       val ch       = py.module("clickhouse_connect")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val host     = builtins.str(u.hostname).asString
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
+      val host     = u.hostname.asString
+      val user     = u.username.asString
+      val pwd      = u.password.asString
       val database = if ds.schema != "" then ds.schema
-                     else builtins.str(u.path).asString.split("/")[1]
+                     else u.path.asString.split("/")[1]
       val port     = match py.try(u.port.asInt)
         case Ok(p)  => p
         case Err(_) => 8123
@@ -195,11 +192,10 @@ section DB
     case "databricks" =>
       val dbsql    = py.module("databricks.sql")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val token    = builtins.str(u.username).asString
-      val host     = builtins.str(u.hostname).asString
-      val httpPath = builtins.str(u.path).asString
+      val token    = u.username.asString
+      val host     = u.hostname.asString
+      val httpPath = u.path.asString
       match py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
       case Err(e)   => abort("DB.open: cannot connect to Databricks: " + e.message)
       case Ok(conn) => new DatabricksAdapter(conn, ds.schema)
@@ -225,11 +221,10 @@ section DB
     case "mysql" =>
       val mysql    = py.module("mysql.connector")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val host     = builtins.str(u.hostname).asString
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
+      val host     = u.hostname.asString
+      val user     = u.username.asString
+      val pwd      = u.password.asString
       val dbName   = if ds.schema != "" then ds.schema
                      else u.path.asString.split("/")[1]
       match py.try(mysql.connect(host=host, user=user, password=pwd, database=dbName, connection_timeout=5))
@@ -246,13 +241,12 @@ section DB
     case "snowflake" =>
       val sf       = py.module("snowflake.connector")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
-      val account  = builtins.str(u.hostname).asString
-      val database = builtins.str(u.path).asString.split("/")[1]
-      val qparams  = urlparse.parse_qs(builtins.str(u.query).asString)
+      val user     = u.username.asString
+      val pwd      = u.password.asString
+      val account  = u.hostname.asString
+      val database = u.path.asString.split("/")[1]
+      val qparams  = urlparse.parse_qs(u.query.asString)
       val wh       = match py.try(qparams["warehouse"])
         case Ok(v)  => v[0].asString
         case Err(_) => ""
@@ -266,12 +260,11 @@ section DB
     case "redshift" =>
       val rs       = py.module("redshift_connector")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val host     = builtins.str(u.hostname).asString
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
-      val database = builtins.str(u.path).asString.split("/")[1]
+      val host     = u.hostname.asString
+      val user     = u.username.asString
+      val pwd      = u.password.asString
+      val database = u.path.asString.split("/")[1]
       val port     = match py.try(u.port.asInt)
         case Ok(p)  => p
         case Err(_) => 5439
@@ -284,12 +277,11 @@ section DB
     case "mssql" =>
       val pymssql  = py.module("pymssql")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val host     = builtins.str(u.hostname).asString
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
-      val database = builtins.str(u.path).asString.split("/")[1]
+      val host     = u.hostname.asString
+      val user     = u.username.asString
+      val pwd      = u.password.asString
+      val database = u.path.asString.split("/")[1]
       val port     = match py.try(u.port.asInt)
         case Ok(p)  => p
         case Err(_) => 1433
@@ -302,13 +294,12 @@ section DB
     case "clickhouse" =>
       val ch       = py.module("clickhouse_connect")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val host     = builtins.str(u.hostname).asString
-      val user     = builtins.str(u.username).asString
-      val pwd      = builtins.str(u.password).asString
+      val host     = u.hostname.asString
+      val user     = u.username.asString
+      val pwd      = u.password.asString
       val database = if ds.schema != "" then ds.schema
-                     else builtins.str(u.path).asString.split("/")[1]
+                     else u.path.asString.split("/")[1]
       val port     = match py.try(u.port.asInt)
         case Ok(p)  => p
         case Err(_) => 8123
@@ -321,11 +312,10 @@ section DB
     case "databricks" =>
       val dbsql    = py.module("databricks.sql")
       val urlparse = py.module("urllib.parse")
-      val builtins = py.module("builtins")
       val u        = urlparse.urlparse(ds.dsn)
-      val token    = builtins.str(u.username).asString
-      val host     = builtins.str(u.hostname).asString
-      val httpPath = builtins.str(u.path).asString
+      val token    = u.username.asString
+      val host     = u.hostname.asString
+      val httpPath = u.path.asString
       match py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
       case Err(e)   => false ~ e.message
       case Ok(conn) =>

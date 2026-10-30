@@ -110,14 +110,14 @@ private def sqliteSuite(): Unit receives thisSuite =
       adapter.script("CREATE TABLE persons (id INTEGER PRIMARY KEY, name TEXT NOT NULL);")
       val cols = adapter.tableColumns("persons")
       adapter.close()
-      check("two columns", py.len(cols) == 2)
+      check("two columns", cols.size == 2)
       cleanup(path)
 
     test: "returns empty list for a missing table", () =>
       val adapter ~ path = openTempSqlite()
       val cols = adapter.tableColumns("no_such_table")
       adapter.close()
-      checkEquals("empty", py.len(cols), 0)
+      checkEquals("empty", cols.size, 0)
       cleanup(path)
 
 // ── PostgreSQL ────────────────────────────────────────────────────────────────
@@ -258,27 +258,27 @@ private def mysqlSuite(): Unit receives thisSuite =
         val adapter = openMysql(myDsn, myDb)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        checkEquals("two columns", py.len(cols), 2)
+        checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openMysql(myDsn, myDb)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is not nullable", !cols[0]["nullable"].asBool)
-        check("name is nullable",    cols[1]["nullable"].asBool)
+        check("id is not nullable", !cols[0].nullable)
+        check("name is nullable",    cols[1].nullable)
 
       test: "marks primary key columns correctly", () =>
         val adapter = openMysql(myDsn, myDb)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is pk",        cols[0]["pk"].asBool)
-        check("name is not pk", !cols[1]["pk"].asBool)
+        check("id is pk",        cols[0].pk)
+        check("name is not pk", !cols[1].pk)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openMysql(myDsn, myDb)
         val cols    = adapter.tableColumns("no_such_table")
         adapter.close()
-        checkEquals("empty", py.len(cols), 0)
+        checkEquals("empty", cols.size, 0)
 
 // ── BigQuery ──────────────────────────────────────────────────────────────────
 
@@ -353,20 +353,20 @@ private def bqSuite(): Unit receives thisSuite =
         val adapter = openBigquery(bqDsn, bqDataset)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        checkEquals("two columns", py.len(cols), 2)
+        checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openBigquery(bqDsn, bqDataset)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is not nullable", !cols[0]["nullable"].asBool)
-        check("name is nullable",    cols[1]["nullable"].asBool)
+        check("id is not nullable", !cols[0].nullable)
+        check("name is nullable",    cols[1].nullable)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openBigquery(bqDsn, bqDataset)
         val cols    = adapter.tableColumns("no_such_table")
         adapter.close()
-        checkEquals("empty", py.len(cols), 0)
+        checkEquals("empty", cols.size, 0)
 
 // ── Snowflake ─────────────────────────────────────────────────────────────────
 
@@ -436,20 +436,20 @@ private def snowflakeSuite(): Unit receives thisSuite =
         val adapter = openSnowflake(sfDsn, sfSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        checkEquals("two columns", py.len(cols), 2)
+        checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openSnowflake(sfDsn, sfSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is not nullable", !cols[0]["nullable"].asBool)
-        check("name is nullable",    cols[1]["nullable"].asBool)
+        check("id is not nullable", !cols[0].nullable)
+        check("name is nullable",    cols[1].nullable)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openSnowflake(sfDsn, sfSchema)
         val cols    = adapter.tableColumns("no_such_table")
         adapter.close()
-        checkEquals("empty", py.len(cols), 0)
+        checkEquals("empty", cols.size, 0)
 
 // ── Redshift ──────────────────────────────────────────────────────────────────
 
@@ -519,27 +519,27 @@ private def redshiftSuite(): Unit receives thisSuite =
         val adapter = openRedshift(rsDsn, rsSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        checkEquals("two columns", py.len(cols), 2)
+        checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openRedshift(rsDsn, rsSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is not nullable", !cols[0]["nullable"].asBool)
-        check("name is nullable",    cols[1]["nullable"].asBool)
+        check("id is not nullable", !cols[0].nullable)
+        check("name is nullable",    cols[1].nullable)
 
       test: "marks primary key columns correctly", () =>
         val adapter = openRedshift(rsDsn, rsSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is pk",        cols[0]["pk"].asBool)
-        check("name is not pk", !cols[1]["pk"].asBool)
+        check("id is pk",        cols[0].pk)
+        check("name is not pk", !cols[1].pk)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openRedshift(rsDsn, rsSchema)
         val cols    = adapter.tableColumns("no_such_table")
         adapter.close()
-        checkEquals("empty", py.len(cols), 0)
+        checkEquals("empty", cols.size, 0)
 
 // ── SQL Server ────────────────────────────────────────────────────────────────
 
@@ -609,27 +609,27 @@ private def mssqlSuite(): Unit receives thisSuite =
         val adapter = openMssql(msDsn, msSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        checkEquals("two columns", py.len(cols), 2)
+        checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openMssql(msDsn, msSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is not nullable", !cols[0]["nullable"].asBool)
-        check("name is nullable",    cols[1]["nullable"].asBool)
+        check("id is not nullable", !cols[0].nullable)
+        check("name is nullable",    cols[1].nullable)
 
       test: "marks primary key columns correctly", () =>
         val adapter = openMssql(msDsn, msSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is pk",        cols[0]["pk"].asBool)
-        check("name is not pk", !cols[1]["pk"].asBool)
+        check("id is pk",        cols[0].pk)
+        check("name is not pk", !cols[1].pk)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openMssql(msDsn, msSchema)
         val cols    = adapter.tableColumns("no_such_table")
         adapter.close()
-        checkEquals("empty", py.len(cols), 0)
+        checkEquals("empty", cols.size, 0)
 
 // ── ClickHouse ────────────────────────────────────────────────────────────────
 
@@ -695,20 +695,20 @@ private def clickhouseSuite(): Unit receives thisSuite =
         val adapter = openClickhouse(chDsn, chDb)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        checkEquals("two columns", py.len(cols), 2)
+        checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openClickhouse(chDsn, chDb)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is not nullable", !cols[0]["nullable"].asBool)
-        check("name is nullable",    cols[1]["nullable"].asBool)
+        check("id is not nullable", !cols[0].nullable)
+        check("name is nullable",    cols[1].nullable)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openClickhouse(chDsn, chDb)
         val cols    = adapter.tableColumns("no_such_table")
         adapter.close()
-        checkEquals("empty", py.len(cols), 0)
+        checkEquals("empty", cols.size, 0)
 
 // ── Databricks ────────────────────────────────────────────────────────────────
 
@@ -783,20 +783,20 @@ private def databricksSuite(): Unit receives thisSuite =
         val adapter = openDatabricks(dbDsn, dbSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        checkEquals("two columns", py.len(cols), 2)
+        checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openDatabricks(dbDsn, dbSchema)
         val cols    = adapter.tableColumns(tbl + "_c")
         adapter.close()
-        check("id is not nullable", !cols[0]["nullable"].asBool)
-        check("name is nullable",    cols[1]["nullable"].asBool)
+        check("id is not nullable", !cols[0].nullable)
+        check("name is nullable",    cols[1].nullable)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openDatabricks(dbDsn, dbSchema)
         val cols    = adapter.tableColumns("no_such_table")
         adapter.close()
-        checkEquals("empty", py.len(cols), 0)
+        checkEquals("empty", cols.size, 0)
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

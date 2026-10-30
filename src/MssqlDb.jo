@@ -36,10 +36,9 @@ class MssqlAdapter(conn: py.Dynamic, schema: String)
     cur.rowcount.asInt
 
   def script(ddl: String): Unit =
-    val cur      = conn.cursor()
-    val builtins = py.module("builtins")
-    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
-      val stmt = builtins.str(rawStmt).strip().asString
+    val cur = conn.cursor()
+    for rawStmt in ddl.split(";") do
+      val stmt = rawStmt.trim
       if stmt != "" then cur.execute(stmt)
     conn.commit()
 
@@ -58,7 +57,7 @@ class MssqlAdapter(conn: py.Dynamic, schema: String)
       result = result + row[0].asString
     result
 
-  def tableColumns(name: String): py.List =
+  def tableColumns(name: String): List[Column] =
     val cur = conn.cursor()
     cur.execute("""
       SELECT c.COLUMN_NAME,
@@ -79,13 +78,13 @@ class MssqlAdapter(conn: py.Dynamic, schema: String)
       WHERE c.TABLE_SCHEMA = %s AND c.TABLE_NAME = %s
       ORDER BY c.ORDINAL_POSITION
     """, py.list(schema, name, schema, name))
-    val result = py.list()
+    var result: List[Column] = []
     for row in py.iter(cur.fetchall()) do
-      result.append(py.dict:
-        "name"     ~ row[0].asString
-        "type"     ~ row[1].asString
-        "nullable" ~ (row[2].asString == "YES")
-        "pk"       ~ row[3].asBool)
+      result = result + new Column(
+        name     = row[0].asString,
+        colType  = row[1].asString,
+        nullable = row[2].asString == "YES",
+        pk       = row[3].asBool)
     result
 
   def close(): Unit =

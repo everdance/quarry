@@ -85,11 +85,10 @@ class DatabricksDriver(dsn: String, schema: String)
   private def connect(): py.Dynamic =
     val dbsql    = py.module("databricks.sql")
     val urlparse = py.module("urllib.parse")
-    val builtins = py.module("builtins")
     val u        = urlparse.urlparse(dsn)
-    val token    = builtins.str(u.username).asString
-    val host     = builtins.str(u.hostname).asString
-    val httpPath = builtins.str(u.path).asString
+    val token    = u.username.asString
+    val host     = u.hostname.asString
+    val httpPath = u.path.asString
     match py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
     case Err(e)   => abort("DatabricksDriver: cannot connect: " + e.message)
     case Ok(conn) => conn

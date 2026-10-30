@@ -55,10 +55,9 @@ class BigqueryAdapter(client: py.Dynamic, project: String, dataset: String)
 
   def script(ddl: String): Unit =
     val bq        = py.module("google.cloud.bigquery")
-    val builtins  = py.module("builtins")
     val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
-    for rawStmt in py.iter(builtins.str(ddl).split(";")) do
-      val stmt = builtins.str(rawStmt).strip().asString
+    for rawStmt in ddl.split(";") do
+      val stmt = rawStmt.trim
       if stmt != "" then
         val _ = client.query(stmt, job_config=jobConfig).result()
 
@@ -77,18 +76,18 @@ class BigqueryAdapter(client: py.Dynamic, project: String, dataset: String)
     ! primary keys on most tables, so pk is always false.
     ! REPEATED fields are surfaced with nullable=true (they are array-typed).
   //]
-  def tableColumns(name: String): py.List =
+  def tableColumns(name: String): List[Column] =
     val tableRef = project + "." + dataset + "." + name
     match py.try(client.get_table(tableRef))
-    case Err(_) => py.list()
+    case Err(_) => []
     case Ok(tbl) =>
-      val result = py.list()
+      var result: List[Column] = []
       for field in py.iter(tbl.schema) do
-        result.append(py.dict:
-          "name"     ~ field.name.asString
-          "type"     ~ field.field_type.asString
-          "nullable" ~ (field.mode.asString != "REQUIRED")
-          "pk"       ~ false)
+        result = result + new Column(
+          name     = field.name.asString,
+          colType  = field.field_type.asString,
+          nullable = field.mode.asString != "REQUIRED",
+          pk       = false)
       result
 
   def close(): Unit =
