@@ -1,57 +1,55 @@
 # SqlCap API Reference
 
-The `sql` capability is the only way to access the database. It is pre-scoped to the authenticated user's allowed tables; any attempt to reference an unauthorised table returns `SqlErr`.
+The `dbs` map provides access to all datasources. Each entry is scoped to the authenticated user's allowed tables; any attempt to reference an unauthorised table returns `SqlErr`.
+
+```Jo
+val db = dbs["mydb"]   // replace with the actual datasource ID
+```
 
 ## Methods
 
 ```
-sql.allowedTables() → List[String]
+db.allowedTables() → List[String]
 ```
 Returns the list of table names this user may access (read or write).
 
 ---
 
 ```
-sql.tableSchema(table: String) → String
+db.tableSchema(table: String) → String
 ```
-Returns the CREATE TABLE DDL for the named table, useful for knowing column names and types. Returns an error string if the table is not accessible.
+Returns the CREATE TABLE DDL for the named table. Returns an error string if the table is not accessible.
 
 ---
 
 ```
-sql.query(sql: String) → SqlResult
+db.query(sql: String) → SqlResult
 ```
-Execute a **SELECT** statement (including JOINs, GROUP BY, CTEs, window functions, subqueries). Complex aggregations are allowed.
+Execute a **SELECT** statement (including JOINs, GROUP BY, CTEs, window functions, subqueries).
 
-Returns `SqlErr` if:
-- The SQL cannot be parsed
-- The statement is not a SELECT
-- Any referenced table is outside the user's read-allowed set
-- DDL tokens (CREATE, DROP, ALTER) are detected
+Returns `SqlErr` if the SQL cannot be parsed, is not a SELECT, references an unauthorised table, or contains DDL tokens.
 
 ---
 
 ```
-sql.mutate(sql: String) → SqlResult
+db.mutate(sql: String) → SqlResult
 ```
 Execute an **INSERT** or **UPDATE** statement. DELETE and DDL are not permitted.
 
-Returns `SqlErr` if the statement type is not INSERT/UPDATE, or any table is outside the write-allowed set.
-
 ---
 
 ```
-sql.exportResult(result: SqlResult, stmt: String) → Unit
+db.exportResult(result: SqlResult, stmt: String) → Unit
 ```
-**Always call this after every query or mutate.** Pass the same `stmt` string you gave to `query`/`mutate` — it is embedded in the JSON so the UI can display the SQL in the inspector.
+**Always call this after every query or mutate.** Pass the same `stmt` string you gave to `query`/`mutate`.
 
-Results over 100 rows are automatically capped for display; the full dataset is saved to a CSV file and a download link appears in the UI.
-
-The UI auto-detects whether to render a table or chart based on the column types — no chart hint is needed.
+- Displays the result in the data pane (table or chart auto-detected)
+- **Always creates a downloadable CSV file** — a download link appears in the data pane for every result
+- For results over 100 rows, display is capped at 100; the full dataset is in the CSV
 
 Prints one of:
 ```json
-{"type":"table","sql":"SELECT ...","columns":["name","price"],"rows":[["Widget","9.99"]],"rowCount":1}
+{"type":"table","sql":"SELECT ...","columns":["name","price"],"rows":[["Widget","9.99"]],"rowCount":1,"fileRef":"query_abc123.csv"}
 {"type":"error","sql":"SELECT ...","message":"Access denied: ..."}
 ```
 
@@ -77,7 +75,10 @@ case SqlErr(msg) =>
 ## Signature reminder
 
 ```Jo
-def runTask(): Unit receives IO.stdout, sql
+def runTask(): Unit receives IO.stdout, dbs =
+  val db = dbs["mydb"]
 ```
 
-Always include `sql` in `receives`.
+## CSV download
+
+`exportResult` always writes a CSV automatically. The `fileRef` in the output JSON is picked up by the UI and shown as a download link in both the data pane and the message bubble — no extra steps needed.

@@ -34,7 +34,10 @@ section TurnView
 
       else if m is ToolResults(results) then
         for r in results if pending.contains(r.id) do
-          steps.append: py.dict("code" ~ pending.get(r.id).asString, "output" ~ r.content)
+          val stepDict = py.dict("code" ~ pending.get(r.id).asString, "output" ~ r.content)
+          val ref = parseFileRef(r.content)
+          if ref != "" then stepDict.set("fileRef", ref)
+          steps.append(stepDict)
 
     if turn.result is TurnResult.Success then
       var trace = steps
@@ -56,6 +59,19 @@ section TurnView
       arr.append: py.dict("role" ~ "error", "text" ~ message)
 
     arr
+
+  //[ Extract fileRef from the exportResult JSON embedded in stdout.
+    !
+    ! json.dumps prints the whole result as one line, but runCode's elide() can
+    ! insert literal newlines into the middle of it, so line-by-line JSON parsing
+    ! is unreliable. A targeted regex finds "fileRef":"<name>" anywhere in the
+    ! raw output regardless of elision or extra println text.
+    ! Returns "" if no fileRef is present (non-SQL steps, errors, etc.).
+  //]
+  private def parseFileRef(output: String): String =
+    if `"fileRef":\s*"(?<name>[^"]+)"`.matchFirst(output) is Some(m) then
+      m.getOrEmpty("name")
+    else ""
 
   private def field(payload: Value, key: String): Value =
     match payload

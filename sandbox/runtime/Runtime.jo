@@ -134,12 +134,13 @@ private class SqlCapImpl(
         "columns"  ~ colArr,
         "rows"     ~ rowArr,
         "rowCount" ~ rowCount)
+      // Always export a CSV so a download link is available regardless of row count
+      val fileRef = autoExportCsv(columns, rows, stmt)
+      if fileRef != "" then
+        obj.set("fileRef", fileRef)
       if truncated then
-        val fileRef = autoExportCsv(columns, rows, stmt)
-        if fileRef != "" then
-          obj.set("truncated", true)
-          obj.set("totalRows", rowCount)
-          obj.set("fileRef", fileRef)
+        obj.set("truncated", true)
+        obj.set("totalRows", rowCount)
       println json.dumps(obj).asString
     case SqlErr(message) =>
       val obj = py.dict("type" ~ "error", "sql" ~ stmt, "message" ~ message)

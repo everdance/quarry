@@ -68,7 +68,12 @@
   }
 
   function normalizeRow(row) {
-    return { role: row.role, text: row.text || '', steps: row.steps || [] };
+    var steps = row.steps || [];
+    var fileRef = null;
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i].fileRef) { fileRef = steps[i].fileRef; break; }
+    }
+    return { role: row.role, text: row.text || '', steps: steps, fileRef: fileRef };
   }
 
   // ── Auth ──────────────────────────────────────────────────────────────────────

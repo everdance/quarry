@@ -44,8 +44,8 @@ datasources:
   - id: bigquery
     kind: bigquery
     name: My BigQuery
-    project: my-gcp-project
-    schema: my_dataset
+    project: fubotv-dev
+    schema: subscriptions_sync
 
 # Uncomment to add a Snowflake datasource:
 #  - id: snowflake
