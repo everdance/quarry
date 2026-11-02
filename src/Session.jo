@@ -231,19 +231,11 @@ section Session
     Journal.records(loadEntries(id, userId))
 
   def reply(turn: TurnData): Value =
-    var refused = Set.empty[String]
-    for m in turn.messages do
-      if m is ToolResults(results) then
-        for r in results if !r.success do refused = refused + r.id
-
     var parts: List[Value] = []
     for m in turn.messages do
-      if m is Assistant(text, calls) then
-        var files: List[Value] = []
-        for c in calls if c.name == "sendFile" && !refused.contains(c.id) do
-          files = files + c.input.string("fileName")
-        if text.trim != "" || !files.isEmpty then
-          parts = parts + Journal.payload("text" ~ text.trim, "files" ~ files)
+      if m is Assistant(text, _) then
+        if text.trim != "" then
+          parts = parts + Journal.payload("text" ~ text.trim)
     parts
 
   private def loadEntries(id: String, userId: Int): List[Entry] receives appHome =

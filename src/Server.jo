@@ -78,41 +78,6 @@ import harpe.transcript.Journal
 import harpe.turns.TurnData
 import harpe.logging.Value
 
-// ── sendFile tool (unchanged from template) ───────────────────────────────────
-
-section SendFileTool
-  def toolset(dataDir: String): Toolset =
-    Toolset.of: spec, (i: ToolInput, _: Interact) => send(i["fileName"], dataDir)
-
-  private def spec: Tool =
-    Tool:
-      "sendFile"
-      "Deliver a file to the user — it appears as an attachment in your reply."
-      [Tool.strParam("fileName", "The name of the file in your data directory to send to the user")]
-
-  def send(fileName: String, dir: String): Tool.ToolOutcome =
-    val baseName = os.path.basename(fileName.replace("\\", "/"))
-
-    if dir == "" then
-      new Tool.ToolOutcome:
-        "No data directory is available."
-        "sendFile · no data dir"
-        attachments = []
-        success = false
-
-    else if baseName == "" || baseName == "." || baseName == ".." || !os.path.isfile(os.path.join(dir, baseName)) then
-      new Tool.ToolOutcome:
-        "No such file: '\{fileName}'. Write it first, then send it."
-        "sendFile · no such file"
-        attachments = []
-        success = false
-
-    else
-      new Tool.ToolOutcome:
-        "Sent '\{baseName}' to the user."
-        "sendFile · \{baseName}"
-        attachments = []
-
 // ── ChatServer ────────────────────────────────────────────────────────────────
 
 class DsStatus(id: String, name: String, available: Bool, lastChecked: Float)
@@ -147,6 +112,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Post("/admin/users")                  => withAdmin(u => admin.createUser())
     case Request.Post("/admin/users/delete")           => withAdmin(u => admin.deleteUser())
     case Request.Post("/admin/users/write")            => withAdmin(u => admin.setCanWrite())
+    case Request.Post("/admin/users/blacklist")        => withAdmin(u => admin.setDsBlacklist())
 
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                      => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
@@ -226,7 +192,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def handleTablesInfo(user: UserAuth): Response receives request, appHome =
     val arr    = py.list()
     val errors = py.list()
-    for ds in config.datasources do
+    for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
       match py.try(DB.open(ds))
       case Err(e) =>
         errors.append(py.dict:
@@ -445,7 +411,6 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def tools(id: String, user: UserAuth): Toolset receives appHome =
     val dataDir = os.path.abspath(Session.dataDir(id))
     SkillTools.toolset(os.path.join(home, "skills"))
-      ++ SendFileTool.toolset(dataDir)
       ++ runTool.toolset(guestEnv(dataDir, user))
 
   //[ Environment variables handed to every guest program for this user.
@@ -460,7 +425,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   //]
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
-    for ds in config.datasources do
+    for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
       match py.try(DB.open(ds))
       case Err(_) => pass
       case Ok(db) =>

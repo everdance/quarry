@@ -4,16 +4,12 @@ window.AppComponents.ChatPane = {
   components: { 'message-bubble': window.AppComponents.MessageBubble },
   setup: function () {
     var ref = Vue.ref;
-    var computed = Vue.computed;
     var watch = Vue.watch;
     var nextTick = Vue.nextTick;
-    var onMounted = Vue.onMounted;
-    var onUnmounted = Vue.onUnmounted;
 
     var store = AppStore.store;
     var mainEl = ref(null);
     var textareaEl = ref(null);
-    var dsDropdownOpen = ref(false);
 
     function scrollDown() {
       nextTick(function () {
@@ -56,63 +52,10 @@ window.AppComponents.ChatPane = {
       }
     }
 
-    // ── Datasource switcher ───────────────────────────────────────────────────
-
-    var dsGroups = computed(function () {
-      var order = [], groups = {};
-      store.tableList.forEach(function (tbl) {
-        var id = tbl.datasource || 'default';
-        if (!groups[id]) {
-          groups[id] = { id: id, name: tbl.datasource_name || id };
-          order.push(id);
-        }
-      });
-      store.dsErrors.forEach(function (ds) {
-        if (!groups[ds.id]) {
-          groups[ds.id] = { id: ds.id, name: ds.name || ds.id };
-          order.push(ds.id);
-        }
-      });
-      return order.map(function (id) { return groups[id]; });
-    });
-
-    var currentDsName = computed(function () {
-      var id = store.currentDatasource;
-      if (!id) return '';
-      var match = dsGroups.value.find(function (ds) { return ds.id === id; });
-      return match ? match.name : id;
-    });
-
-    function isDsAvailable(dsId) {
-      return store.dsStatusCache[dsId] !== false;
-    }
-
-    function toggleDsDropdown() {
-      dsDropdownOpen.value = !dsDropdownOpen.value;
-    }
-
-    function selectDs(dsId) {
-      AppStore.setDatasource(dsId);
-      dsDropdownOpen.value = false;
-    }
-
-    function onDocClick() {
-      dsDropdownOpen.value = false;
-    }
-
-    onMounted(function () { document.addEventListener('click', onDocClick); });
-    onUnmounted(function () { document.removeEventListener('click', onDocClick); });
-
     return {
       store: store,
       mainEl: mainEl,
       textareaEl: textareaEl,
-      dsGroups: dsGroups,
-      currentDsName: currentDsName,
-      dsDropdownOpen: dsDropdownOpen,
-      isDsAvailable: isDsAvailable,
-      toggleDsDropdown: toggleDsDropdown,
-      selectDs: selectDs,
       onKeyDown: onKeyDown,
       onInput: onInput,
       onSend: onSend,
@@ -121,37 +64,11 @@ window.AppComponents.ChatPane = {
   },
   template: `
     <div class="chat">
-      <!-- Datasource bar -->
-      <div class="ds-bar" v-if="dsGroups.length > 0">
-        <div class="ds-bar-inner" @click.stop>
-          <button class="ds-badge" @click="toggleDsDropdown()">
-            <span class="ds-status-dot"
-                  :class="store.currentDatasource && isDsAvailable(store.currentDatasource) ? 'ds-status-ok' : 'ds-status-err'">
-            </span>
-            <span class="ds-badge-name">{{ currentDsName || 'Select datasource' }}</span>
-            <svg class="ds-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
-          </button>
-          <div class="ds-dropdown" v-if="dsDropdownOpen">
-            <button v-for="ds in dsGroups" :key="ds.id"
-                    class="ds-dropdown-item" :class="{ active: ds.id === store.currentDatasource }"
-                    @click="selectDs(ds.id)">
-              <span class="ds-status-dot"
-                    :class="isDsAvailable(ds.id) ? 'ds-status-ok' : 'ds-status-err'">
-              </span>
-              {{ ds.name }}
-            </button>
-          </div>
-        </div>
-      </div>
-
       <main ref="mainEl">
         <!-- Empty state -->
         <div v-show="!store.messages.length && store.streamPhase === 'idle' && !store.historyLoading"
              class="empty">
-          Ask the agent anything about {{ currentDsName || 'your data' }}.
+          Ask the agent anything about your data.
         </div>
 
         <!-- Loading history -->
@@ -192,7 +109,7 @@ window.AppComponents.ChatPane = {
           <textarea
             ref="textareaEl"
             rows="1"
-            :placeholder="'Ask about ' + (currentDsName || 'your data') + '\u2026'"
+            placeholder="Ask about your data\u2026"
             v-model="store.inputText"
             :disabled="store.busy"
             @keydown="onKeyDown"

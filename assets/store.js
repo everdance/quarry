@@ -85,7 +85,12 @@
       var parsed = parseSqlResult(steps[j].output);
       if (parsed) { result = parsed; break; }
     }
-    return { role: row.role, text: row.text || '', steps: steps, fileRef: fileRef, result: result };
+    var datasources = [];
+    for (var k = 0; k < steps.length; k++) {
+      var ds = steps[k].result && steps[k].result.datasource;
+      if (ds && datasources.indexOf(ds) < 0) datasources.push(ds);
+    }
+    return { role: row.role, text: row.text || '', steps: steps, fileRef: fileRef, result: result, datasources: datasources };
   }
 
   // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -566,6 +571,14 @@
     }).then(function (r) { return r.json(); });
   }
 
+  function setUserDsBlacklist(id, blacklist) {
+    return fetch(apiUrl('/admin/users/blacklist'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, ds_blacklist: blacklist })
+    }).then(function (r) { return r.json(); });
+  }
+
   function apiFileUrl(session, fileRef) {
     return apiUrl('/api/file') + '&session=' + encodeURIComponent(session) + '&name=' + encodeURIComponent(fileRef);
   }
@@ -592,6 +605,7 @@
     setUserCanWrite: setUserCanWrite,
     addUser: addUser,
     deleteAdminUser: deleteAdminUser,
+    setUserDsBlacklist: setUserDsBlacklist,
     clearDataPane: clearDataPane,
     selectMessage: selectMessage,
     apiFileUrl: apiFileUrl,

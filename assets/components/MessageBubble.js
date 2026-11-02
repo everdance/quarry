@@ -5,10 +5,19 @@ window.AppComponents.MessageBubble = {
   components: { 'code-trace': window.AppComponents.CodeTrace },
   setup: function (props) {
     var store = AppStore.store;
+    var computed = Vue.computed;
     function fileUrl(name) {
       var session = store.currentSession;
       return session ? AppStore.apiFileUrl(session, name) : '#';
     }
+    // Resolve datasource IDs to display names using the sidebar's tableList
+    var dsNames = computed(function () {
+      var ids = (props.msg && props.msg.datasources) || [];
+      return ids.map(function (id) {
+        var entry = store.tableList.find(function (t) { return (t.datasource || 'default') === id; });
+        return (entry && entry.datasource_name) || id;
+      });
+    });
     function onBubbleClick(event) {
       var result = props.msg.result;
       if (!result || !result.rows || !result.rows.length) return;
@@ -19,7 +28,7 @@ window.AppComponents.MessageBubble = {
       event.stopPropagation();
       AppStore.selectMessage(props.msgIndex);
     }
-    return { store: store, renderMarkdown: AppUtils.renderMarkdown, fileUrl: fileUrl, onBubbleClick: onBubbleClick, onDataBtnClick: onDataBtnClick };
+    return { store: store, renderMarkdown: AppUtils.renderMarkdown, fileUrl: fileUrl, onBubbleClick: onBubbleClick, onDataBtnClick: onDataBtnClick, dsNames: dsNames };
   },
   template: `
     <div class="msg" :class="[msg.role === 'user' ? 'user' : 'agent', { active: msgIndex === store.activeMessageIndex }]">
@@ -31,6 +40,7 @@ window.AppComponents.MessageBubble = {
              @click="onBubbleClick($event)">
           <span v-if="msg.text" v-html="renderMarkdown(msg.text) || msg.text"></span>
           <div class="msg-bubble-footer">
+            <span v-for="name in dsNames" :key="name" class="msg-ds-chip">{{ name }}</span>
             <a v-if="msg.fileRef" class="msg-file-link"
                :href="fileUrl(msg.fileRef)" :download="msg.fileRef">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

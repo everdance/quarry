@@ -124,51 +124,30 @@ body.collapsed #sidebar { display: none; }
 .session-delete:hover { color: var(--error); background: rgba(192,57,43,.08); }
 .session-delete svg { width: 14px; height: 14px; }
 .sidebar-footer {
-  flex: none; padding: 10px 8px 0; border-top: 1px solid var(--line);
-  display: flex; align-items: center; gap: 8px;
+  flex: none; padding: 8px; border-top: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
 }
-.user-badge {
-  flex: 1; min-width: 0; font-size: 12px; color: var(--muted);
+.footer-user {
+  display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1;
+}
+.footer-avatar {
+  flex: none; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent); color: #fff;
+  font-size: 11px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+}
+.footer-username {
+  font-size: 12.5px; font-weight: 500; color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.logout-btn {
-  flex: none; border: none; background: transparent; color: var(--muted);
-  font: inherit; font-size: 12px; cursor: pointer; padding: 4px 6px; border-radius: var(--radius);
+.footer-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.footer-icon-btn {
+  width: 28px; height: 28px; border: none; background: transparent; color: var(--muted);
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer; border-radius: var(--radius); transition: background .12s, color .12s;
 }
-.logout-btn:hover { background: var(--agent); color: var(--ink); }
-
-/* ── Datasource bar ──────────────────────────────────────────────────────── */
-.ds-bar {
-  flex: none; border-bottom: 1px solid var(--line);
-  padding: 6px 16px; background: var(--panel);
-}
-.ds-bar-inner { position: relative; display: inline-flex; }
-.ds-badge {
-  display: inline-flex; align-items: center; gap: 5px;
-  border: 1px solid var(--line); border-radius: 20px;
-  background: transparent; color: var(--ink);
-  font: inherit; font-size: 12.5px; padding: 3px 10px 3px 8px;
-  cursor: pointer; transition: border-color .12s, background .12s;
-}
-.ds-badge:hover { border-color: var(--accent); background: rgba(47,109,246,.04); }
-.ds-badge-name { font-weight: 500; }
-.ds-chev { width: 12px; height: 12px; flex: none; color: var(--muted); }
-.ds-dropdown {
-  position: absolute; top: calc(100% + 4px); left: 0; z-index: 50;
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-md);
-  box-shadow: 0 4px 16px rgba(20,30,50,.12);
-  min-width: 180px; padding: 4px;
-  display: flex; flex-direction: column; gap: 1px;
-}
-.ds-dropdown-item {
-  display: flex; align-items: center; gap: 7px;
-  width: 100%; padding: 6px 10px; border: none; border-radius: var(--radius);
-  background: transparent; color: var(--ink);
-  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
-  transition: background .1s;
-}
-.ds-dropdown-item:hover { background: var(--agent); }
-.ds-dropdown-item.active { color: var(--accent); font-weight: 600; }
+.footer-icon-btn svg { width: 15px; height: 15px; }
+.footer-icon-btn:hover { background: var(--agent); color: var(--ink); }
 
 /* ── Chat pane ───────────────────────────────────────────────────────────── */
 .chat { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100vh; }
@@ -201,6 +180,14 @@ main { flex: 1; overflow-y: auto; padding: 20px 0; }
 .msg-file-link svg { width: 14px; height: 14px; flex: none; }
 .msg-file-missing { font-size: 12px; color: var(--muted); font-style: italic; }
 
+/* datasource chip on message bubble */
+.msg-ds-chip {
+  display: inline-flex; align-items: center;
+  padding: 2px 7px; border-radius: 10px;
+  background: rgba(47,109,246,.08); color: var(--accent);
+  font-size: 11px; font-weight: 500; letter-spacing: .01em;
+  border: 1px solid rgba(47,109,246,.18);
+}
 /* active message highlight */
 .msg.agent.active .bubble { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* data icon button inside bubble */
@@ -550,11 +537,6 @@ body.collapsed .opener { display: grid; }
 }
 
 /* ── Admin button ────────────────────────────────────────────────────────── */
-.admin-btn {
-  flex: none; border: none; background: transparent; color: var(--muted);
-  font: inherit; font-size: 12px; cursor: pointer; padding: 4px 6px; border-radius: var(--radius);
-}
-.admin-btn:hover { background: var(--agent); color: var(--accent); }
 
 /* ── Admin modal ─────────────────────────────────────────────────────────── */
 .admin-modal {
@@ -614,11 +596,39 @@ body.collapsed .opener { display: grid; }
 .admin-role-viewer { background: rgba(138,144,153,.1); color: var(--muted); }
 .admin-actions { text-align: right; }
 .admin-del-btn {
-  border: 1px solid var(--line); background: transparent; color: var(--muted);
-  font: inherit; font-size: 12px; padding: 3px 8px; border-radius: var(--radius); cursor: pointer;
-  transition: border-color .12s, color .12s, background .12s;
+  width: 26px; height: 26px; border: 1px solid transparent; background: transparent; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; border-radius: var(--radius); transition: border-color .12s, color .12s, background .12s;
 }
+.admin-del-btn svg { width: 13px; height: 13px; }
 .admin-del-btn:hover { border-color: var(--error); color: var(--error); background: rgba(192,57,43,.06); }
+.admin-del-btn:disabled { opacity: 0.35; cursor: not-allowed; pointer-events: none; }
+.admin-restrict-td { text-align: center; }
+.admin-restrict-btn {
+  width: 26px; height: 26px; border: 1px solid transparent; background: transparent; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; border-radius: var(--radius); transition: border-color .12s, color .12s;
+}
+.admin-restrict-btn svg { width: 13px; height: 13px; }
+.admin-restrict-btn:hover { border-color: var(--line); color: var(--ink); }
+.admin-restrict-btn.active { color: var(--accent); }
+.admin-row-expanded td { background: var(--agent); }
+.admin-blacklist-row td { padding: 0; }
+.admin-blacklist-panel {
+  padding: 10px 12px 12px; border-bottom: 1px solid var(--line);
+  background: var(--agent);
+}
+.admin-blacklist-label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.admin-blacklist-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.admin-blacklist-item {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12.5px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 3px 8px; background: var(--panel);
+  transition: border-color .12s;
+}
+.admin-blacklist-item:has(input:checked) { border-color: var(--error); color: var(--error); }
+.admin-blacklist-id { font-size: 11px; color: var(--muted); font-family: monospace; }
 .admin-empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
 
 .admin-write-td { text-align: center; }
