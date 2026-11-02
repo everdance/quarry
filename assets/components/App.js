@@ -18,7 +18,15 @@ window.AppComponents.App = {
       document.body.classList.toggle('collapsed', collapsed);
     });
 
-    onMounted(function () { AppStore.checkAuth(); });
+    onMounted(function () {
+      AppStore.checkAuth();
+      document.addEventListener('keydown', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'D') {
+          e.preventDefault();
+          store.showCodeTrace = !store.showCodeTrace;
+        }
+      });
+    });
 
     return { store: store };
   },

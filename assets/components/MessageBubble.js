@@ -10,7 +10,8 @@ window.AppComponents.MessageBubble = {
       return session ? AppStore.apiFileUrl(session, name) : '#';
     }
     function onBubbleClick(event) {
-      if (!props.msg.result) return;
+      var result = props.msg.result;
+      if (!result || !result.rows || !result.rows.length) return;
       if (event.target.closest('a.msg-file-link')) return;
       AppStore.selectMessage(props.msgIndex);
     }
@@ -26,7 +27,7 @@ window.AppComponents.MessageBubble = {
         <div v-if="msg.role === 'user'" class="bubble">{{ msg.text }}</div>
 
         <div v-else-if="msg.role === 'agent'" class="bubble"
-             :class="{ 'has-data': msg.result }"
+             :class="{ 'has-data': msg.result && msg.result.rows && msg.result.rows.length > 0 }"
              @click="onBubbleClick($event)">
           <span v-if="msg.text" v-html="renderMarkdown(msg.text) || msg.text"></span>
           <div class="msg-bubble-footer">
@@ -38,7 +39,7 @@ window.AppComponents.MessageBubble = {
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
             </a>
-            <button v-if="msg.result" class="msg-data-btn" :class="{ active: msgIndex === store.activeMessageIndex }"
+            <button v-if="msg.result && msg.result.rows && msg.result.rows.length > 0" class="msg-data-btn" :class="{ active: msgIndex === store.activeMessageIndex }"
                     @click="onDataBtnClick($event)" title="View data">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2"></rect>
@@ -48,7 +49,7 @@ window.AppComponents.MessageBubble = {
               </svg>
             </button>
           </div>
-          <code-trace v-if="msg.steps && msg.steps.length" :steps="msg.steps" />
+          <code-trace v-if="store.showCodeTrace && msg.steps && msg.steps.length" :steps="msg.steps" />
         </div>
 
         <div v-else-if="msg.role === 'error'" class="bubble error">

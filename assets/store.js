@@ -59,6 +59,9 @@
       hasChart: false,    // true when the result has at least one numeric column
     },
 
+    // ── Developer ─────────────────────────────────────────────────────────────
+    showCodeTrace: false,
+
     // ── Composer ──────────────────────────────────────────────────────────────
     inputText: '',
   });
