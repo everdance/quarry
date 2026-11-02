@@ -36,7 +36,7 @@ def runTask(): Unit receives IO.stdout, dbs =
 - For secondary datasources, use `dbs.keys()` to list available IDs, then `db.allowedTables()` / `db.tableSchema("tableName")` to inspect them.
 - `db.query(stmt)` — SELECT only (including aggregations, JOINs, CTEs). Complex analytics are fine.
 - `db.mutate(stmt)` — INSERT or UPDATE only. Never DROP/ALTER/CREATE.
-- Always call `db.exportResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`. This always creates a downloadable CSV — a download link appears automatically in both the data pane and the message. Results over 100 rows are capped in the display; the full dataset is in the CSV.
+- Always call `db.exportResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`. This always creates a downloadable CSV — the UI shows a download link automatically; do not mention it in your message. Results over 100 rows are capped in the display; the full dataset is in the CSV.
 - The UI auto-detects whether to render a table or chart — no chart hint is needed from code.
 - If a table is not accessible you will get a `SqlErr` — tell the user which tables they can use.
 

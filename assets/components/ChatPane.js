@@ -161,7 +161,7 @@ window.AppComponents.ChatPane = {
 
         <!-- Committed messages -->
         <div id="messages">
-          <message-bubble v-for="(msg, i) in store.messages" :key="i" :msg="msg" />
+          <message-bubble v-for="(msg, i) in store.messages" :key="i" :msg="msg" :msg-index="i" />
 
           <!-- Live status bubble (during thinking / tool calls) -->
           <div class="msg agent" v-if="store.streamPhase === 'status'">

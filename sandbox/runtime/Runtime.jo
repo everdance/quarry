@@ -134,19 +134,44 @@ private class SqlCapImpl(
         "columns"  ~ colArr,
         "rows"     ~ rowArr,
         "rowCount" ~ rowCount)
-      // Always export a CSV so a download link is available regardless of row count
-      val fileRef = autoExportCsv(columns, rows, stmt)
-      if fileRef != "" then
-        obj.set("fileRef", fileRef)
       if truncated then
+        // CSV only needed when rows are truncated — gives user access to the full dataset
+        val fileRef = autoExportCsv(columns, rows, stmt)
+        if fileRef != "" then obj.set("fileRef", fileRef)
         obj.set("truncated", true)
         obj.set("totalRows", rowCount)
+      // Always write a JSON sidecar so TurnView can attach result directly to the step,
+      // bypassing unreliable stdout parsing (elide() can insert newlines mid-JSON).
+      val resultRef = autoExportJson(obj, stmt)
+      if resultRef != "" then obj.set("resultRef", resultRef)
       println json.dumps(obj).asString
     case SqlErr(message) =>
       val obj = py.dict("type" ~ "error", "sql" ~ stmt, "message" ~ message)
       println json.dumps(obj).asString
 
   // ── private ────────────────────────────────────────────────────────────────
+
+  //[ Write the result object to a JSON sidecar file keyed by a hash of stmt.
+    ! Returns the filename on success, or "" if the data dir is unavailable.
+    ! The sidecar lets TurnView attach the result directly to the step dict,
+    ! bypassing stdout parsing which is fragile due to elide() inserting newlines.
+  //]
+  private def autoExportJson(obj: py.Dict, stmt: String): String =
+    val dataDir = os.getenv("HARPE_DATA_DIR", "")
+    if dataDir == "" then ""
+    else
+      val h    = py.module("hashlib").md5(py.dynamic(stmt).encode("utf-8")).hexdigest().asString
+      val name = "query_" + h.substring(0, 8) + ".json"
+      match py.try(writeJson(obj, os.path.join(dataDir, name)))
+      case Err(_) => ""
+      case Ok(_)  => name
+
+  //[ Write a Python dict as JSON to path. //]
+  private def writeJson(obj: py.Dict, path: String): Unit =
+    val json = py.module("json")
+    val f    = py.module("builtins").open(path, "w")
+    f.write(json.dumps(obj).asString)
+    f.close()
 
   //[ Write columns + rows to a CSV file at path. //]
   private def writeCsv(columns: List[String], rows: List[List[SqlValue]], path: String): Unit =

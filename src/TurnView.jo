@@ -37,6 +37,11 @@ section TurnView
           val stepDict = py.dict("code" ~ pending.get(r.id).asString, "output" ~ r.content)
           val ref = parseFileRef(r.content)
           if ref != "" then stepDict.set("fileRef", ref)
+          val resultRef = parseResultRef(r.content)
+          if resultRef != "" then
+            match readResultJson(dataDir, resultRef)
+            case Some(result) => stepDict.set("result", result)
+            case None         => pass
           steps.append(stepDict)
 
     if turn.result is TurnResult.Success then
@@ -72,6 +77,30 @@ section TurnView
     if `"fileRef":\s*"(?<name>[^"]+)"`.matchFirst(output) is Some(m) then
       m.getOrEmpty("name")
     else ""
+
+  //[ Extract resultRef from the exportResult JSON embedded in stdout.
+    ! Same regex approach as parseFileRef — immune to elide() newline insertion.
+    ! Returns "" if no resultRef is present (non-SQL steps, errors, etc.).
+  //]
+  private def parseResultRef(output: String): String =
+    if `"resultRef":\s*"(?<name>[^"]+)"`.matchFirst(output) is Some(m) then
+      m.getOrEmpty("name")
+    else ""
+
+  //[ Read and parse the JSON sidecar written by Runtime.autoExportJson.
+    ! Returns None if dataDir is absent, the file doesn't exist, or parsing fails.
+  //]
+  private def readResultJson(dataDir: Option[String], resultRef: String): Option[py.Dynamic] =
+    match dataDir
+    case None      => None
+    case Some(dir) =>
+      val path = os.path.join(dir, resultRef)
+      if !os.path.isfile(path) then None
+      else
+        val json = py.module("json")
+        match py.try(json.loads(py.module("builtins").open(path).read()))
+        case Err(_) => None
+        case Ok(v)  => Some(v)
 
   private def field(payload: Value, key: String): Value =
     match payload
