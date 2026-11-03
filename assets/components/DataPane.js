@@ -12,6 +12,26 @@ window.AppComponents.DataPane = {
     var dp = store.dataPane;
 
     var sqlInspectorEl = ref(null);
+    var dpWidth = ref(360);
+
+    function startResize(e) {
+      var startX = e.clientX;
+      var startWidth = dpWidth.value;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+      function onMove(e) {
+        var delta = startX - e.clientX;
+        dpWidth.value = Math.min(800, Math.max(240, startWidth + delta));
+      }
+      function onUp() {
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+      }
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    }
 
     // Open the SQL inspector whenever new SQL arrives
     watch(function () { return dp.sql; }, function (sql) {
@@ -32,20 +52,45 @@ window.AppComponents.DataPane = {
       return AppStore.apiFileUrl(store.currentSession, dp.fileRef);
     }
 
+    function downloadClientCsv() {
+      var lines = [];
+      function escapeCell(v) {
+        var s = v == null ? '' : String(v);
+        return (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0)
+          ? '"' + s.replace(/"/g, '""') + '"'
+          : s;
+      }
+      lines.push(dp.columns.map(escapeCell).join(','));
+      dp.rows.forEach(function (row) {
+        lines.push(row.map(escapeCell).join(','));
+      });
+      var blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'query.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
     return {
       store: store,
       dp: dp,
       sqlInspectorEl: sqlInspectorEl,
       metaText: metaText,
       downloadUrl: downloadUrl,
+      downloadClientCsv: downloadClientCsv,
       TABLE_ACTIONS: AppStore.TABLE_ACTIONS,
+      dpWidth: dpWidth,
+      startResize: startResize,
     };
   },
   template: `
-    <aside id="data-pane" :class="{ hidden: !dp.visible }">
+    <aside id="data-pane" :class="{ hidden: !dp.visible }" :style="{ width: dpWidth + 'px' }">
+      <div class="data-pane-resizer" @mousedown.prevent="startResize($event)"></div>
       <div class="data-pane-head">
         <span class="data-pane-title">Data</span>
-        <button class="icon-btn" title="Close data pane" @click="dp.visible = false">
+        <button class="icon-btn" title="Close data pane" @click="dp.visible = false; store.activeMessageIndex = null">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
@@ -91,15 +136,20 @@ window.AppComponents.DataPane = {
              :download="dp.fileRef">
             Download CSV ({{ dp.rowCount }} rows)
           </a>
+          <button v-else-if="dp.columns.length > 0"
+                  class="data-download-btn"
+                  @click="downloadClientCsv()">
+            Download CSV
+          </button>
 
           <!-- View controls -->
           <div class="data-controls">
             <div class="view-toggle">
               <button class="view-btn" :class="{ active: dp.viewMode === 'table' }" @click="dp.viewMode = 'table'">Table</button>
-              <button class="view-btn" :class="{ active: dp.viewMode === 'chart' }" @click="dp.viewMode = 'chart'">Chart</button>
+              <button v-if="dp.hasChart" class="view-btn" :class="{ active: dp.viewMode === 'chart' }" @click="dp.viewMode = 'chart'">Chart</button>
             </div>
 
-            <div class="chart-opts" v-show="dp.viewMode === 'chart'">
+            <div class="chart-opts" v-show="dp.viewMode === 'chart' && dp.hasChart">
               <span class="chart-opt-label">Type</span>
               <select class="chart-sel" v-model="dp.chartType">
                 <option value="bar">Bar</option>
@@ -114,7 +164,7 @@ window.AppComponents.DataPane = {
 
               <span class="chart-opt-label">Y</span>
               <div class="chart-y-checks">
-                <label v-for="col in dp.columns" :key="col" class="chart-y-item">
+                <label v-for="col in dp.numericCols" :key="col" class="chart-y-item">
                   <input type="checkbox" :value="col" v-model="dp.yCols"> {{ col }}
                 </label>
               </div>
@@ -139,7 +189,7 @@ window.AppComponents.DataPane = {
           </div>
 
           <!-- Chart view -->
-          <chart-view v-else
+          <chart-view v-else-if="dp.hasChart"
             :columns="dp.columns"
             :rows="dp.rows"
             :chart-type="dp.chartType"

@@ -32,18 +32,17 @@ def runTask(): Unit receives IO.stdout, dbs =
 ```
 
 **Rules:**
-- Look up the datasource ID from the left panel (e.g. `"production"`, `"reports"`). Use `dbs.keys()` if you are unsure.
+- All available datasource IDs and their table names are injected at the start of each session inside a `<datasource-context>` block. Use `db.tableSchema("tableName")` to fetch full column details for any table before writing a query against it.
+- To discover datasources at runtime, use `dbs.keys()` to list available IDs and `db.allowedTables()` to list their tables.
 - `db.query(stmt)` — SELECT only (including aggregations, JOINs, CTEs). Complex analytics are fine.
 - `db.mutate(stmt)` — INSERT or UPDATE only. Never DROP/ALTER/CREATE.
-- Always call `db.exportResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`. Results over 100 rows are automatically capped and a CSV download link is shown.
+- Always call `db.exportResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`. The UI provides a download option automatically; do not mention it in your message. Results over 100 rows are capped in the display; a CSV with the full dataset is written automatically for those cases.
 - The UI auto-detects whether to render a table or chart — no chart hint is needed from code.
 - If a table is not accessible you will get a `SqlErr` — tell the user which tables they can use.
-- To inspect a table's columns call `db.tableSchema("tableName")` and print the result.
-- Call `db.allowedTables()` if you need the full list of tables accessible for a datasource.
 
 ## Schema
 
-Use `skillsRead` to read `schema.md` for the full table definitions, or `db.tableSchema("tableName")` at runtime for the live DDL. For API reference read `sql-api.md`. For full examples read `examples.md`.
+The active datasource schema is provided in the `<datasource-context>` block injected with each new session or datasource change. Use `skillsRead` to read `sql-api.md` for API reference or `examples.md` for full examples.
 
 ## Answer style
 

@@ -49,8 +49,8 @@ class Session(
   val lock       = threading.Lock()
   val stop       = threading.Event()
 
-  var lastActive: Float = Clock.now()
-  var state: SessionState = Idle
+  var lastActive : Float        = Clock.now()
+  var state      : SessionState = Idle
   val idle = threading.Event()
 
   private val sinksLock = threading.Lock()
@@ -180,7 +180,7 @@ class Session(
   def close(): Unit = log.close()
 end
 
-class SessionMeta(id: String, title: String, time: Float)
+class SessionMeta(id: String, title: String, time: Float, datasources: List[String])
 class SessionFile(name: String, size: Int, mime: String, modified: Float)
 
 section Session
@@ -229,19 +229,11 @@ section Session
     Journal.records(loadEntries(id, userId))
 
   def reply(turn: TurnData): Value =
-    var refused = Set.empty[String]
-    for m in turn.messages do
-      if m is ToolResults(results) then
-        for r in results if !r.success do refused = refused + r.id
-
     var parts: List[Value] = []
     for m in turn.messages do
-      if m is Assistant(text, calls) then
-        var files: List[Value] = []
-        for c in calls if c.name == "sendFile" && !refused.contains(c.id) do
-          files = files + c.input.string("fileName")
-        if text.trim != "" || !files.isEmpty then
-          parts = parts + Journal.payload("text" ~ text.trim, "files" ~ files)
+      if m is Assistant(text, _) then
+        if text.trim != "" then
+          parts = parts + Journal.payload("text" ~ text.trim)
     parts
 
   private def loadEntries(id: String, userId: Int): List[Entry] receives appHome =
@@ -259,9 +251,9 @@ section Session
     metas.sortBy(m => m.id).reverse
 
   private def readMeta(path: String, id: String): SessionMeta =
-    var title    = ""
-    var startTime = 0.0
-    var sawFirst = false
+    var title       = ""
+    var startTime   = 0.0
+    var sawFirst    = false
 
     for line in File.read(path).lines do
       val s = line.trim
@@ -270,9 +262,10 @@ section Session
         if !sawFirst then
           startTime = Clock.fromRfc3339(d.get("time", "").asString)
           sawFirst  = true
-        if title == "" && d.get("event", "").asString == Journal.requestEvent then
+        if d.get("event", "").asString == Journal.requestEvent then
           val data = d.get("fields", py.dict()).get("data", py.dict())
-          title = TurnView.requestText(Value.fromJson(data))
+          if title == "" then title = TurnView.requestText(Value.fromJson(data))
 
-    new SessionMeta(id, if title == "" then "New chat" else title, startTime)
+    new SessionMeta(id, if title == "" then "New chat" else title, startTime, [])
+
 end

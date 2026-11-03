@@ -78,41 +78,6 @@ import harpe.transcript.Journal
 import harpe.turns.TurnData
 import harpe.logging.Value
 
-// ── sendFile tool (unchanged from template) ───────────────────────────────────
-
-section SendFileTool
-  def toolset(dataDir: String): Toolset =
-    Toolset.of: spec, (i: ToolInput, _: Interact) => send(i["fileName"], dataDir)
-
-  private def spec: Tool =
-    Tool:
-      "sendFile"
-      "Deliver a file to the user — it appears as an attachment in your reply."
-      [Tool.strParam("fileName", "The name of the file in your data directory to send to the user")]
-
-  def send(fileName: String, dir: String): Tool.ToolOutcome =
-    val baseName = os.path.basename(fileName.replace("\\", "/"))
-
-    if dir == "" then
-      new Tool.ToolOutcome:
-        "No data directory is available."
-        "sendFile · no data dir"
-        attachments = []
-        success = false
-
-    else if baseName == "" || baseName == "." || baseName == ".." || !os.path.isfile(os.path.join(dir, baseName)) then
-      new Tool.ToolOutcome:
-        "No such file: '\{fileName}'. Write it first, then send it."
-        "sendFile · no such file"
-        attachments = []
-        success = false
-
-    else
-      new Tool.ToolOutcome:
-        "Sent '\{baseName}' to the user."
-        "sendFile · \{baseName}"
-        attachments = []
-
 // ── ChatServer ────────────────────────────────────────────────────────────────
 
 class DsStatus(id: String, name: String, available: Bool, lastChecked: Float)
@@ -147,6 +112,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Post("/admin/users")                  => withAdmin(u => admin.createUser())
     case Request.Post("/admin/users/delete")           => withAdmin(u => admin.deleteUser())
     case Request.Post("/admin/users/write")            => withAdmin(u => admin.setCanWrite())
+    case Request.Post("/admin/users/blacklist")        => withAdmin(u => admin.setDsBlacklist())
 
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                      => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
@@ -226,7 +192,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def handleTablesInfo(user: UserAuth): Response receives request, appHome =
     val arr    = py.list()
     val errors = py.list()
-    for ds in config.datasources do
+    for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
       match py.try(DB.open(ds))
       case Err(e) =>
         errors.append(py.dict:
@@ -317,10 +283,10 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     ! The client receives the full NDJSON body when the turn finishes.
   //]
   private def handleMessage(user: UserAuth): Response receives request, appHome =
-    val body        = request.json().getOrElse(py.dict())
-    val text        = body.get("text", "").asString
-    val reqId       = body.get("session", "").asString
-    val sanitizedId = sanitizeName(reqId)
+    val body            = request.json().getOrElse(py.dict())
+    val text            = body.get("text", "").asString
+    val reqId           = body.get("session", "").asString
+    val sanitizedId     = sanitizeName(reqId)
     val attachmentItems = body.get("attachments", py.list()).cast[py.List]
 
     val chunks = py.list()
@@ -338,13 +304,33 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
       if minted then sink(py.dict("type" ~ "session", "id" ~ session.id))
 
+      // Inject schema for all accessible datasources on the first message of a session
       val attachments = parseAttachments(attachmentItems, Session.dataDir(session.id))
       val turnReq     = Journal.payload("text" ~ text, "files" ~ uploadedFiles(attachments))
-      val prompt      = Model.userContent(text, attachments)
-      session.runTurn(turnReq, prompt, sink)
+      val basePrompt  = Model.userContent(text, attachments)
+      val schemaBlock = if minted then buildSchemaBlock(user) else ""
+      val fullPrompt  = if schemaBlock != "" then schemaBlock + "\n\n" + basePrompt else basePrompt
+      session.runTurn(turnReq, fullPrompt, sink)
 
     val ndjson = py.dynamic("").join(chunks).asString
     Response.complete(Status.Success, Mime.Ndjson, ndjson)
+
+  //[ Build a schema block for all datasources accessible to this user, injected
+    ! once at the start of a session. Datasources in the user's blacklist are
+    ! excluded. Unreachable datasources are noted but don't abort the block.
+  //]
+  private def buildSchemaBlock(user: UserAuth): String =
+    var sections: List[String] = []
+    for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
+      match py.try(DB.open(ds))
+      case Err(e) =>
+        sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ") — unavailable: " + e.message)
+      case Ok(db) =>
+        val tables = db.tables()
+        db.close()
+        sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ")\nTables: " + tables.join(", "))
+    if sections.isEmpty then ""
+    else "<datasource-context>\n" + sections.join("\n") + "</datasource-context>"
 
   private def handleStop(): Response receives request =
     val body = request.json().getOrElse(py.dict())
@@ -410,7 +396,6 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def tools(id: String, user: UserAuth): Toolset receives appHome =
     val dataDir = os.path.abspath(Session.dataDir(id))
     SkillTools.toolset(os.path.join(home, "skills"))
-      ++ SendFileTool.toolset(dataDir)
       ++ runTool.toolset(guestEnv(dataDir, user))
 
   //[ Environment variables handed to every guest program for this user.
@@ -425,7 +410,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   //]
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
-    for ds in config.datasources do
+    for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
       match py.try(DB.open(ds))
       case Err(_) => pass
       case Ok(db) =>
@@ -500,7 +485,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def handleSessions(user: UserAuth): Response receives request, appHome =
     val arr = py.list()
     for m in Session.listSessions(user.userId) do
-      arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time))
+      val dsArr = py.list()
+      for ds in m.datasources do dsArr.append(ds)
+      arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time, "datasources" ~ dsArr))
     Response.json(py.dict("sessions" ~ arr))
 
   private def handleDeleteSession(user: UserAuth): Response receives request, appHome =
@@ -536,7 +523,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     for record in Session.loadRecords(id, user.userId) do
       for row in py.iter(TurnView.rows(record, dataDir)) do arr.append(row)
 
-    Response.json: py.dict("messages" ~ arr, "state" ~ stateToJson(residentState(id)))
+    Response.json: py.dict:
+      "messages" ~ arr
+      "state"    ~ stateToJson(residentState(id))
 
   private def stateToJson(state: SessionState): py.Dict =
     match state

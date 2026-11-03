@@ -15,16 +15,18 @@ import harpe.ffi.threading
 
 //[ The resolved identity for one authenticated user. //]
 class UserAuth(
-    userId:   Int,
-    username: String,
-    role:     String,
-    canWrite: Bool)
+    userId:      Int,
+    username:    String,
+    role:        String,
+    canWrite:    Bool,
+    dsBlacklist: List[String])
 
 private class UserRecord(
-    userId:   Int,
-    hash:     String,
-    role:     String,
-    canWrite: Bool)
+    userId:      Int,
+    hash:        String,
+    role:        String,
+    canWrite:    Bool,
+    dsBlacklist: List[String])
 
 class Auth(dsn: String)
   //[ In-memory registry: token (hex string) → UserAuth.
@@ -53,7 +55,7 @@ class Auth(dsn: String)
     case Some(record) =>
       if checkPassword(password, record.hash) then
         val token = py.module("secrets").token_hex(32).asString
-        val auth  = new UserAuth(record.userId, username, record.role, record.canWrite)
+        val auth  = new UserAuth(record.userId, username, record.role, record.canWrite, record.dsBlacklist)
         lock.acquire()
         registry.set(token, auth)
         lock.release()
@@ -72,17 +74,20 @@ class Auth(dsn: String)
   private def fetchUser(username: String): Option[UserRecord] =
     val db  = DB.openSqlite(dsn)
     val cur = db.execute(
-      "SELECT id, password_hash, role, can_write FROM _sa_users WHERE username = ?", py.list(username))
+      "SELECT id, password_hash, role, can_write, ds_blacklist FROM _sa_users WHERE username = ?", py.list(username))
     val rows = cur.fetchall()
     db.close()
     if rows.size == 0 then None
     else
-      val row = rows[0]
+      val row      = rows[0]
+      val blackRaw = row[4].asString
+      val blacklist = if blackRaw == "" then [] else blackRaw.split(",").map(s => s.trim).select(s => s != "")
       Some(new UserRecord(
         row[0].asInt,
         row[1].asString,
         row[2].asString,
-        row[3].asInt == 1))
+        row[3].asInt == 1,
+        blacklist))
 
   //[ bcrypt password verification. //]
   private def checkPassword(password: String, stored: String): Bool =

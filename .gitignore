@@ -3,7 +3,7 @@
 logs
 
 # Generated database files (see data/seed.sql for schema + test data)
-data/*.db
+data/
 
 # Vendored assets (downloaded by `make vendor`)
 assets/markdown-it.min.js

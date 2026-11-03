@@ -27,7 +27,8 @@
     dsStatusCache: {}, // { [dsId]: bool }
 
     // ── Chat ──────────────────────────────────────────────────────────────────
-    messages: [],          // [{ role, text, steps }]
+    messages: [],          // [{ role, text, steps, fileRef, result }]
+    activeMessageIndex: null,
     historyLoading: false,
     busy: false,
     stopSent: false,
@@ -52,8 +53,13 @@
       viewMode: 'table',  // 'table' | 'chart'
       chartType: 'bar',   // 'bar' | 'line' | 'pie'
       xCol: '',
+      numericCols: [],    // all numeric columns in the result (Y axis candidates)
       yCols: [],
+      hasChart: false,    // true when the result has at least one numeric column
     },
+
+    // ── Developer ─────────────────────────────────────────────────────────────
+    showCodeTrace: false,
 
     // ── Composer ──────────────────────────────────────────────────────────────
     inputText: '',
@@ -67,7 +73,23 @@
   }
 
   function normalizeRow(row) {
-    return { role: row.role, text: row.text || '', steps: row.steps || [] };
+    var steps = row.steps || [];
+    var fileRef = null;
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i].fileRef) { fileRef = steps[i].fileRef; break; }
+    }
+    var result = null;
+    for (var j = steps.length - 1; j >= 0; j--) {
+      if (steps[j].result) { result = steps[j].result; break; }
+      var parsed = parseSqlResult(steps[j].output);
+      if (parsed) { result = parsed; break; }
+    }
+    var datasources = [];
+    for (var k = 0; k < steps.length; k++) {
+      var ds = steps[k].result && steps[k].result.datasource;
+      if (ds && datasources.indexOf(ds) < 0) datasources.push(ds);
+    }
+    return { role: row.role, text: row.text || '', steps: steps, fileRef: fileRef, result: result, datasources: datasources };
   }
 
   // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -140,8 +162,24 @@
   function loadSessions() {
     fetch(apiUrl('/api/sessions'))
       .then(function (r) { return r.json(); })
-      .then(function (data) { store.sessionList = data.sessions || []; })
+      .then(function (data) {
+        store.sessionList = data.sessions || [];
+        if (store.currentSession) patchSessionDatasources(store.currentSession);
+      })
       .catch(function () {});
+  }
+
+  // Derive unique datasource IDs from the currently loaded messages and patch
+  // the matching session entry in sessionList so chips reflect actual queries.
+  function patchSessionDatasources(sessionId) {
+    var ids = [];
+    store.messages.forEach(function (msg) {
+      (msg.datasources || []).forEach(function (id) {
+        if (ids.indexOf(id) < 0) ids.push(id);
+      });
+    });
+    var entry = store.sessionList.find(function (s) { return s.id === sessionId; });
+    if (entry) entry.datasources = ids;
   }
 
   function openSession(id) {
@@ -194,14 +232,9 @@
       .then(function (data) {
         store.historyLoading = false;
         store.messages = (data.messages || []).map(normalizeRow);
-        // Show data pane for the last agent row that has SQL results
-        var rows = store.messages;
-        for (var i = rows.length - 1; i >= 0; i--) {
-          if (rows[i].role === 'agent' && rows[i].steps && rows[i].steps.length > 0) {
-            processStepsForDataPane(rows[i].steps);
-            break;
-          }
-        }
+        store.activeMessageIndex = null;
+        clearDataPane();
+        patchSessionDatasources(id);
       })
       .catch(function () { store.historyLoading = false; });
   }
@@ -272,10 +305,13 @@
             if (textBuf) { store.streamAgentText += textBuf; textBuf = ''; }
             store.streamPhase = 'idle';
             var finishedRows = (ev.rows || []).map(normalizeRow);
+            var baseIndex = store.messages.length;
             finishedRows.forEach(function (row) { store.messages.push(row); });
+            // Auto-select the last agent message that has a result
             for (var i = finishedRows.length - 1; i >= 0; i--) {
-              if (finishedRows[i].role === 'agent' && finishedRows[i].steps && finishedRows[i].steps.length > 0) {
-                processStepsForDataPane(finishedRows[i].steps);
+              if (finishedRows[i].role === 'agent' && finishedRows[i].result) {
+                store.activeMessageIndex = baseIndex + i;
+                renderDataPaneResult(finishedRows[i].result);
                 break;
               }
             }
@@ -375,16 +411,8 @@
     return null;
   }
 
-  function processStepsForDataPane(steps) {
-    for (var i = steps.length - 1; i >= 0; i--) {
-      var result = parseSqlResult(steps[i].output);
-      if (result) { renderDataPaneResult(result); return; }
-    }
-  }
-
   function renderDataPaneResult(result) {
     var dp = store.dataPane;
-    dp.visible = true;
 
     if (result.sql) {
       var isDml = /^\s*(insert|update)\b/i.test(result.sql.trim());
@@ -412,12 +440,24 @@
     var xCol = guessXCol(columns, rows);
     var numericYs = columns.filter(function (c, i) { return c !== xCol && isNumericCol(rows, i); });
     dp.xCol = xCol;
-    dp.yCols = numericYs.length > 0 ? numericYs : (columns.length > 1 ? [columns[1]] : []);
+    dp.hasChart = numericYs.length > 0;
+    dp.numericCols = numericYs;
+    dp.yCols = numericYs.length > 0 ? [numericYs[0]] : [];
     dp.viewMode = numericYs.length > 0 ? 'chart' : 'table';
     dp.chartType = 'bar';
   }
 
+  function selectMessage(index) {
+    if (index === store.activeMessageIndex) return;
+    var msg = store.messages[index];
+    if (!msg || !msg.result) return;
+    store.activeMessageIndex = index;
+    renderDataPaneResult(msg.result);
+    store.dataPane.visible = true;
+  }
+
   function clearDataPane() {
+    store.activeMessageIndex = null;
     var dp = store.dataPane;
     dp.visible = false;
     dp.sql = '';
@@ -432,7 +472,9 @@
     dp.viewMode = 'table';
     dp.chartType = 'bar';
     dp.xCol = '';
+    dp.numericCols = [];
     dp.yCols = [];
+    dp.hasChart = false;
   }
 
   // ── Table explorer ────────────────────────────────────────────────────────────
@@ -519,6 +561,14 @@
     }).then(function (r) { return r.json(); });
   }
 
+  function setUserDsBlacklist(id, blacklist) {
+    return fetch(apiUrl('/admin/users/blacklist'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, ds_blacklist: blacklist })
+    }).then(function (r) { return r.json(); });
+  }
+
   function apiFileUrl(session, fileRef) {
     return apiUrl('/api/file') + '&session=' + encodeURIComponent(session) + '&name=' + encodeURIComponent(fileRef);
   }
@@ -545,7 +595,9 @@
     setUserCanWrite: setUserCanWrite,
     addUser: addUser,
     deleteAdminUser: deleteAdminUser,
+    setUserDsBlacklist: setUserDsBlacklist,
     clearDataPane: clearDataPane,
+    selectMessage: selectMessage,
     apiFileUrl: apiFileUrl,
   };
 })();

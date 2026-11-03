@@ -3,6 +3,7 @@ window.AppComponents = window.AppComponents || {};
 window.AppComponents.AdminModal = {
   setup: function () {
     var ref = Vue.ref;
+    var computed = Vue.computed;
     var watch = Vue.watch;
 
     var store = AppStore.store;
@@ -12,6 +13,7 @@ window.AppComponents.AdminModal = {
     var newRole = ref('viewer');
     var newCanWrite = ref(false);
     var addError = ref('');
+    var expandedUserId = ref(null);
 
     function refresh() {
       AppStore.loadAdminUsers().then(function (list) { users.value = list; });
@@ -20,6 +22,19 @@ window.AppComponents.AdminModal = {
     // Load users when the modal opens
     watch(function () { return store.adminOpen; }, function (open) {
       if (open) refresh();
+    });
+
+    // All datasource IDs available in this deployment (from sidebar table list)
+    var allDatasources = computed(function () {
+      var seen = {}, result = [];
+      store.tableList.forEach(function (tbl) {
+        var id = tbl.datasource || 'default';
+        if (!seen[id]) {
+          seen[id] = true;
+          result.push({ id: id, name: tbl.datasource_name || id });
+        }
+      });
+      return result;
     });
 
     function setWrite(id, canWrite) {
@@ -48,6 +63,24 @@ window.AppComponents.AdminModal = {
         .catch(function () {});
     }
 
+    function toggleExpand(userId) {
+      expandedUserId.value = expandedUserId.value === userId ? null : userId;
+    }
+
+    function isBlacklisted(user, dsId) {
+      return (user.ds_blacklist || []).indexOf(dsId) !== -1;
+    }
+
+    function toggleBlacklist(user, dsId) {
+      var current = (user.ds_blacklist || []).slice();
+      var idx = current.indexOf(dsId);
+      if (idx === -1) current.push(dsId);
+      else current.splice(idx, 1);
+      AppStore.setUserDsBlacklist(user.id, current)
+        .then(function (data) { if (data.ok) refresh(); })
+        .catch(function () {});
+    }
+
     return {
       store: store,
       users: users,
@@ -56,9 +89,14 @@ window.AppComponents.AdminModal = {
       newRole: newRole,
       newCanWrite: newCanWrite,
       addError: addError,
+      expandedUserId: expandedUserId,
+      allDatasources: allDatasources,
       setWrite: setWrite,
       addUser: addUser,
       deleteUser: deleteUser,
+      toggleExpand: toggleExpand,
+      isBlacklisted: isBlacklisted,
+      toggleBlacklist: toggleBlacklist,
     };
   },
   template: `
@@ -77,20 +115,60 @@ window.AppComponents.AdminModal = {
           <div v-if="!users.length" class="admin-empty">No users yet.</div>
           <table v-else class="admin-table">
             <thead>
-              <tr><th>Username</th><th>Role</th><th>Write</th><th></th></tr>
+              <tr><th>Username</th><th>Role</th><th>Write</th><th>Restrict</th><th></th></tr>
             </thead>
             <tbody>
-              <tr v-for="u in users" :key="u.id">
-                <td>{{ u.username }}</td>
-                <td><span class="admin-role" :class="'admin-role-' + u.role">{{ u.role }}</span></td>
-                <td class="admin-write-td">
-                  <input type="checkbox" :checked="!!u.can_write"
-                         @change="setWrite(u.id, $event.target.checked)">
-                </td>
-                <td class="admin-actions">
-                  <button class="admin-del-btn" @click="deleteUser(u.id, u.username)">Delete</button>
-                </td>
-              </tr>
+              <template v-for="u in users" :key="u.id">
+                <tr :class="{ 'admin-row-expanded': expandedUserId === u.id }">
+                  <td>{{ u.username }}</td>
+                  <td><span class="admin-role" :class="'admin-role-' + u.role">{{ u.role }}</span></td>
+                  <td class="admin-write-td">
+                    <input type="checkbox" :checked="!!u.can_write"
+                           @change="setWrite(u.id, $event.target.checked)">
+                  </td>
+                  <td class="admin-restrict-td">
+                    <button v-if="allDatasources.length > 0 && u.role !== 'admin' && u.username !== store.authUser"
+                            class="admin-restrict-btn"
+                            :class="{ active: (u.ds_blacklist || []).length > 0 }"
+                            :title="(u.ds_blacklist || []).length > 0 ? 'Datasource restrictions active' : 'Restrict datasources'"
+                            @click="toggleExpand(u.id)">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+                        <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+                        <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+                      </svg>
+                    </button>
+                  </td>
+                  <td class="admin-actions">
+                    <button class="admin-del-btn"
+                            :disabled="u.username === store.authUser"
+                            title="Delete user"
+                            @click="deleteUser(u.id, u.username)">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="3 6 5 6 21 6"></polyline>
+                        <path d="M19 6l-1 14H6L5 6"></path>
+                        <path d="M10 11v6"></path><path d="M14 11v6"></path>
+                      </svg>
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="expandedUserId === u.id && u.role !== 'admin' && u.username !== store.authUser" class="admin-blacklist-row">
+                  <td colspan="5">
+                    <div class="admin-blacklist-panel">
+                      <div class="admin-blacklist-label">Block datasource access for <strong>{{ u.username }}</strong>:</div>
+                      <div class="admin-blacklist-list">
+                        <label v-for="ds in allDatasources" :key="ds.id" class="admin-blacklist-item">
+                          <input type="checkbox"
+                                 :checked="isBlacklisted(u, ds.id)"
+                                 @change="toggleBlacklist(u, ds.id)">
+                          <span>{{ ds.name }}</span>
+                          <span class="admin-blacklist-id">{{ ds.id }}</span>
+                        </label>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              </template>
             </tbody>
           </table>
         </div>

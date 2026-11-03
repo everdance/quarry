@@ -22,16 +22,23 @@ import harpe.server.Response
 class AdminApi(dsn: String)
 
   def listUsers(): Response receives request =
-    val conn     = DB.openSqlite(dsn)
-    val cur = conn.execute(
-      "SELECT id, username, role, can_write FROM _sa_users ORDER BY username", py.list())
+    val conn = DB.openSqlite(dsn)
+    val cur  = conn.execute(
+      "SELECT id, username, role, can_write, ds_blacklist FROM _sa_users ORDER BY username", py.list())
     val arr = py.list()
     for row in py.iter(cur.fetchall()) do
+      val blackRaw = row[4].asString
+      val blackArr = py.list()
+      if blackRaw != "" then
+        for id in blackRaw.split(",") do
+          val trimmed = id.trim
+          if trimmed != "" then blackArr.append(trimmed)
       arr.append(py.dict:
-        "id"        ~ row[0].asInt
-        "username"  ~ row[1].asString
-        "role"      ~ row[2].asString
-        "can_write" ~ (row[3].asInt == 1))
+        "id"           ~ row[0].asInt
+        "username"     ~ row[1].asString
+        "role"         ~ row[2].asString
+        "can_write"    ~ (row[3].asInt == 1)
+        "ds_blacklist" ~ blackArr)
     conn.close()
     Response.json(py.dict("users" ~ arr))
 
@@ -91,6 +98,32 @@ class AdminApi(dsn: String)
       args.append(if canWrite then 1 else 0)
       args.append(userId)
       val _ = db.execute("UPDATE _sa_users SET can_write = ? WHERE id = ?", args)
+      db.commit()
+      db.close()
+      Response.json(py.dict("ok" ~ true))
+
+  //[ POST /admin/users/blacklist — replace a user's datasource blacklist.
+    ! Body: { id: Int, ds_blacklist: [String] }
+    ! Stores as comma-separated IDs. On next login the token is refreshed with
+    ! the new list; active sessions pick it up on the next turn.
+  //]
+  def setDsBlacklist(): Response receives request =
+    val body   = request.json().getOrElse(py.dict())
+    val userId = body.get("id", 0).asInt
+    if userId == 0 then
+      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
+    else
+      val rawList = body.get("ds_blacklist", py.list())
+      val ids = py.list()
+      for item in py.iter(rawList) do
+        val s = item.asString.trim
+        if s != "" then ids.append(s)
+      val joined = py.dynamic(",").join(ids).asString
+      val db   = DB.openSqlite(dsn)
+      val args = py.list()
+      args.append(joined)
+      args.append(userId)
+      val _ = db.execute("UPDATE _sa_users SET ds_blacklist = ? WHERE id = ?", args)
       db.commit()
       db.close()
       Response.json(py.dict("ok" ~ true))

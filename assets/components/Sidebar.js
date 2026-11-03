@@ -29,12 +29,29 @@ window.AppComponents.Sidebar = {
       store.tablesOpen[name] = !store.tablesOpen[name];
     }
 
+    var dsNameMap = Vue.computed(function () {
+      var map = {};
+      store.tableList.forEach(function (tbl) {
+        var id = tbl.datasource || 'default';
+        if (!map[id]) map[id] = tbl.datasource_name || id;
+      });
+      store.dsErrors.forEach(function (ds) {
+        if (!map[ds.id]) map[ds.id] = ds.name || ds.id;
+      });
+      return map;
+    });
+
+    function dsNameFor(dsId) {
+      return dsNameMap.value[dsId] || dsId;
+    }
+
     return {
       store: store,
       dsGroups: dsGroups,
       TABLE_ACTIONS: TABLE_ACTIONS,
       toggleDs: toggleDs,
       toggleTable: toggleTable,
+      dsNameFor: dsNameFor,
       openSession: AppStore.openSession,
       deleteSession: AppStore.deleteSession,
       newChat: AppStore.newChat,
@@ -73,7 +90,7 @@ window.AppComponents.Sidebar = {
 
           <!-- Datasource groups -->
           <template v-for="ds in dsGroups" :key="ds.id">
-            <div class="panel-section section-toggle" @click="toggleDs(ds.id)">
+            <div class="panel-section section-toggle">
               <span class="ds-section-name">
                 <span class="ds-status-dot"
                       :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"
@@ -82,7 +99,8 @@ window.AppComponents.Sidebar = {
                 {{ ds.name }}
               </span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="section-chev"
-                   :style="!store.dsOpen[ds.id] ? 'transform:rotate(-90deg)' : ''">
+                   :style="!store.dsOpen[ds.id] ? 'transform:rotate(-90deg)' : ''"
+                   @click.stop="toggleDs(ds.id)">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
             </div>
@@ -135,24 +153,49 @@ window.AppComponents.Sidebar = {
           <div v-for="s in store.sessionList" :key="s.id"
                class="session-item" :class="{ active: s.id === store.currentSession }"
                @click="openSession(s.id)">
-            <span class="session-title">{{ s.title || 'New chat' }}</span>
-            <button class="session-delete" title="Delete"
-                    @click.stop="deleteSession(s.id)">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="3 6 5 6 21 6"></polyline>
-                <path d="M19 6l-1 14H6L5 6"></path>
-                <path d="M10 11v6"></path><path d="M14 11v6"></path>
-              </svg>
-            </button>
+            <div class="session-item-row">
+              <span class="session-title">{{ s.title || 'New chat' }}</span>
+              <button class="session-delete" title="Delete"
+                      @click.stop="deleteSession(s.id)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6l-1 14H6L5 6"></path>
+                  <path d="M10 11v6"></path><path d="M14 11v6"></path>
+                </svg>
+              </button>
+            </div>
+            <div class="session-ds-chips" v-if="s.datasources && s.datasources.length">
+              <span v-for="dsId in s.datasources" :key="dsId" class="session-ds-chip">
+                {{ dsNameFor(dsId) }}
+              </span>
+            </div>
           </div>
         </div>
       </div><!-- /.sidebar-middle -->
 
       <div class="sidebar-footer">
-        <span class="user-badge">{{ store.authUser }}</span>
-        <button v-if="store.authRole === 'admin'" class="admin-btn" title="Admin panel"
-                @click="store.adminOpen = true">Admin</button>
-        <button class="logout-btn" title="Sign out" @click="logout()">Sign out</button>
+        <div class="footer-user">
+          <span class="footer-avatar">{{ store.authUser ? store.authUser[0].toUpperCase() : '?' }}</span>
+          <span class="footer-username">{{ store.authUser }}</span>
+        </div>
+        <div class="footer-actions">
+          <button v-if="store.authRole === 'admin'" class="footer-icon-btn" title="Users"
+                  @click="store.adminOpen = true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+              <circle cx="9" cy="7" r="4"></circle>
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+            </svg>
+          </button>
+          <button class="footer-icon-btn" title="Sign out" @click="logout()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+              <polyline points="16 17 21 12 16 7"></polyline>
+              <line x1="21" y1="12" x2="9" y2="12"></line>
+            </svg>
+          </button>
+        </div>
       </div>
     </aside>
   `

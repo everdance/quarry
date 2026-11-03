@@ -28,9 +28,14 @@ section Bootstrap
         username      TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
         role          TEXT NOT NULL DEFAULT 'viewer',
-        can_write     INTEGER NOT NULL DEFAULT 0
+        can_write     INTEGER NOT NULL DEFAULT 0,
+        ds_blacklist  TEXT NOT NULL DEFAULT ''
       )
     """, py.list())
+    // Migration: add ds_blacklist to existing databases that pre-date this column
+    match py.try(db.execute("ALTER TABLE _sa_users ADD COLUMN ds_blacklist TEXT NOT NULL DEFAULT ''", py.list()))
+    case Ok(_) => db.commit()
+    case Err(_) => pass  // column already exists — ignore
     val _ = db.execute("""
       CREATE TABLE IF NOT EXISTS _sa_audit_log (
         id          INTEGER PRIMARY KEY,

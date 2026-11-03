@@ -137,13 +137,13 @@ private def pgSuite(): Unit receives thisSuite =
           "INSERT INTO " + tbl + " VALUES (1, 'hello')")
 
       test: "returns rows from an allowed table", () =>
-        val cap    = Cap.postgres(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, [tbl], false)
+        val cap    = Cap.postgres("test", pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, [tbl], false)
         val result = cap.query("SELECT id, name FROM " + tbl)
         check("is SqlOk",   isOk(result))
         check("has rows",   rowCount(result) >= 1)
 
       test: "returns SqlErr for table not in allowed set", () =>
-        val cap    = Cap.postgres(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, [], false)
+        val cap    = Cap.postgres("test", pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, [], false)
         val result = cap.query("SELECT * FROM " + tbl)
         check("blocked", isErr(result))
 
@@ -153,12 +153,12 @@ private def pgSuite(): Unit receives thisSuite =
           "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT)")
 
       test: "INSERT with write access succeeds", () =>
-        val cap    = Cap.postgres(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, [tbl + "_m"], true)
+        val cap    = Cap.postgres("test", pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, [tbl + "_m"], true)
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (42)")
         check("is SqlOk", isOk(result))
 
       test: "INSERT denied when canWrite is false", () =>
-        val cap    = Cap.postgres(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, [tbl + "_m"], false)
+        val cap    = Cap.postgres("test", pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, [tbl + "_m"], false)
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
         check("write denied", isErr(result))
 
@@ -186,13 +186,13 @@ private def mysqlSuite(): Unit receives thisSuite =
           "INSERT INTO " + tbl + " VALUES (1, 'hello')")
 
       test: "returns rows from an allowed table", () =>
-        val cap    = Cap.mysql(myHost, myPort, myUser, myPassword, myDatabase, [tbl], false)
+        val cap    = Cap.mysql("test", myHost, myPort, myUser, myPassword, myDatabase, [tbl], false)
         val result = cap.query("SELECT id, name FROM " + tbl)
         check("is SqlOk",   isOk(result))
         check("has rows",   rowCount(result) >= 1)
 
       test: "returns SqlErr for table not in allowed set", () =>
-        val cap    = Cap.mysql(myHost, myPort, myUser, myPassword, myDatabase, [], false)
+        val cap    = Cap.mysql("test", myHost, myPort, myUser, myPassword, myDatabase, [], false)
         val result = cap.query("SELECT * FROM " + tbl)
         check("blocked", isErr(result))
 
@@ -202,13 +202,13 @@ private def mysqlSuite(): Unit receives thisSuite =
           "CREATE TABLE IF NOT EXISTS " + tbl + "_s (id INT NOT NULL, name VARCHAR(255), PRIMARY KEY (id))")
 
       test: "returns DDL for an allowed table", () =>
-        val cap    = Cap.mysql(myHost, myPort, myUser, myPassword, myDatabase, [tbl + "_s"], false)
+        val cap    = Cap.mysql("test", myHost, myPort, myUser, myPassword, myDatabase, [tbl + "_s"], false)
         val schema = cap.tableSchema(tbl + "_s")
         check("contains CREATE TABLE", schema.contains("CREATE TABLE"))
         check("contains column name", schema.contains("id"))
 
       test: "returns error message for a table not in the allowed set", () =>
-        val cap    = Cap.mysql(myHost, myPort, myUser, myPassword, myDatabase, [], false)
+        val cap    = Cap.mysql("test", myHost, myPort, myUser, myPassword, myDatabase, [], false)
         val schema = cap.tableSchema(tbl + "_s")
         check("blocked", schema.contains("not in your accessible set"))
 
@@ -218,12 +218,12 @@ private def mysqlSuite(): Unit receives thisSuite =
           "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT)")
 
       test: "INSERT with write access succeeds", () =>
-        val cap    = Cap.mysql(myHost, myPort, myUser, myPassword, myDatabase, [tbl + "_m"], true)
+        val cap    = Cap.mysql("test", myHost, myPort, myUser, myPassword, myDatabase, [tbl + "_m"], true)
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (42)")
         check("is SqlOk", isOk(result))
 
       test: "INSERT denied when canWrite is false", () =>
-        val cap    = Cap.mysql(myHost, myPort, myUser, myPassword, myDatabase, [tbl + "_m"], false)
+        val cap    = Cap.mysql("test", myHost, myPort, myUser, myPassword, myDatabase, [tbl + "_m"], false)
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
         check("write denied", isErr(result))
         check("mentions write", errMsg(result).contains("Write access denied"))
@@ -245,13 +245,13 @@ private def bqCapSuite(): Unit receives thisSuite =
         bqExecDirect(bqProject, bqDataset, "INSERT INTO " + tbl + " VALUES (1, 'hello')")
 
       test: "returns rows from an allowed table", () =>
-        val cap    = Cap.bigquery(bqProject, bqDataset, [tbl], false)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, [tbl], false)
         val result = cap.query("SELECT id, name FROM " + tbl)
         check("is SqlOk",   isOk(result))
         check("has rows",   rowCount(result) >= 1)
 
       test: "returns SqlErr for table not in allowed set", () =>
-        val cap    = Cap.bigquery(bqProject, bqDataset, [], false)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, [], false)
         val result = cap.query("SELECT * FROM " + tbl)
         check("blocked", isErr(result))
 
@@ -261,13 +261,13 @@ private def bqCapSuite(): Unit receives thisSuite =
           "CREATE TABLE IF NOT EXISTS " + tbl + "_s (id INT64 NOT NULL, name STRING)")
 
       test: "returns DDL for an allowed table", () =>
-        val cap    = Cap.bigquery(bqProject, bqDataset, [tbl + "_s"], false)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, [tbl + "_s"], false)
         val schema = cap.tableSchema(tbl + "_s")
         check("contains CREATE TABLE", schema.contains("CREATE TABLE"))
         check("contains column name",  schema.contains("id"))
 
       test: "returns error message for a table not in the allowed set", () =>
-        val cap    = Cap.bigquery(bqProject, bqDataset, [], false)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, [], false)
         val schema = cap.tableSchema(tbl + "_s")
         check("blocked", schema.contains("not in your accessible set"))
 
@@ -276,12 +276,12 @@ private def bqCapSuite(): Unit receives thisSuite =
         bqExecDirect(bqProject, bqDataset, "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT64)")
 
       test: "INSERT with write access succeeds", () =>
-        val cap    = Cap.bigquery(bqProject, bqDataset, [tbl + "_m"], true)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, [tbl + "_m"], true)
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (42)")
         check("is SqlOk", isOk(result))
 
       test: "INSERT denied when canWrite is false", () =>
-        val cap    = Cap.bigquery(bqProject, bqDataset, [tbl + "_m"], false)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, [tbl + "_m"], false)
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
         check("write denied", isErr(result))
         check("mentions write", errMsg(result).contains("Write access denied"))
@@ -291,7 +291,7 @@ private def bqCapSuite(): Unit receives thisSuite =
 private def tempCap(tables: List[String], canWrite: Bool): String ~ SqlCap =
   val ret: py.Dynamic = py.module("tempfile").mkstemp()
   val path: String = ret[1].asString
-  path ~ Cap.sqlite(path, tables, canWrite)
+  path ~ Cap.sqlite("test", path, tables, canWrite)
 
 // Seed the SQLite file using a direct connection (bypass the cap's guard).
 private def seed(path: String, ddl: String): Unit =

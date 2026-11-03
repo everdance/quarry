@@ -6,9 +6,9 @@
 
 namespace admin
 
-import harpe.ffi.os
-import harpe.util.File
+import jo.regex.Regex
 
+import harpe.ffi.os
 import harpe.transcript.Journal
 import harpe.logging.Value
 import harpe.Model.*
@@ -34,20 +34,23 @@ section TurnView
 
       else if m is ToolResults(results) then
         for r in results if pending.contains(r.id) do
-          steps.append: py.dict("code" ~ pending.get(r.id).asString, "output" ~ r.content)
+          val stepDict = py.dict("code" ~ pending.get(r.id).asString, "output" ~ r.content)
+          val ref = parseStringField("fileRef", r.content)
+          if ref != "" then stepDict.set("fileRef", ref)
+          val resultRef = parseStringField("resultRef", r.content)
+          if resultRef != "" then
+            match readResultJson(dataDir, resultRef)
+            case Some(result) => stepDict.set("result", result)
+            case None         => pass
+          steps.append(stepDict)
 
     if turn.result is TurnResult.Success then
       var trace = steps
       for part in items(record.response, "reply") do
-        val sent = py.list()
-        for name in items(part, "files") do
-          sent.append: sentFileJson(dataDir, asString(name))
-
         arr.append: py.dict:
           "role"  ~ "agent"
           "text"  ~ asString(field(part, "text"))
           "steps" ~ trace
-          "sent"  ~ sent
 
         trace = py.list()
 
@@ -56,6 +59,34 @@ section TurnView
       arr.append: py.dict("role" ~ "error", "text" ~ message)
 
     arr
+
+  //[ Extract a named string field from JSON embedded in stdout.
+    !
+    ! json.dumps prints the whole result as one line, but runCode's elide() can
+    ! insert literal newlines into the middle of it, so line-by-line JSON parsing
+    ! is unreliable. A targeted regex finds "field":"<value>" anywhere in the
+    ! raw output regardless of elision or extra println text.
+    ! Returns "" if the field is absent.
+  //]
+  private def parseStringField(field: String, output: String): String =
+    match Regex.compile("\"\{field}\":\\s*\"(?<name>[^\"]+)\"")
+    case Ok(r) => if r.matchFirst(output) is Some(m) then m.getOrEmpty("name") else ""
+    case _ => ""
+
+  //[ Read and parse the JSON sidecar written by Runtime.autoExportJson.
+    ! Returns None if dataDir is absent, the file doesn't exist, or parsing fails.
+  //]
+  private def readResultJson(dataDir: Option[String], resultRef: String): Option[py.Dynamic] =
+    match dataDir
+    case None      => None
+    case Some(dir) =>
+      val path = os.path.join(dir, resultRef)
+      if !os.path.isfile(path) then None
+      else
+        val json = py.module("json")
+        match py.try(json.loads(py.module("builtins").open(path).read()))
+        case Err(_) => None
+        case Ok(v)  => Some(v)
 
   private def field(payload: Value, key: String): Value =
     match payload
@@ -79,23 +110,4 @@ section TurnView
     case s: String => s
     case _         => ""
 
-  def sentFileJson(dir: Option[String], fileName: String): py.Dict =
-    val base = os.path.basename(fileName.replace("\\", "/"))
-    val name = if base == "" || base == "." || base == ".." then "" else base
-
-    val found: Option[String] =
-      match dir
-      case Some(d) =>
-        val p = os.path.join(d, name)
-        if name != "" && os.path.isfile(p) then Some(p) else None
-      case None => None
-
-    match found
-    case Some(p) =>
-      py.dict(
-        "name" ~ name,
-        "size" ~ os.path.getsize(p),
-        "mime" ~ File.mimeType(name).getOrElse("application/octet-stream"))
-    case None =>
-      py.dict("name" ~ (if name != "" then name else fileName), "missing" ~ true)
 end

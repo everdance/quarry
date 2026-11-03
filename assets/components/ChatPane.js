@@ -68,7 +68,7 @@ window.AppComponents.ChatPane = {
         <!-- Empty state -->
         <div v-show="!store.messages.length && store.streamPhase === 'idle' && !store.historyLoading"
              class="empty">
-          Ask the agent anything about the product catalog.
+          Ask the agent anything about your data.
         </div>
 
         <!-- Loading history -->
@@ -78,7 +78,7 @@ window.AppComponents.ChatPane = {
 
         <!-- Committed messages -->
         <div id="messages">
-          <message-bubble v-for="(msg, i) in store.messages" :key="i" :msg="msg" />
+          <message-bubble v-for="(msg, i) in store.messages" :key="i" :msg="msg" :msg-index="i" />
 
           <!-- Live status bubble (during thinking / tool calls) -->
           <div class="msg agent" v-if="store.streamPhase === 'status'">
@@ -109,7 +109,7 @@ window.AppComponents.ChatPane = {
           <textarea
             ref="textareaEl"
             rows="1"
-            placeholder="Ask about the catalog\u2026"
+            placeholder="Ask about your data\u2026"
             v-model="store.inputText"
             :disabled="store.busy"
             @keydown="onKeyDown"
