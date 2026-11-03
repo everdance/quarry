@@ -492,16 +492,8 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def handleSessions(user: UserAuth): Response receives request, appHome =
     val arr = py.list()
     for m in Session.listSessions(user.userId) do
-      // Merge JSONL-derived list with any new in-memory additions this session
-      val liveDsList = match residentSession(m.id)
-        case Some(session) =>
-          var merged = m.datasources
-          for ds in session.usedDatasources do
-            if !merged.contains(ds) then merged = merged + ds
-          merged
-        case None => m.datasources
       val dsArr = py.list()
-      for ds in liveDsList do dsArr.append(ds)
+      for ds in m.datasources do dsArr.append(ds)
       arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time, "datasources" ~ dsArr))
     Response.json(py.dict("sessions" ~ arr))
 

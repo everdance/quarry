@@ -153,7 +153,6 @@
     store.authenticated = false;
     store.sessionList = [];
     store.currentSession = null;
-    store.currentDatasource = null;
     store.messages = [];
     clearDataPane();
   }
@@ -163,8 +162,24 @@
   function loadSessions() {
     fetch(apiUrl('/api/sessions'))
       .then(function (r) { return r.json(); })
-      .then(function (data) { store.sessionList = data.sessions || []; })
+      .then(function (data) {
+        store.sessionList = data.sessions || [];
+        if (store.currentSession) patchSessionDatasources(store.currentSession);
+      })
       .catch(function () {});
+  }
+
+  // Derive unique datasource IDs from the currently loaded messages and patch
+  // the matching session entry in sessionList so chips reflect actual queries.
+  function patchSessionDatasources(sessionId) {
+    var ids = [];
+    store.messages.forEach(function (msg) {
+      (msg.datasources || []).forEach(function (id) {
+        if (ids.indexOf(id) < 0) ids.push(id);
+      });
+    });
+    var entry = store.sessionList.find(function (s) { return s.id === sessionId; });
+    if (entry) entry.datasources = ids;
   }
 
   function openSession(id) {
@@ -187,10 +202,6 @@
         }
       })
       .catch(function () {});
-  }
-
-  function setDatasource(dsId) {
-    store.currentDatasource = dsId || null;
   }
 
   function newChat() {
@@ -223,6 +234,7 @@
         store.messages = (data.messages || []).map(normalizeRow);
         store.activeMessageIndex = null;
         clearDataPane();
+        patchSessionDatasources(id);
       })
       .catch(function () { store.historyLoading = false; });
   }
@@ -587,6 +599,5 @@
     clearDataPane: clearDataPane,
     selectMessage: selectMessage,
     apiFileUrl: apiFileUrl,
-    setDatasource: setDatasource,
   };
 })();

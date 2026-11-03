@@ -57,7 +57,6 @@ window.AppComponents.Sidebar = {
       newChat: AppStore.newChat,
       logout: AppStore.logout,
       insertTemplate: AppStore.insertTemplate,
-      setDatasource: AppStore.setDatasource,
     };
   },
   template: `
@@ -92,9 +91,7 @@ window.AppComponents.Sidebar = {
           <!-- Datasource groups -->
           <template v-for="ds in dsGroups" :key="ds.id">
             <div class="panel-section section-toggle">
-              <span class="ds-section-name" :class="{ 'ds-section-active': ds.id === store.currentDatasource }"
-                    :title="ds.id === store.currentDatasource ? 'Active datasource' : 'Set as active datasource'"
-                    @click.stop="setDatasource(ds.id)">
+              <span class="ds-section-name">
                 <span class="ds-status-dot"
                       :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"
                       :title="store.dsStatusCache[ds.id] === false ? 'unavailable' : 'connected'">

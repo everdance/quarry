@@ -49,10 +49,8 @@ class Session(
   val lock       = threading.Lock()
   val stop       = threading.Event()
 
-  var lastActive        : Float          = Clock.now()
-  var state             : SessionState   = Idle
-  var currentDatasource : Option[String] = None
-  var usedDatasources   : List[String]   = []
+  var lastActive : Float        = Clock.now()
+  var state      : SessionState = Idle
   val idle = threading.Event()
 
   private val sinksLock = threading.Lock()
@@ -256,7 +254,6 @@ section Session
     var title       = ""
     var startTime   = 0.0
     var sawFirst    = false
-    var datasources : List[String] = []
 
     for line in File.read(path).lines do
       val s = line.trim
@@ -268,24 +265,7 @@ section Session
         if d.get("event", "").asString == Journal.requestEvent then
           val data = d.get("fields", py.dict()).get("data", py.dict())
           if title == "" then title = TurnView.requestText(Value.fromJson(data))
-          val dsId = data.get("datasource", "").asString
-          if dsId != "" && !datasources.contains(dsId) then
-            datasources = datasources + dsId
 
-    new SessionMeta(id, if title == "" then "New chat" else title, startTime, datasources)
+    new SessionMeta(id, if title == "" then "New chat" else title, startTime, [])
 
-  def readCurrentDatasource(id: String, userId: Int): String receives appHome =
-    val path = sessionPath(id, userId)
-    if !File.exists(path) then ""
-    else
-      var lastDs = ""
-      for line in File.read(path).lines do
-        val s = line.trim
-        if s != "" then
-          val d = json.loads(s).cast[py.Dict]
-          if d.get("event", "").asString == Journal.requestEvent then
-            val data = d.get("fields", py.dict()).get("data", py.dict())
-            val dsId = data.get("datasource", "").asString
-            if dsId != "" then lastDs = dsId
-      lastDs
 end
