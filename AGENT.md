@@ -32,8 +32,8 @@ def runTask(): Unit receives IO.stdout, dbs =
 ```
 
 **Rules:**
-- All available datasource IDs and their full table schemas are injected at the start of each session inside a `<datasource-context>` block — use the datasource IDs and table names directly without calling `allowedTables()` or `tableSchema()` for known datasources.
-- To discover datasources at runtime, use `dbs.keys()` to list available IDs, then `db.allowedTables()` / `db.tableSchema("tableName")` to inspect them.
+- All available datasource IDs and their table names are injected at the start of each session inside a `<datasource-context>` block. Use `db.tableSchema("tableName")` to fetch full column details for any table before writing a query against it.
+- To discover datasources at runtime, use `dbs.keys()` to list available IDs and `db.allowedTables()` to list their tables.
 - `db.query(stmt)` — SELECT only (including aggregations, JOINs, CTEs). Complex analytics are fine.
 - `db.mutate(stmt)` — INSERT or UPDATE only. Never DROP/ALTER/CREATE.
 - Always call `db.exportResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`. The UI provides a download option automatically; do not mention it in your message. Results over 100 rows are capped in the display; a CSV with the full dataset is written automatically for those cases.

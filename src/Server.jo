@@ -326,16 +326,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
       case Err(e) =>
         sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ") — unavailable: " + e.message)
       case Ok(db) =>
-        var block = "Datasource: " + ds.name + " (id: " + ds.id + ")\nTables:\n"
-        for tbl in db.tables() do
-          var cols: List[String] = []
-          for col in db.tableColumns(tbl) do
-            val pkNote = if col.pk then " PK" else ""
-            val nnNote = if !col.nullable && !col.pk then " NOT NULL" else ""
-            cols = cols + (col.name + " " + col.colType + pkNote + nnNote)
-          block = block + "  " + tbl + " (" + cols.join(", ") + ")\n"
+        val tables = db.tables()
         db.close()
-        sections = sections + block
+        sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ")\nTables: " + tables.join(", "))
     if sections.isEmpty then ""
     else "<datasource-context>\n" + sections.join("\n") + "</datasource-context>"
 
