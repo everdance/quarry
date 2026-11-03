@@ -14,7 +14,6 @@
     // ── Sessions ─────────────────────────────────────────────────────────────
     sessionList: [],
     currentSession: null,
-    currentDatasource: null,   // string | null — active datasource ID for this session
 
     // ── UI layout ─────────────────────────────────────────────────────────────
     sidebarCollapsed: false,
@@ -190,29 +189,16 @@
       .catch(function () {});
   }
 
-  function autoSelectDatasource() {
-    if (store.currentDatasource) return;
-    var dsIds = [];
-    store.tableList.forEach(function (tbl) {
-      var id = tbl.datasource || 'default';
-      if (dsIds.indexOf(id) < 0) dsIds.push(id);
-    });
-    var preferred = dsIds.find(function (id) { return store.dsStatusCache[id] !== false; });
-    store.currentDatasource = preferred || dsIds[0] || null;
-  }
-
   function setDatasource(dsId) {
     store.currentDatasource = dsId || null;
   }
 
   function newChat() {
     store.currentSession = null;
-    store.currentDatasource = null;
     store.messages = [];
     store.streamPhase = 'idle';
     history.pushState({}, '', '/');
     clearDataPane();
-    autoSelectDatasource();
   }
 
   function routeFromUrl() {
@@ -235,13 +221,6 @@
       .then(function (data) {
         store.historyLoading = false;
         store.messages = (data.messages || []).map(normalizeRow);
-        // Restore datasource from session history
-        store.currentDatasource = null;
-        if (data.current_datasource) {
-          store.currentDatasource = data.current_datasource;
-        } else {
-          autoSelectDatasource();
-        }
         store.activeMessageIndex = null;
         clearDataPane();
       })
@@ -267,7 +246,7 @@
     fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: text, session: store.currentSession || '', datasource: store.currentDatasource || '' })
+      body: JSON.stringify({ text: text, session: store.currentSession || '' })
     })
       .then(function (r) {
         if (!r.ok) {
@@ -504,7 +483,6 @@
         });
         store.tableList = data.tables || [];
         store.dsErrors = errors;
-        autoSelectDatasource();
       })
       .catch(function () {});
   }

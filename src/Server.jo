@@ -286,7 +286,6 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     val body            = request.json().getOrElse(py.dict())
     val text            = body.get("text", "").asString
     val reqId           = body.get("session", "").asString
-    val datasourceId    = body.get("datasource", "").asString
     val sanitizedId     = sanitizeName(reqId)
     val attachmentItems = body.get("attachments", py.list()).cast[py.List]
 
@@ -305,37 +304,29 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
       if minted then sink(py.dict("type" ~ "session", "id" ~ session.id))
 
-      // Inject schema only on first message or when datasource changes
-      val prevDs           = session.currentDatasource
-      val shouldInjectSchema = datasourceId != "" && (
-        prevDs.isEmpty || prevDs != Some(datasourceId))
-
-      if datasourceId != "" then
-        session.currentDatasource = Some(datasourceId)
-        if !session.usedDatasources.contains(datasourceId) then
-          session.usedDatasources = session.usedDatasources + datasourceId
-
+      // Inject schema for all accessible datasources on the first message of a session
       val attachments = parseAttachments(attachmentItems, Session.dataDir(session.id))
-      val turnReq     = Journal.payload("text" ~ text, "datasource" ~ datasourceId, "files" ~ uploadedFiles(attachments))
+      val turnReq     = Journal.payload("text" ~ text, "files" ~ uploadedFiles(attachments))
       val basePrompt  = Model.userContent(text, attachments)
-      val schemaBlock = if shouldInjectSchema then buildSchemaBlock(datasourceId) else ""
+      val schemaBlock = if minted then buildSchemaBlock(user) else ""
       val fullPrompt  = if schemaBlock != "" then schemaBlock + "\n\n" + basePrompt else basePrompt
       session.runTurn(turnReq, fullPrompt, sink)
 
     val ndjson = py.dynamic("").join(chunks).asString
     Response.complete(Status.Success, Mime.Ndjson, ndjson)
 
-  //[ Build a compact schema block for the given datasource to inject into the
-    ! LLM prompt. Only called on first message or when the datasource changes.
-    ! Returns "" if the datasource is not found or unreachable.
+  //[ Build a schema block for all datasources accessible to this user, injected
+    ! once at the start of a session. Datasources in the user's blacklist are
+    ! excluded. Unreachable datasources are noted but don't abort the block.
   //]
-  private def buildSchemaBlock(dsId: String): String =
-    var result = ""
-    for ds in config.datasources if ds.id == dsId do
+  private def buildSchemaBlock(user: UserAuth): String =
+    var sections: List[String] = []
+    for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
       match py.try(DB.open(ds))
-      case Err(_) => pass
+      case Err(e) =>
+        sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ") — unavailable: " + e.message)
       case Ok(db) =>
-        var block = "<datasource-context>\nActive datasource: " + ds.name + " (id: " + dsId + ")\n\nTables:\n"
+        var block = "Datasource: " + ds.name + " (id: " + ds.id + ")\nTables:\n"
         for tbl in db.tables() do
           var cols: List[String] = []
           for col in db.tableColumns(tbl) do
@@ -344,8 +335,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
             cols = cols + (col.name + " " + col.colType + pkNote + nnNote)
           block = block + "  " + tbl + " (" + cols.join(", ") + ")\n"
         db.close()
-        result = block + "</datasource-context>"
-    result
+        sections = sections + block
+    if sections.isEmpty then ""
+    else "<datasource-context>\n" + sections.join("\n") + "</datasource-context>"
 
   private def handleStop(): Response receives request =
     val body = request.json().getOrElse(py.dict())
@@ -546,14 +538,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     for record in Session.loadRecords(id, user.userId) do
       for row in py.iter(TurnView.rows(record, dataDir)) do arr.append(row)
 
-    val currentDs = match residentSession(id)
-      case Some(session) => session.currentDatasource.getOrElse("")
-      case None          => Session.readCurrentDatasource(id, user.userId)
-
     Response.json: py.dict:
-      "messages"           ~ arr
-      "state"              ~ stateToJson(residentState(id))
-      "current_datasource" ~ currentDs
+      "messages" ~ arr
+      "state"    ~ stateToJson(residentState(id))
 
   private def stateToJson(state: SessionState): py.Dict =
     match state
