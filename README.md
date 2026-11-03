@@ -8,7 +8,7 @@ An LLM-powered SQL admin tool built on the [Harpe](https://harpe.dev) / [Jo](htt
 - **Multi-database** — connect multiple SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift, SQL Server, ClickHouse, or Databricks sources; the agent receives a separate `SqlCap` per datasource and can query across all of them in one session
 - **Capability-based sandbox** — LLM-generated code is compiled against a narrow `SqlCap` interface; it cannot import database drivers, touch the filesystem, or bypass privilege checks
 - **Two-layer SQL enforcement** — compile-time (harpe) + runtime AST validation via [sqlglot](https://github.com/tobymao/sqlglot); DDL and cross-table access are blocked before execution
-- **Per-user privilege control** — admin panel to manage users and assign read/write access
+- **Per-user privilege control** — admin panel to manage users, assign read/write access, and blacklist specific datasources per user
 - **Charts** — bar, line, and pie charts rendered in the data pane alongside query results
 
 ## Quick start
