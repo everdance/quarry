@@ -13,14 +13,16 @@ namespace admin
 class SqliteAdapter(conn: SqliteConn)
   view DbAdapter
 
-  def query(sql: String, params: py.List): QueryResult =
-    val cur = conn.execute(sql, params)
-    val desc = cur.description
-    var rows = cur.fetchall()
-    var cols: List[String] = []
-    for colDesc in py.iter(desc) do
-      cols = cols + colDesc[0].asString
-    new QueryResult(cols, rows)
+  def query(sql: String, params: py.List): Result[QueryResult, String] =
+    match py.try(conn.execute(sql, params))
+    case Err(e) => Err(e.message)
+    case Ok(cur) =>
+      val desc = cur.description
+      var rows = cur.fetchall()
+      var cols: List[String] = []
+      for colDesc in py.iter(desc) do
+        cols = cols + colDesc[0].asString
+      Ok(new QueryResult(cols, rows))
 
   def exec(sql: String, params: py.List): Int =
     val cur = conn.execute(sql, params)

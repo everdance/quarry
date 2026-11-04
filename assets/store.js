@@ -43,6 +43,7 @@
       visible: false,
       sql: '',
       sqlType: 'select',  // 'select' | 'dml'
+      datasource: '',     // datasource id of the current result
       type: null,
       columns: [],
       rows: [],
@@ -56,6 +57,12 @@
       numericCols: [],    // all numeric columns in the result (Y axis candidates)
       yCols: [],
       hasChart: false,    // true when the result has at least one numeric column
+      // Direct query edit mode
+      editMode: false,
+      editSql: '',
+      editDatasource: '',
+      directLoading: false,
+      directError: '',
     },
 
     // ── Developer ─────────────────────────────────────────────────────────────
@@ -414,11 +421,19 @@
   function renderDataPaneResult(result) {
     var dp = store.dataPane;
 
+    // Reset edit state whenever a new result is rendered
+    dp.editMode = false;
+    dp.editSql = '';
+    dp.editDatasource = '';
+    dp.directLoading = false;
+    dp.directError = '';
+
     if (result.sql) {
       var isDml = /^\s*(insert|update)\b/i.test(result.sql.trim());
       dp.sql = result.sql.trim();
       dp.sqlType = isDml ? 'dml' : 'select';
     }
+    dp.datasource = result.datasource || '';
 
     var columns = result.columns || [];
     var rows = result.rows || [];
@@ -462,6 +477,7 @@
     dp.visible = false;
     dp.sql = '';
     dp.sqlType = 'select';
+    dp.datasource = '';
     dp.type = null;
     dp.columns = [];
     dp.rows = [];
@@ -475,6 +491,40 @@
     dp.numericCols = [];
     dp.yCols = [];
     dp.hasChart = false;
+    dp.editMode = false;
+    dp.editSql = '';
+    dp.editDatasource = '';
+    dp.directLoading = false;
+    dp.directError = '';
+  }
+
+  function runDirectQuery(dsId, sql) {
+    var dp = store.dataPane;
+    dp.directLoading = true;
+    dp.directError = '';
+    fetch(apiUrl('/api/query'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ datasource: dsId, sql: sql })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        dp.directLoading = false;
+        if (data.error) {
+          dp.directError = data.error;
+          return;
+        }
+        if (data.type === 'error') {
+          dp.directError = data.message || 'Query error';
+          return;
+        }
+        renderDataPaneResult(data);
+        dp.editMode = false;
+      })
+      .catch(function () {
+        dp.directLoading = false;
+        dp.directError = 'Connection error';
+      });
   }
 
   // ── Table explorer ────────────────────────────────────────────────────────────
@@ -598,6 +648,7 @@
     setUserDsBlacklist: setUserDsBlacklist,
     clearDataPane: clearDataPane,
     selectMessage: selectMessage,
+    runDirectQuery: runDirectQuery,
     apiFileUrl: apiFileUrl,
   };
 })();

@@ -123,6 +123,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/api/subscribe")                 => withAuth(u => handleSubscribe())
     case Request.Get("/api/file")                      => withAuth(u => handleFile())
 
+    case Request.Post("/api/query")                    => withAuth(u => handleDirectQuery(u))
     case Request.Post("/api/message")                  => withAuth(u => handleMessage(u))
     case Request.Post("/api/stop")                     => withAuth(u => handleStop())
     case Request.Post("/api/approval")                 => withAuth(u => handleApproval())
@@ -193,12 +194,12 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     val arr    = py.list()
     val errors = py.list()
     for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
-      match py.try(DB.open(ds))
-      case Err(e) =>
+      match DB.open(ds)
+      case Err(msg) =>
         errors.append(py.dict:
           "id"    ~ ds.id
           "name"  ~ ds.name
-          "error" ~ e.message)
+          "error" ~ msg)
       case Ok(db) =>
         for tbl in db.tables() do
           val colArr = py.list()
@@ -218,6 +219,68 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
         db.close()
     Response.json(py.dict("tables" ~ arr, "datasource_errors" ~ errors))
 
+  //[ POST /api/query — execute a user-supplied SELECT directly against one datasource.
+    !
+    ! Bypasses the LLM agent loop. Runs the same SqlGuard-equivalent checks inline:
+    !   1. Must be a SELECT (no DDL, no INSERT/UPDATE)
+    !   2. No _sa_* internal table references
+    !   3. All referenced tables must be in the datasource's accessible set
+    !
+    ! Returns up to 100 rows. Never writes to the session transcript.
+    ! Body: { datasource: String, sql: String }
+  //]
+  private def handleDirectQuery(user: UserAuth): Response receives request, appHome =
+    val body  = request.json().getOrElse(py.dict())
+    val dsId  = body.get("datasource", "").asString
+    val sql   = body.get("sql", "").asString.trim
+
+    if dsId == "" || sql == "" then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"datasource and sql required\"}")
+
+    if user.dsBlacklist.contains(dsId) then
+      return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
+
+    val ds = config.datasources.find(d => d.id == dsId) rescue None =>
+      return Response.complete(Status.NotFound, Mime.Json, "{\"error\":\"datasource not found\"}")
+
+    val db = DB.open(ds) rescue Err(msg) =>
+      return Response.json(py.dict("type" ~ "error", "message" ~ "Connection failed: \{msg}"))
+
+    if DB.validateQuery(sql, db.tables()) is Some(err) then
+      db.close()
+      return Response.json(py.dict("type" ~ "error", "message" ~ err))
+
+    val result = db.query(sql, py.list()) rescue Err(msg) =>
+      db.close()
+      return Response.json(py.dict("type" ~ "error", "message" ~ "Query error: \{msg}"))
+
+    db.close()
+    val colArr = py.list()
+    for c in result.columns do colArr.append(c)
+    val allRows  = result.rows
+    val total    = py.module("builtins").len(allRows).asInt
+    val rowArr   = py.list()
+    var rowsSeen = 0
+
+    for pyRow in py.iter(allRows) do
+      if rowsSeen < 100 then
+        val cells = py.list()
+        for cell in py.iter(pyRow) do
+          match py.try(json.dumps(cell))
+          case Ok(_) => cells.append(cell)
+          case Err(_) => cells.append(py.dynamic(cell.asString))
+        rowArr.append(cells)
+      rowsSeen = rowsSeen + 1
+    val obj = py.dict:
+      "type"       ~ "table"
+      "sql"        ~ sql
+      "datasource" ~ dsId
+      "columns"    ~ colArr
+      "rows"       ~ rowArr
+      "rowCount"   ~ total
+    if total > 100 then obj.set("truncated", true)
+    Response.json(obj)
+
   private def handleAuth(): Response receives request, appHome =
     val token = tokenFromQuery()
     match auth.verify(token)
@@ -236,20 +299,17 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     val password = body.get("password", "").asString
 
     if username == "" || password == "" then
-      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"username and password required\"}")
-    else
-      match auth.login(username, password)
-      case None =>
-        Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"invalid credentials\"}")
-      case Some(token) =>
-        match auth.verify(token)
-        case None => Response.complete(Status.ServerError, Mime.Json, "{\"error\":\"auth error\"}")
-        case Some(user) =>
-          Response.json: py.dict:
-            "token"     ~ token
-            "username"  ~ user.username
-            "role"      ~ user.role
-            "can_write" ~ user.canWrite
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"username and password required\"}")
+    val token = auth.login(username, password) rescue None =>
+      return Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"invalid credentials\"}")
+    val user = auth.verify(token) rescue None =>
+      return Response.complete(Status.ServerError, Mime.Json, "{\"error\":\"auth error\"}")
+
+    Response.json: py.dict:
+      "token"     ~ token
+      "username"  ~ user.username
+      "role"      ~ user.role
+      "can_write" ~ user.canWrite
 
   private def handleLogout(): Response receives request, appHome =
     val body  = request.json().getOrElse(py.dict())
@@ -322,9 +382,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def buildSchemaBlock(user: UserAuth): String =
     var sections: List[String] = []
     for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
-      match py.try(DB.open(ds))
-      case Err(e) =>
-        sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ") — unavailable: " + e.message)
+      match DB.open(ds)
+      case Err(msg) =>
+        sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ") — unavailable: " + msg)
       case Ok(db) =>
         val tables = db.tables()
         db.close()
@@ -411,7 +471,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
     for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
-      match py.try(DB.open(ds))
+      match DB.open(ds)
       case Err(_) => pass
       case Ok(db) =>
         val allTables = db.tables()
@@ -496,24 +556,22 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     val id        = sanitizeName(requested)
 
     if id == "" || id != requested then
-      Response.complete(Status.BadRequest, Mime.Json, "{\"ok\":false,\"error\":\"invalid session\"}")
-    else
-      registryLock.acquire()
-      val resident = registry.getOpt(id)
-      val active =
-        if registry.getOpt(id) is Some(session) then session.state is Active(_)
-        else false
-      if !active then registry = registry.remove(id)
-      registryLock.release()
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"ok\":false,\"error\":\"invalid session\"}")
 
-      if active then
-        Response.complete(Status.Conflict, Mime.Json, "{\"ok\":false,\"error\":\"stop the running turn first\"}")
-      else
-        match resident
-        case Some(session) => session.close()
-        case None          => pass
-        Session.removeStored(id, user.userId)
-        Response.json(py.dict("ok" ~ true))
+    registryLock.acquire()
+    val resident = registry.getOpt(id)
+    val active =
+      if registry.getOpt(id) is Some(session) then session.state is Active(_)
+      else false
+    if !active then registry = registry.remove(id)
+    registryLock.release()
+
+    if active then
+      return Response.complete(Status.Conflict, Mime.Json, "{\"ok\":false,\"error\":\"stop the running turn first\"}")
+
+    if resident is Some(session) then session.close()
+    Session.removeStored(id, user.userId)
+    Response.json(py.dict("ok" ~ true))
 
   private def handleHistory(user: UserAuth): Response receives request, appHome =
     val id      = request.query("session").getOrElse("")

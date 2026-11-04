@@ -84,7 +84,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       adapter.script("CREATE TABLE items (id INTEGER, name TEXT);")
       val _ = adapter.exec("INSERT INTO items VALUES (1, 'apple')", py.list())
       val _ = adapter.exec("INSERT INTO items VALUES (2, 'banana')", py.list())
-      val result = adapter.query("SELECT id, name FROM items ORDER BY id", py.list())
+      val result = adapter.query("SELECT id, name FROM items ORDER BY id", py.list()) rescue Err(msg) => abort(msg)
       adapter.close()
       checkEquals("columns", result.columns, ["id", "name"])
       checkEquals("row count", py.len(result.rows), 2)
@@ -93,7 +93,7 @@ private def sqliteSuite(): Unit receives thisSuite =
     test: "returns empty rows for a SELECT with no matches", () =>
       val adapter ~ path = openTempSqlite()
       adapter.script("CREATE TABLE items (id INTEGER, name TEXT);")
-      val result = adapter.query("SELECT * FROM items", py.list())
+      val result = adapter.query("SELECT * FROM items", py.list()) rescue Err(msg) => abort(msg)
       adapter.close()
       checkEquals("no rows", py.len(result.rows), 0)
       cleanup(path)
@@ -178,7 +178,7 @@ private def pgSuite(): Unit receives thisSuite =
 
       test: "returns columns and rows", () =>
         val adapter = openPg(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema)
-        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("columns", result.columns, ["id", "name"])
         check("one row", py.len(result.rows) == 1)
@@ -239,14 +239,14 @@ private def mysqlSuite(): Unit receives thisSuite =
 
       test: "returns columns and rows", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("columns", result.columns, ["id", "name"])
         check("one row", py.len(result.rows) == 1)
 
       test: "returns empty rows for a SELECT with no matches", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val result  = adapter.query("SELECT * FROM " + tbl + "_q WHERE id = -1", py.list())
+        val result  = adapter.query("SELECT * FROM " + tbl + "_q WHERE id = -1", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("no rows", py.len(result.rows), 0)
 
@@ -343,14 +343,14 @@ private def bqSuite(): Unit receives thisSuite =
 
       test: "returns columns and rows", () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("columns", result.columns, ["id", "name"])
         check("one row", py.len(result.rows) == 1)
 
       test: "returns empty rows for a SELECT with no matches", () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        val result  = adapter.query("SELECT * FROM " + tbl + "_q WHERE id = -1", py.list())
+        val result  = adapter.query("SELECT * FROM " + tbl + "_q WHERE id = -1", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("no rows", py.len(result.rows), 0)
 
@@ -435,7 +435,7 @@ private def snowflakeSuite(): Unit receives thisSuite =
 
       test: "returns columns and rows", () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("columns", result.columns, ["ID", "NAME"])
         check("one row", py.len(result.rows) == 1)
@@ -524,7 +524,7 @@ private def redshiftSuite(): Unit receives thisSuite =
 
       test: "returns columns and rows", () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("columns", result.columns, ["id", "name"])
         check("one row", py.len(result.rows) == 1)
@@ -620,7 +620,7 @@ private def mssqlSuite(): Unit receives thisSuite =
 
       test: "returns columns and rows", () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("columns", result.columns, ["id", "name"])
         check("one row", py.len(result.rows) == 1)
@@ -717,14 +717,14 @@ private def clickhouseSuite(): Unit receives thisSuite =
 
       test: "returns columns and rows", () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("columns", result.columns, ["id", "name"])
         check("one row", py.len(result.rows) == 1)
 
       test: "returns empty rows for a SELECT with no matches", () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        val result  = adapter.query("SELECT * FROM " + tbl + "_q WHERE id = 999", py.list())
+        val result  = adapter.query("SELECT * FROM " + tbl + "_q WHERE id = 999", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("no rows", py.len(result.rows), 0)
 
@@ -796,14 +796,14 @@ private def databricksSuite(): Unit receives thisSuite =
 
       test: "returns columns and rows", () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list())
+        val result  = adapter.query("SELECT id, name FROM " + tbl + "_q", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("columns", result.columns, ["id", "name"])
         check("one row", py.len(result.rows) == 1)
 
       test: "returns empty rows for a SELECT with no matches", () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        val result  = adapter.query("SELECT * FROM " + tbl + "_q WHERE id = -1", py.list())
+        val result  = adapter.query("SELECT * FROM " + tbl + "_q WHERE id = -1", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("no rows", py.len(result.rows), 0)
 
@@ -858,49 +858,65 @@ private def openPg(host: String, port: Int, user: String, password: String, data
   val ds = new DataSource(id="test", name="test", kind="postgres", dsn="",
     host=host, port=port, user=user, password=password, database=database,
     schema=schema, warehouse="", httpPath="")
-  DB.open(ds)
+  match DB.open(ds)
+  case Err(msg) => abort(msg)
+  case Ok(db)   => db
 
 private def openMysql(host: String, port: Int, user: String, password: String, database: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="mysql", dsn="",
     host=host, port=port, user=user, password=password, database=database,
     schema="", warehouse="", httpPath="")
-  DB.open(ds)
+  match DB.open(ds)
+  case Err(msg) => abort(msg)
+  case Ok(db)   => db
 
 private def openBigquery(project: String, dataset: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="bigquery", dsn="",
     host=project, port=0, user="", password="", database="",
     schema=dataset, warehouse="", httpPath="")
-  DB.open(ds)
+  match DB.open(ds)
+  case Err(msg) => abort(msg)
+  case Ok(db)   => db
 
 private def openSnowflake(account: String, user: String, password: String, database: String, warehouse: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="snowflake", dsn="",
     host=account, port=0, user=user, password=password, database=database,
     schema=schema, warehouse=warehouse, httpPath="")
-  DB.open(ds)
+  match DB.open(ds)
+  case Err(msg) => abort(msg)
+  case Ok(db)   => db
 
 private def openRedshift(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="redshift", dsn="",
     host=host, port=port, user=user, password=password, database=database,
     schema=schema, warehouse="", httpPath="")
-  DB.open(ds)
+  match DB.open(ds)
+  case Err(msg) => abort(msg)
+  case Ok(db)   => db
 
 private def openMssql(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="mssql", dsn="",
     host=host, port=port, user=user, password=password, database=database,
     schema=schema, warehouse="", httpPath="")
-  DB.open(ds)
+  match DB.open(ds)
+  case Err(msg) => abort(msg)
+  case Ok(db)   => db
 
 private def openClickhouse(host: String, port: Int, user: String, password: String, database: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="clickhouse", dsn="",
     host=host, port=port, user=user, password=password, database=database,
     schema="", warehouse="", httpPath="")
-  DB.open(ds)
+  match DB.open(ds)
+  case Err(msg) => abort(msg)
+  case Ok(db)   => db
 
 private def openDatabricks(host: String, httpPath: String, token: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="databricks", dsn="",
     host=host, port=0, user="", password=token, database="",
     schema=schema, warehouse="", httpPath=httpPath)
-  DB.open(ds)
+  match DB.open(ds)
+  case Err(msg) => abort(msg)
+  case Ok(db)   => db
 
 private def cleanup(path: String): Unit =
   val _ = py.try(py.module("os").remove(path))

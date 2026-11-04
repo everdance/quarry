@@ -357,6 +357,47 @@ body.collapsed .opener { display: grid; }
 .sql-dml    { color: #ffa657; }
 .sql-error  { color: #ff7b72; }
 
+/* SQL edit button in inspector summary */
+.sql-edit-btn {
+  margin-left: auto; display: flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border: none; background: transparent;
+  color: var(--muted); cursor: pointer; border-radius: var(--radius);
+  flex: none;
+}
+.sql-edit-btn:hover { background: var(--line); color: var(--fg); }
+.sql-edit-btn svg { width: 12px; height: 12px; }
+
+/* SQL edit panel */
+.sql-edit-panel {
+  background: #0d1117; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px;
+}
+.sql-edit-textarea {
+  width: 100%; box-sizing: border-box;
+  background: #161b22; color: #e6edf3;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  font-family: var(--mono); font-size: 12px; line-height: 1.5;
+  padding: 8px 10px; resize: vertical; min-height: 80px;
+  outline: none;
+}
+.sql-edit-textarea:focus { border-color: var(--accent); }
+.sql-edit-error {
+  font-size: 12px; color: #ff7b72; padding: 4px 0;
+}
+.sql-edit-actions {
+  display: flex; gap: 6px;
+}
+.sql-run-btn, .sql-cancel-btn {
+  padding: 4px 12px; border-radius: var(--radius); font-size: 12px;
+  cursor: pointer; border: 1px solid var(--line);
+}
+.sql-run-btn {
+  background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600;
+}
+.sql-run-btn:hover:not(:disabled) { opacity: 0.88; }
+.sql-run-btn:disabled, .sql-cancel-btn:disabled { opacity: 0.45; cursor: default; }
+.sql-cancel-btn { background: var(--bg); color: var(--muted); }
+.sql-cancel-btn:hover:not(:disabled) { color: var(--fg); border-color: var(--fg); }
+
 /* Data table area */
 .data-content {
   flex: 1; min-height: 0; overflow: auto;

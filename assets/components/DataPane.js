@@ -12,6 +12,7 @@ window.AppComponents.DataPane = {
     var dp = store.dataPane;
 
     var sqlInspectorEl = ref(null);
+    var editTextareaEl = ref(null);
     var dpWidth = ref(360);
 
     function startResize(e) {
@@ -39,6 +40,24 @@ window.AppComponents.DataPane = {
         if (sqlInspectorEl.value) sqlInspectorEl.value.open = true;
       });
     });
+
+    function enterEditMode() {
+      dp.editSql = dp.sql;
+      dp.editDatasource = dp.datasource;
+      dp.editMode = true;
+      dp.directError = '';
+      nextTick(function () { if (editTextareaEl.value) editTextareaEl.value.focus(); });
+    }
+
+    function cancelEditMode() {
+      dp.editMode = false;
+      dp.directError = '';
+    }
+
+    function runQuery() {
+      if (!dp.editSql.trim() || !dp.editDatasource) return;
+      AppStore.runDirectQuery(dp.editDatasource, dp.editSql.trim());
+    }
 
     var metaText = computed(function () {
       var count = dp.rowCount;
@@ -77,12 +96,16 @@ window.AppComponents.DataPane = {
       store: store,
       dp: dp,
       sqlInspectorEl: sqlInspectorEl,
+      editTextareaEl: editTextareaEl,
       metaText: metaText,
       downloadUrl: downloadUrl,
       downloadClientCsv: downloadClientCsv,
       TABLE_ACTIONS: AppStore.TABLE_ACTIONS,
       dpWidth: dpWidth,
       startResize: startResize,
+      enterEditMode: enterEditMode,
+      cancelEditMode: cancelEditMode,
+      runQuery: runQuery,
     };
   },
   template: `
@@ -104,8 +127,31 @@ window.AppComponents.DataPane = {
             <polyline points="9 18 15 12 9 6"></polyline>
           </svg>
           <span>{{ dp.sqlType === 'dml' ? 'SQL \u00b7 MUTATE' : 'SQL \u00b7 QUERY' }}</span>
+          <button v-if="dp.sql && dp.sqlType === 'select' && !dp.editMode"
+                  class="sql-edit-btn" title="Edit and run SQL"
+                  @click.stop.prevent="enterEditMode()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+            </svg>
+          </button>
         </summary>
-        <pre class="sql-inspector-code" :class="'sql-' + dp.sqlType">{{ dp.sql }}</pre>
+
+        <!-- Static SQL display -->
+        <pre v-if="!dp.editMode" class="sql-inspector-code" :class="'sql-' + dp.sqlType">{{ dp.sql }}</pre>
+
+        <!-- Edit mode -->
+        <div v-if="dp.editMode" class="sql-edit-panel">
+          <textarea ref="editTextareaEl" class="sql-edit-textarea" v-model="dp.editSql" spellcheck="false" rows="6"></textarea>
+          <div v-if="dp.directError" class="sql-edit-error">{{ dp.directError }}</div>
+          <div class="sql-edit-actions">
+            <button class="sql-run-btn" :disabled="dp.directLoading || !dp.editSql.trim() || !dp.editDatasource" @click="runQuery()">
+              <span v-if="dp.directLoading">Running\u2026</span>
+              <span v-else>Run</span>
+            </button>
+            <button class="sql-cancel-btn" :disabled="dp.directLoading" @click="cancelEditMode()">Cancel</button>
+          </div>
+        </div>
       </details>
 
       <!-- Result content -->
