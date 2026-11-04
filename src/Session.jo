@@ -132,7 +132,8 @@ class Session(
 
   def runTurn(request: Value, prompt: String, initiatorSink: Sink): Unit =
     transcript.request(request)
-    lastActive = Clock.now()
+    val startTime = Clock.now()
+    lastActive = startTime
 
     this.lock.acquire()
     state = Active(request)
@@ -150,14 +151,16 @@ class Session(
         interact   = channel
         context    = context
 
+    val durationMs = ((Clock.now() - startTime) * 1000.0).toInt
     val response = Journal.payload("reply" ~ Session.reply(turn))
     val record   = Journal.TurnRecord(request, response, turn)
 
     match turn.result
     case TurnResult.Success =>
       broadcast: py.dict:
-        "type" ~ "turnFinish"
-        "rows" ~ TurnView.rows(record, Session.existingDataDir(this.id))
+        "type"       ~ "turnFinish"
+        "durationMs" ~ durationMs
+        "rows"       ~ TurnView.rows(record, Session.existingDataDir(this.id))
 
     case TurnResult.Interrupted =>
       broadcast(py.dict("type" ~ "interrupted"))

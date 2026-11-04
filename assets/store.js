@@ -96,7 +96,7 @@
       var ds = steps[k].result && steps[k].result.datasource;
       if (ds && datasources.indexOf(ds) < 0) datasources.push(ds);
     }
-    return { role: row.role, text: row.text || '', steps: steps, fileRef: fileRef, result: result, datasources: datasources };
+    return { role: row.role, text: row.text || '', steps: steps, fileRef: fileRef, result: result, datasources: datasources, duration: row.duration || null };
   }
 
   // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -312,6 +312,11 @@
             if (textBuf) { store.streamAgentText += textBuf; textBuf = ''; }
             store.streamPhase = 'idle';
             var finishedRows = (ev.rows || []).map(normalizeRow);
+            if (ev.durationMs != null) {
+              for (var d = finishedRows.length - 1; d >= 0; d--) {
+                if (finishedRows[d].role === 'agent') { finishedRows[d].duration = ev.durationMs; break; }
+              }
+            }
             var baseIndex = store.messages.length;
             finishedRows.forEach(function (row) { store.messages.push(row); });
             // Auto-select the last agent message that has a result

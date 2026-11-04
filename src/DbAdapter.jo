@@ -282,12 +282,12 @@ section DB
     val expMod   = py.module("sqlglot.expressions")
     val builtins = py.module("builtins")
 
-    val ast = py.try(sqlglot.parse_one(sql)) rescue Err(msg) =>
-      return Some("SQL parse error: could not parse the statement \{msg}")
+    val ast = py.try(sqlglot.parse_one(sql)) rescue Err(e) =>
+      return Some("SQL parse error: could not parse the statement \{e.message}")
 
     val ddlTuple = py.tuple(expMod.Create, expMod.Drop, expMod.Alter, expMod.TruncateTable, expMod.Command)
-    val isDdlVal = py.try(builtins.isinstance(ast, ddlTuple)) rescue Err(msg) =>
-      return Some("Could not validate SQL statement type: \{msg}")
+    val isDdlVal = py.try(builtins.isinstance(ast, ddlTuple)) rescue Err(e) =>
+      return Some("Could not validate SQL statement type: \{e.message}")
 
     if isDdlVal.asBool then return Some("DDL statements are not permitted")
 
