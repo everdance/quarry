@@ -30,8 +30,10 @@ class Column(name: String, colType: String, nullable: Bool, pk: Bool)
 
 //[ Abstraction over a live SQL database connection. //]
 interface DbAdapter
-  //[ Execute a parameterized SELECT query. Use ? placeholders. //]
-  def query(sql: String, params: py.List): QueryResult
+  //[ Execute a parameterized SELECT query. Use ? placeholders.
+    ! Returns Ok(result) on success or Err(message) on query failure.
+  //]
+  def query(sql: String, params: py.List): Result[QueryResult, String]
 
   //[ Execute a parameterized INSERT / UPDATE / DELETE. Use ? placeholders.
     ! Does NOT auto-commit — call commit() when ready.
@@ -86,84 +88,86 @@ section DB
       case Err(e) => abort("DB.open: cannot connect to " + dsn + ": " + e.message)
       case Ok(conn) => conn
 
-  //[ Open a connection for the given DataSource. //]
-  def open(ds: DataSource): DbAdapter =
+  //[ Open a connection for the given DataSource.
+    ! Returns Ok(adapter) on success or Err(message) on connection failure.
+  //]
+  def open(ds: DataSource): Result[DbAdapter, String] =
     match ds.kind
-    case "sqlite" => new SqliteAdapter(openSqlite(ds.dsn))
+    case "sqlite" => Ok(new SqliteAdapter(openSqlite(ds.dsn)))
 
     case "postgres" =>
       val psycopg2 = py.module("psycopg2")
       val port     = if ds.port != 0 then ds.port else 5432
       match py.try(psycopg2.connect(host=ds.host, user=ds.user, password=ds.password,
                                     dbname=ds.database, port=port))
-      case Err(e) => abort("DB.open: cannot connect to PostgreSQL: " + e.message)
+      case Err(e) => Err("Cannot connect to PostgreSQL: " + e.message)
       case Ok(conn) =>
         val schema = if ds.schema != "" then ds.schema else "public"
         val cur = conn.cursor()
         cur.execute("SET search_path TO " + schema)
         conn.commit()
-        new PostgresAdapter(conn, schema)
+        Ok(new PostgresAdapter(conn, schema))
 
     case "mysql" =>
       val mysql = py.module("mysql.connector")
       val port  = if ds.port != 0 then ds.port else 3306
       match py.try(mysql.connect(host=ds.host, user=ds.user, password=ds.password,
                                  database=ds.database, port=port))
-      case Err(e) => abort("DB.open: cannot connect to MySQL: " + e.message)
+      case Err(e) => Err("Cannot connect to MySQL: " + e.message)
       case Ok(conn) =>
-        new MysqlAdapter(conn, ds.database)
+        Ok(new MysqlAdapter(conn, ds.database))
 
     case "bigquery" =>
       val bq = py.module("google.cloud.bigquery")
       match py.try(bq.Client(project=ds.host))
-      case Err(e) => abort("DB.open: cannot connect to BigQuery project '" + ds.host + "': " + e.message)
+      case Err(e) => Err("Cannot connect to BigQuery project '" + ds.host + "': " + e.message)
       case Ok(client) =>
-        new BigqueryAdapter(client, ds.host, ds.schema)
+        Ok(new BigqueryAdapter(client, ds.host, ds.schema))
 
     case "snowflake" =>
       val sf = py.module("snowflake.connector")
       match py.try(sf.connect(user=ds.user, password=ds.password, account=ds.host,
                                database=ds.database, schema=ds.schema, warehouse=ds.warehouse))
-      case Err(e)   => abort("DB.open: cannot connect to Snowflake: " + e.message)
-      case Ok(conn) => new SnowflakeAdapter(conn, ds.database, ds.schema)
+      case Err(e)   => Err("Cannot connect to Snowflake: " + e.message)
+      case Ok(conn) => Ok(new SnowflakeAdapter(conn, ds.database, ds.schema))
 
     case "redshift" =>
       val rs   = py.module("redshift_connector")
       val port = if ds.port != 0 then ds.port else 5439
       match py.try(rs.connect(host=ds.host, database=ds.database, user=ds.user,
                                password=ds.password, port=port))
-      case Err(e)   => abort("DB.open: cannot connect to Redshift: " + e.message)
+      case Err(e)   => Err("Cannot connect to Redshift: " + e.message)
       case Ok(conn) =>
         val schema = if ds.schema != "" then ds.schema else "public"
-        new RedshiftAdapter(conn, schema)
+        Ok(new RedshiftAdapter(conn, schema))
 
     case "mssql" =>
       val pymssql = py.module("pymssql")
       val port    = if ds.port != 0 then ds.port else 1433
       match py.try(pymssql.connect(server=ds.host, user=ds.user, password=ds.password,
                                    database=ds.database, port=port))
-      case Err(e)   => abort("DB.open: cannot connect to SQL Server: " + e.message)
+      case Err(e)   => Err("Cannot connect to SQL Server: " + e.message)
       case Ok(conn) =>
         val schema = if ds.schema != "" then ds.schema else "dbo"
-        new MssqlAdapter(conn, schema)
+        Ok(new MssqlAdapter(conn, schema))
 
     case "clickhouse" =>
       val ch   = py.module("clickhouse_connect")
       val port = if ds.port != 0 then ds.port else 8123
       match py.try(ch.get_client(host=ds.host, port=port, username=ds.user,
                                   password=ds.password, database=ds.database))
-      case Err(e)   => abort("DB.open: cannot connect to ClickHouse: " + e.message)
-      case Ok(client) => new ClickhouseAdapter(client, ds.database)
+      case Err(e)   => Err("Cannot connect to ClickHouse: " + e.message)
+      case Ok(client) => Ok(new ClickhouseAdapter(client, ds.database))
 
     case "databricks" =>
       val dbsql = py.module("databricks.sql")
       match py.try(dbsql.connect(server_hostname=ds.host, http_path=ds.httpPath,
                                   access_token=ds.password))
-      case Err(e)   => abort("DB.open: cannot connect to Databricks: " + e.message)
-      case Ok(conn) => new DatabricksAdapter(conn, ds.schema)
+      case Err(e)   => Err("Cannot connect to Databricks: " + e.message)
+      case Ok(conn) => Ok(new DatabricksAdapter(conn, ds.schema))
 
     case _ =>
-      abort("DB.open: unsupported datasource kind '" + ds.kind + "' for datasource '" + ds.id + "'")
+      Err("Unsupported datasource kind '" + ds.kind + "' for datasource '" + ds.id + "'")
 
   //[ Ping a remote datasource to test liveness. Returns true if a connection can
     ! be established. SQLite is always local — returns true immediately.
@@ -264,6 +268,32 @@ section DB
         if !os.path.isdir(dir) then File.ensureDir(dir)
         os.path.join(appHome, rel)
     "sqlite:///" + absPath
+
+  //[ Validate a direct SELECT query before execution.
+    !
+    ! Checks (in order):
+    !   1. SQL is parseable
+    !   2. Statement is a SELECT (no DDL, no DML)
+    !
+    ! Returns None on success or Some(errorMessage) on the first violation.
+  //]
+  def validateQuery(sql: String, allowedTables: List[String]): Option[String] =
+    val sqlglot  = py.module("sqlglot")
+    val expMod   = py.module("sqlglot.expressions")
+    val builtins = py.module("builtins")
+
+    val ast = py.try(sqlglot.parse_one(sql)) rescue Err(e) =>
+      return Some("SQL parse error: could not parse the statement \{e.message}")
+
+    val ddlTuple = py.tuple(expMod.Create, expMod.Drop, expMod.Alter, expMod.TruncateTable, expMod.Command)
+    val isDdlVal = py.try(builtins.isinstance(ast, ddlTuple)) rescue Err(e) =>
+      return Some("Could not validate SQL statement type: \{e.message}")
+
+    if isDdlVal.asBool then return Some("DDL statements are not permitted")
+
+    if !builtins.isinstance(ast, expMod.Select).asBool then
+      Some("Only SELECT statements are allowed for direct queries")
+    else None
 
   //[ Return the DSN for the local SQLite database that stores _sa_* app tables.
     ! Always lives at {appHome}/data/admin.db regardless of the target DB.

@@ -40,6 +40,7 @@ window.AppComponents.MessageBubble = {
              @click="onBubbleClick($event)">
           <span v-if="msg.text" v-html="renderMarkdown(msg.text) || msg.text"></span>
           <div class="msg-bubble-footer">
+            <span v-if="msg.duration" class="msg-duration">{{ (msg.duration / 1000).toFixed(1) }}s</span>
             <span v-for="name in dsNames" :key="name" class="msg-ds-chip">{{ name }}</span>
             <a v-if="msg.fileRef" class="msg-file-link"
                :href="fileUrl(msg.fileRef)" :download="msg.fileRef">

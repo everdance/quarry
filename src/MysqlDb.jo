@@ -13,15 +13,17 @@ namespace admin
 class MysqlAdapter(conn: py.Dynamic, database: String)
   view DbAdapter
 
-  def query(sql: String, params: py.List): QueryResult =
+  def query(sql: String, params: py.List): Result[QueryResult, String] =
     val cur = conn.cursor()
-    cur.execute(translatePlaceholders(sql), params)
-    val desc = cur.description
-    var cols: List[String] = []
-    var rows = cur.fetchall()
-    for colDesc in py.iter(desc) do
-      cols = cols + colDesc[0].asString
-    new QueryResult(cols, rows.cast[py.List])
+    match py.try(cur.execute(translatePlaceholders(sql), params))
+    case Err(e) => Err(e.message)
+    case Ok(_) =>
+      val desc = cur.description
+      var cols: List[String] = []
+      var rows = cur.fetchall()
+      for colDesc in py.iter(desc) do
+        cols = cols + colDesc[0].asString
+      Ok(new QueryResult(cols, rows.cast[py.List]))
 
   def exec(sql: String, params: py.List): Int =
     val cur = conn.cursor()

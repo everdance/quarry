@@ -29,19 +29,21 @@ namespace admin
 class BigqueryAdapter(client: py.Dynamic, project: String, dataset: String)
   view DbAdapter
 
-  def query(sql: String, params: py.List): QueryResult =
+  def query(sql: String, params: py.List): Result[QueryResult, String] =
     if py.len(params) > 0 then
-      abort("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
+      return Err("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
     val bq        = py.module("google.cloud.bigquery")
     val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
-    val iter      = client.query(sql, job_config=jobConfig).result()
-    var cols: List[String] = []
-    for field in py.iter(iter.schema) do
-      cols = cols + field.name.asString
-    val pyRows = py.list()
-    for row in py.iter(iter) do
-      pyRows.append(row)
-    new QueryResult(cols, pyRows)
+    match py.try(client.query(sql, job_config=jobConfig).result())
+    case Err(e) => Err(e.message)
+    case Ok(iter) =>
+      var cols: List[String] = []
+      for field in py.iter(iter.schema) do
+        cols = cols + field.name.asString
+      val pyRows = py.list()
+      for row in py.iter(iter) do
+        pyRows.append(row)
+      Ok(new QueryResult(cols, pyRows))
 
   def exec(sql: String, params: py.List): Int =
     if py.len(params) > 0 then

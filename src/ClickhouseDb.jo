@@ -22,17 +22,19 @@ namespace admin
 class ClickhouseAdapter(client: py.Dynamic, database: String)
   view DbAdapter
 
-  def query(sql: String, params: py.List): QueryResult =
+  def query(sql: String, params: py.List): Result[QueryResult, String] =
     if py.len(params) > 0 then
-      abort("ClickhouseAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
-    val res  = client.query(sql)
-    var cols: List[String] = []
-    for name in py.iter(res.column_names) do
-      cols = cols + name.asString
-    val pyRows = py.list()
-    for row in py.iter(res.result_rows) do
-      pyRows.append(row)
-    new QueryResult(cols, pyRows)
+      return Err("ClickhouseAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
+    match py.try(client.query(sql))
+    case Err(e) => Err(e.message)
+    case Ok(res) =>
+      var cols: List[String] = []
+      for name in py.iter(res.column_names) do
+        cols = cols + name.asString
+      val pyRows = py.list()
+      for row in py.iter(res.result_rows) do
+        pyRows.append(row)
+      Ok(new QueryResult(cols, pyRows))
 
   def exec(sql: String, params: py.List): Int =
     if py.len(params) > 0 then
