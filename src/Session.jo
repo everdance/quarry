@@ -44,8 +44,12 @@ private class PendingApproval(id: String, title: String, detail: String)
 end
 
 class Session(
-    id: String, log: Logger, brain: Model, tools: Toolset, context: Context)
-  val transcript = new Journal(log)
+    id: String, userId: Int, auditDsn: String, appHome: String,
+    brain: Model, tools: Toolset, context: Context)
+  private val logDir = os.path.join(appHome, "logs/sessions", userId.toString)
+  val _ = File.ensureDir(logDir)
+  private val log = new JsonlLogger(os.path.join(logDir, id + ".jsonl"))
+  val transcript  = new Journal(log)
   val lock       = threading.Lock()
   val stop       = threading.Event()
 
@@ -157,10 +161,12 @@ class Session(
 
     match turn.result
     case TurnResult.Success =>
+      val rows = TurnView.rows(record, Session.existingDataDir(this.id))
+      AuditLog.logTurn(auditDsn, userId, id, rows)
       broadcast: py.dict:
         "type"       ~ "turnFinish"
         "durationMs" ~ durationMs
-        "rows"       ~ TurnView.rows(record, Session.existingDataDir(this.id))
+        "rows"       ~ rows
 
     case TurnResult.Interrupted =>
       broadcast(py.dict("type" ~ "interrupted"))
@@ -215,10 +221,6 @@ section Session
             os.path.getmtime(p))
       files.sortBy(f => f.modified).reverse
 
-  def forSession(id: String, userId: Int): Logger receives appHome =
-    File.ensureDir(os.path.join(appHome, "logs/sessions", userId.toString))
-    new JsonlLogger(sessionPath(id, userId))
-
   def removeStored(id: String, userId: Int): Unit receives appHome =
     val transcript = sessionPath(id, userId)
     val data       = os.path.join(appHome, "data", id)
@@ -243,7 +245,7 @@ section Session
     val path = sessionPath(id, userId)
     if File.exists(path) then Entry.readJsonl(path) else []
 
-  def listSessions(userId: Int): List[SessionMeta] receives appHome =
+  def list(userId: Int): List[SessionMeta] receives appHome =
     val dir   = os.path.join(appHome, "logs/sessions", userId.toString)
     var metas: List[SessionMeta] = []
     if os.path.isdir(dir) then

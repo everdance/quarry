@@ -113,6 +113,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Post("/admin/users/delete")           => withAdmin(u => admin.deleteUser())
     case Request.Post("/admin/users/write")            => withAdmin(u => admin.setCanWrite())
     case Request.Post("/admin/users/blacklist")        => withAdmin(u => admin.setDsBlacklist())
+    case Request.Get("/admin/audit")                   => withAdmin(u => admin.listAuditLog())
 
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                      => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
@@ -252,6 +253,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
     val result = db.query(sql, py.list()) rescue Err(msg) =>
       db.close()
+      AuditLog.logQuery(adminDb, user.userId, "", sql, 0, false, "Query error: \{msg}")
       return Response.json(py.dict("type" ~ "error", "message" ~ "Query error: \{msg}"))
 
     db.close()
@@ -259,6 +261,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     for c in result.columns do colArr.append(c)
     val allRows  = result.rows
     val total    = py.module("builtins").len(allRows).asInt
+    AuditLog.logQuery(adminDb, user.userId, "", sql, total, true, "")
     val rowArr   = py.list()
     var rowsSeen = 0
 
@@ -500,7 +503,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
       baseSystem = File.read(os.path.join(home, "AGENT.md"))
       initial    = []
 
-    val session = new Session(id, Session.forSession(id, user.userId), brain, tools(id, user), context)
+    val session = new Session(id, user.userId, adminDb, appHome, brain, tools(id, user), context)
     registryLock.acquire()
     registry = registry ++ Map(id ~ session)
     registryLock.release()
@@ -519,7 +522,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
         baseSystem = File.read(os.path.join(home, "AGENT.md"))
         initial    = Session.load(id, user.userId)
 
-      val session = new Session(id, Session.forSession(id, user.userId), brain, tools(id, user), context)
+      val session = new Session(id, user.userId, adminDb, appHome, brain, tools(id, user), context)
 
       registryLock.acquire()
       val winner =
@@ -544,7 +547,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
   private def handleSessions(user: UserAuth): Response receives request, appHome =
     val arr = py.list()
-    for m in Session.listSessions(user.userId) do
+    for m in Session.list(user.userId) do
       val dsArr = py.list()
       for ds in m.datasources do dsArr.append(ds)
       arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time, "datasources" ~ dsArr))

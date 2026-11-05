@@ -1,0 +1,80 @@
+//[ AuditLog.jo
+  !
+  ! Write SQL execution events to _sa_audit_log in the admin DB.
+  !
+  ! Two entry points:
+  !   logQuery  — log a single execution (called directly from handleDirectQuery)
+  !   logTurn   — scan a completed agent turn's ToolResults for SQL events and
+  !               log each one (called from Session.runTurn after Agent.ask)
+  !
+  ! Each call opens and closes its own SQLite connection (same pattern as AdminApi)
+  ! to avoid sharing connections across threads.
+  !
+  ! All failures are silently swallowed so a logging hiccup cannot break a user request.
+//]
+
+namespace admin
+
+section AuditLog
+
+  //[ Log one SQL execution to _sa_audit_log. //]
+  def logQuery(
+      dsn: String, userId: Int, sessionId: String,
+      sql: String, rowCount: Int, success: Bool, errorText: String): Unit =
+    val args = py.list()
+    args.append(userId)
+    args.append(sessionId)
+    args.append(sql)
+    args.append(opType(sql))
+    args.append(extractTables(sql))
+    args.append(if success then 1 else 0)
+    args.append(rowCount)
+    args.append(errorText)
+    val conn = DB.openSqlite(dsn)
+    val insertSql =
+      """
+      INSERT INTO _sa_audit_log
+        (user_id, session_id, sql_text, op_type, tables_used, success, row_count, error_text)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      """
+    match py.try(conn.execute(insertSql, args))
+    case Ok(_) => conn.commit()
+    case Err(_) => pass
+    conn.close()
+
+  //[ Scan TurnView rows for SQL executions and log each one.
+    !
+    ! Uses steps[i].result (the JSON sidecar dict) rather than raw tool output,
+    ! which may contain LLM narration mixed in with the JSON.
+    ! Rows with no steps or steps with no result are skipped.
+  //]
+  def logTurn(dsn: String, userId: Int, sessionId: String, rows: py.List): Unit =
+    for row in py.iter(rows) do
+      for step in py.iter(row.get("steps", py.list())) do
+        val result = step.get("result", py.dict())
+        val sql    = result.get("sql", "").asString
+        if sql != "" then
+          val t = result.get("type", "").asString
+          if t == "table" then
+            logQuery(dsn, userId, sessionId, sql, result.get("rowCount", 0).asInt, true, "")
+          else if t == "error" then
+            logQuery(dsn, userId, sessionId, sql, 0, false, result.get("message", "").asString)
+
+  // ── private ──────────────────────────────────────────────────────────────
+
+  private def opType(sql: String): String =
+    val first = sql.trim.split(" ")[0].toLower
+    if first == "select" then "select" else "dml"
+
+  private def extractTables(sql: String): String =
+    match py.try(py.module("sqlglot").parse_one(sql))
+    case Err(_) => ""
+    case Ok(ast) =>
+      val tableExp = py.module("sqlglot").exp.Table
+      var names: List[String] = []
+      for node in py.iter(ast.find_all(tableExp)) do
+        val name = node.name.asString
+        if name != "" && !names.contains(name) then names = names + name
+      names.join(",")
+
+end

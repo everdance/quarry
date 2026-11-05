@@ -30,7 +30,7 @@ window.AppComponents.LoginOverlay = {
     <div class="login-overlay">
       <div class="login-box">
         <div class="login-brand">Data Agent</div>
-        <div class="login-sub">Product Agent</div>
+        <div class="login-sub">Ask questions about your data</div>
         <form id="login-form" autocomplete="on" @submit.prevent="onSubmit()">
           <input type="text" placeholder="Username" autocomplete="username" required v-model="username">
           <input type="password" placeholder="Password" autocomplete="current-password" required v-model="password">

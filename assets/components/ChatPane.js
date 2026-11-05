@@ -8,13 +8,62 @@ window.AppComponents.ChatPane = {
     var nextTick = Vue.nextTick;
 
     var store = AppStore.store;
+    var computed = Vue.computed;
     var mainEl = ref(null);
     var textareaEl = ref(null);
+    var helpOpen = ref(false);
+    var showScrollBtn = ref(false);
+    var longChatDismissed = ref(false);
+
+    var LONG_CHAT_THRESHOLD = 20; // agent turns
+
+    var showLongChatWarning = computed(function () {
+      if (longChatDismissed.value) return false;
+      var agentTurns = store.messages.filter(function (m) { return m.role === 'agent'; }).length;
+      return agentTurns >= LONG_CHAT_THRESHOLD;
+    });
+
+    // Reset dismissed state when session changes
+    watch(function () { return store.currentSession; }, function () {
+      longChatDismissed.value = false;
+    });
+
+    var dsGroups = computed(function () {
+      var order = [];
+      var groups = {};
+      store.tableList.forEach(function (tbl) {
+        var dsId = tbl.datasource || 'default';
+        if (!groups[dsId]) {
+          groups[dsId] = { id: dsId, name: tbl.datasource_name || dsId, tables: [] };
+          order.push(dsId);
+        }
+        groups[dsId].tables.push(tbl.name);
+      });
+      return order.map(function (id) { return groups[id]; });
+    });
+
+    var starterPrompts = computed(function () {
+      var prompts = [];
+      store.tableList.forEach(function (tbl) {
+        if (prompts.length < 3) {
+          if (prompts.length === 0) prompts.push('Show me the first 10 rows from ' + tbl.name);
+          else if (prompts.length === 1) prompts.push('How many rows are in ' + tbl.name + '?');
+          else prompts.push('What is the schema for ' + tbl.name + '?');
+        }
+      });
+      return prompts;
+    });
 
     function scrollDown() {
       nextTick(function () {
         if (mainEl.value) mainEl.value.scrollTop = mainEl.value.scrollHeight;
       });
+    }
+
+    function onMainScroll() {
+      var el = mainEl.value;
+      if (!el) return;
+      showScrollBtn.value = el.scrollHeight - el.scrollTop - el.clientHeight > 80;
     }
 
     // Auto-scroll on new messages or stream updates
@@ -59,16 +108,115 @@ window.AppComponents.ChatPane = {
       onKeyDown: onKeyDown,
       onInput: onInput,
       onSend: onSend,
+      scrollDown: scrollDown,
+      onMainScroll: onMainScroll,
       renderMarkdown: AppUtils.renderMarkdown,
+      dsGroups: dsGroups,
+      starterPrompts: starterPrompts,
+      insertTemplate: AppStore.insertTemplate,
+      helpOpen: helpOpen,
+      showScrollBtn: showScrollBtn,
+      showLongChatWarning: showLongChatWarning,
+      longChatDismissed: longChatDismissed,
+      newChat: AppStore.newChat,
     };
   },
   template: `
     <div class="chat">
-      <main ref="mainEl">
-        <!-- Empty state -->
-        <div v-show="!store.messages.length && store.streamPhase === 'idle' && !store.historyLoading"
-             class="empty">
-          Ask the agent anything about your data.
+      <div class="chat-toolbar" v-if="store.messages.length > 0">
+        <button class="icon-btn chat-help-btn" :class="{ active: helpOpen }" title="Data sources &amp; hints"
+                @click="helpOpen = !helpOpen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Help overlay: sibling to main, fills its flex slot when open -->
+      <div v-if="helpOpen && store.messages.length > 0" class="welcome-overlay-pane">
+        <div class="welcome">
+          <div class="welcome-heading">
+            What would you like to explore?
+            <button class="welcome-close icon-btn" @click="helpOpen = false" title="Close">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <template v-if="!store.tableListLoading">
+            <div v-if="dsGroups.length || store.dsErrors.length" class="welcome-ds-grid">
+              <div v-for="ds in dsGroups" :key="ds.id" class="welcome-ds-card">
+                <div class="welcome-ds-header">
+                  <span class="ds-status-dot"
+                        :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"></span>
+                  <span class="welcome-ds-name">{{ ds.name }}</span>
+                </div>
+                <div class="welcome-ds-tables">
+                  <button v-for="tbl in ds.tables.slice(0, 4)" :key="tbl"
+                          class="welcome-tbl-chip"
+                          @click="insertTemplate('Show me the first 10 rows from ' + tbl, false); helpOpen = false">
+                    {{ tbl }}
+                  </button>
+                  <span v-if="ds.tables.length > 4" class="welcome-tbl-more">+{{ ds.tables.length - 4 }} more</span>
+                </div>
+              </div>
+              <div v-for="ds in store.dsErrors" :key="ds.id" class="welcome-ds-error" :data-tooltip="ds.error">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="8" x2="12" y2="12"></line>
+                  <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                </svg>
+                {{ ds.name }} \u2014 Cannot connect to data source
+              </div>
+            </div>
+            <div v-if="starterPrompts.length" class="welcome-prompts">
+              <button v-for="p in starterPrompts" :key="p" class="welcome-prompt-chip"
+                      @click="insertTemplate(p, false); helpOpen = false">{{ p }}</button>
+            </div>
+          </template>
+          <div v-else class="welcome-loading"><span class="dot"></span>Loading\u2026</div>
+        </div>
+      </div>
+
+      <main ref="mainEl" v-show="!helpOpen || !store.messages.length" @scroll="onMainScroll">
+        <!-- Welcome screen (initial empty state only) -->
+        <div v-if="!store.messages.length && store.streamPhase === 'idle' && !store.historyLoading"
+             class="welcome">
+          <template v-if="!store.tableListLoading">
+            <div class="welcome-heading">What would you like to explore?</div>
+            <div v-if="dsGroups.length || store.dsErrors.length" class="welcome-ds-grid">
+              <div v-for="ds in dsGroups" :key="ds.id" class="welcome-ds-card">
+                <div class="welcome-ds-header">
+                  <span class="ds-status-dot"
+                        :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"></span>
+                  <span class="welcome-ds-name">{{ ds.name }}</span>
+                </div>
+                <div class="welcome-ds-tables">
+                  <button v-for="tbl in ds.tables.slice(0, 4)" :key="tbl"
+                          class="welcome-tbl-chip"
+                          @click="insertTemplate('Show me the first 10 rows from ' + tbl, false)">
+                    {{ tbl }}
+                  </button>
+                  <span v-if="ds.tables.length > 4" class="welcome-tbl-more">+{{ ds.tables.length - 4 }} more</span>
+                </div>
+              </div>
+              <div v-for="ds in store.dsErrors" :key="ds.id" class="welcome-ds-error" :data-tooltip="ds.error">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="8" x2="12" y2="12"></line>
+                  <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                </svg>
+                {{ ds.name }} \u2014 Cannot connect to data source
+              </div>
+            </div>
+            <div v-if="starterPrompts.length" class="welcome-prompts">
+              <button v-for="p in starterPrompts" :key="p" class="welcome-prompt-chip"
+                      @click="insertTemplate(p, false)">{{ p }}</button>
+            </div>
+          </template>
+          <div v-else class="welcome-loading"><span class="dot"></span>Loading\u2026</div>
         </div>
 
         <!-- Loading history -->
@@ -102,6 +250,24 @@ window.AppComponents.ChatPane = {
           </div>
         </div>
       </main>
+
+      <!-- Long chat warning banner -->
+      <div v-if="showLongChatWarning" class="long-chat-banner">
+        <span>This conversation is getting long — responses may slow down or lose earlier context.</span>
+        <button class="long-chat-newchat" @click="newChat()">Start new chat</button>
+        <button class="long-chat-dismiss icon-btn" @click="longChatDismissed = true" title="Dismiss">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <button v-if="showScrollBtn" class="scroll-to-bottom" @click="scrollDown()" title="Scroll to bottom">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <polyline points="19 12 12 19 5 12"></polyline>
+        </svg>
+      </button>
 
       <footer>
         <div class="pending" style="display:none"></div>
