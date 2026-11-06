@@ -5,7 +5,7 @@
   ! Enforces two layers of checks on every SQL string before execution:
   !   1. Parse with sqlglot — reject malformed SQL immediately
   !   2. Detect DDL (CREATE/DROP/ALTER/TRUNCATE) — always blocked
-  !   3. Check statement type matches the method (query=SELECT, mutate=INSERT/UPDATE)
+  !   3. Check statement type matches the method (query=SELECT, mutate=INSERT/UPDATE/DELETE)
   !   4. Extract ALL table references including subqueries, CTEs, UNIONs
   !   5. Reject any _sa_* internal table reference
   !   6. Reject any reference not in the supplied allowed-tables set
@@ -17,7 +17,7 @@ section SqlGuard
 
   //[ Validate sql against allowed tables and method type.
     !
-    ! isDml: true for INSERT/UPDATE (mutate), false for SELECT (query)
+    ! isDml: true for INSERT/UPDATE/DELETE (mutate), false for SELECT (query)
     ! tables: the tables this capability grants access to
     !
     ! Returns None if the SQL passes all checks, or Some(error message) if blocked.
@@ -46,7 +46,7 @@ section SqlGuard
           case Ok(isSelectVal) =>
             val isSelect = isSelectVal.asBool
             if isDml && isSelect then
-              Some("Use query() for SELECT statements; mutate() is for INSERT/UPDATE only")
+              Some("Use query() for SELECT statements; mutate() is for INSERT/UPDATE/DELETE only")
             else if !isDml && !isSelect then
               Some("Only SELECT statements are permitted via query()")
             else

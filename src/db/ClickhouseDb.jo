@@ -17,9 +17,16 @@
   ! does not expose DML row counts reliably for all statement types).
 //]
 
-namespace admin
+namespace admin.db
 
-class ClickhouseAdapter(client: py.Dynamic, database: String)
+import admin.DataSource
+
+class ClickhouseAdapter(ds: DataSource)
+  private val database = ds.database
+  private val client   =
+    val port = if ds.port != 0 then ds.port else 8123
+    py.module("clickhouse_connect").get_client(host=ds.host, port=port, username=ds.user,
+                                               password=ds.password, database=ds.database)
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -79,6 +86,12 @@ class ClickhouseAdapter(client: py.Dynamic, database: String)
         pk       = row[2].asInt != 0)
     result
 
+  def ping(): Bool ~ String =
+    match py.try(client.query("SELECT 1"))
+    case Ok(_)  => true ~ ""
+    case Err(e) => false ~ e.message
+
   def close(): Unit =
     val _ = py.try(client.close())
 end
+

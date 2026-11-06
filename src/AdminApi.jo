@@ -18,6 +18,7 @@ import harpe.server.Http.Status
 import harpe.server.Http.Mime
 import harpe.server.request
 import harpe.server.Response
+import admin.db.*
 
 class AdminApi(dsn: String)
 

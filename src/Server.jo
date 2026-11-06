@@ -54,6 +54,7 @@ import harpe.ffi.builtins
 
 import harpe.util.Process
 import harpe.Agent
+import admin.db.*
 import harpe.Interact
 import harpe.logging.logger
 import harpe.Model
@@ -88,6 +89,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private var sourceStatus  : Map[String, DsStatus]  = Map()
   private val admin = new AdminApi(adminDb)
   private val auth  = new Auth(adminDb)
+  private val db    = new DbPool()
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
@@ -157,6 +159,16 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
   // ── data source heartbeat ──────────────────────────────────────────────────
 
+  //[ Warm up connection pools for Snowflake and Databricks datasources.
+    ! Acquires and immediately releases one connection per pooled datasource.
+  //]
+  def warmUp(): Unit receives stdout =
+    for ds in config.datasources do
+      if (ds.kind == "snowflake" || ds.kind == "databricks") && ds.poolSize > 0 then
+        match db.open(ds)
+        case Err(msg) => println "  Warning: pool warm-up failed for \{ds.name}: \{msg}"
+        case Ok(conn) => conn.close()
+
   //[ Start a background daemon thread that pings each non-SQLite datasource
     ! every 20 seconds and caches the result in sourceStatus.
   //]
@@ -195,16 +207,16 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     val arr    = py.list()
     val errors = py.list()
     for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
-      match DB.open(ds)
+      match db.open(ds)
       case Err(msg) =>
         errors.append(py.dict:
           "id"    ~ ds.id
           "name"  ~ ds.name
           "error" ~ msg)
-      case Ok(db) =>
-        for tbl in db.tables() do
+      case Ok(conn) =>
+        for tbl in conn.tables() do
           val colArr = py.list()
-          for col in db.tableColumns(tbl) do
+          for col in conn.tableColumns(tbl) do
             colArr.append(py.dict:
               "name"     ~ col.name
               "type"     ~ col.colType
@@ -217,7 +229,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
             "can_read"        ~ true
             "can_write"       ~ user.canWrite
             "columns"         ~ colArr)
-        db.close()
+        conn.close()
     Response.json(py.dict("tables" ~ arr, "datasource_errors" ~ errors))
 
   //[ POST /api/query — execute a user-supplied SELECT directly against one datasource.
@@ -244,19 +256,19 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     val ds = config.datasources.find(d => d.id == dsId) rescue None =>
       return Response.complete(Status.NotFound, Mime.Json, "{\"error\":\"datasource not found\"}")
 
-    val db = DB.open(ds) rescue Err(msg) =>
+    val conn = db.open(ds) rescue Err(msg) =>
       return Response.json(py.dict("type" ~ "error", "message" ~ "Connection failed: \{msg}"))
 
-    if DB.validateQuery(sql, db.tables()) is Some(err) then
-      db.close()
+    if DB.validateQuery(sql, conn.tables()) is Some(err) then
+      conn.close()
       return Response.json(py.dict("type" ~ "error", "message" ~ err))
 
-    val result = db.query(sql, py.list()) rescue Err(msg) =>
-      db.close()
+    val result = conn.query(sql, py.list()) rescue Err(msg) =>
+      conn.close()
       AuditLog.logQuery(adminDb, user.userId, "", sql, 0, false, "Query error: \{msg}")
       return Response.json(py.dict("type" ~ "error", "message" ~ "Query error: \{msg}"))
 
-    db.close()
+    conn.close()
     val colArr = py.list()
     for c in result.columns do colArr.append(c)
     val allRows  = result.rows
@@ -385,12 +397,12 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def buildSchemaBlock(user: UserAuth): String =
     var sections: List[String] = []
     for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
-      match DB.open(ds)
+      match db.open(ds)
       case Err(msg) =>
         sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ") — unavailable: " + msg)
-      case Ok(db) =>
-        val tables = db.tables()
-        db.close()
+      case Ok(conn) =>
+        val tables = conn.tables()
+        conn.close()
         sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ")\nTables: " + tables.join(", "))
     if sections.isEmpty then ""
     else "<datasource-context>\n" + sections.join("\n") + "</datasource-context>"
@@ -466,7 +478,8 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     ! HARPE_DATASOURCES — JSON array of datasource descriptors, each with:
     !                       id, kind, host, port, user, password, database, schema,
     !                       warehouse, http_path, dsn (SQLite only),
-    !                       tables (comma-separated), can_write (bool)
+    !                       tables (comma-separated), can_write (bool),
+    !                       query_timeout (int, seconds; 0 = no timeout)
     !
     ! The sandbox runtime reads this and constructs one SqlCapImpl per datasource,
     ! exposed to guest code as dbs["<id>"]. The guest code cannot see or override them.
@@ -474,11 +487,11 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
     for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
-      match DB.open(ds)
+      match db.open(ds)
       case Err(_) => pass
-      case Ok(db) =>
-        val allTables = db.tables()
-        db.close()
+      case Ok(conn) =>
+        val allTables = conn.tables()
+        conn.close()
         dsArr.append(py.dict:
           "id"        ~ ds.id
           "kind"      ~ ds.kind
@@ -491,8 +504,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
           "schema"    ~ ds.schema
           "warehouse" ~ ds.warehouse
           "http_path" ~ ds.httpPath
-          "tables"    ~ allTables.join(",")
-          "can_write" ~ user.canWrite)
+          "tables"        ~ allTables.join(",")
+          "can_write"     ~ user.canWrite
+          "query_timeout" ~ ds.queryTimeout)
     Map(
       "HARPE_DATA_DIR"    ~ dataDir,
       "HARPE_DATASOURCES" ~ json.dumps(dsArr))

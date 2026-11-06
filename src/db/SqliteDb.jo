@@ -8,9 +8,15 @@
   ! script()      — uses executescript() which auto-commits
 //]
 
-namespace admin
+namespace admin.db
 
-class SqliteAdapter(conn: SqliteConn)
+import admin.DataSource
+
+class SqliteAdapter(ds: DataSource)
+  private val conn: SqliteConn =
+    val path = ds.dsn.split("///")[1]
+    py.module("sqlite3").connect(path, autocommit=true).cast[SqliteConn]
+
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -56,6 +62,9 @@ class SqliteAdapter(conn: SqliteConn)
     result
 
 
+  def ping(): Bool ~ String = true ~ ""
+
   def close(): Unit =
     conn.close()
 end
+

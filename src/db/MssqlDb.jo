@@ -15,9 +15,16 @@
   ! auto-commit — call commit() after a logical unit of work. script() commits.
 //]
 
-namespace admin
+namespace admin.db
 
-class MssqlAdapter(conn: py.Dynamic, schema: String)
+import admin.DataSource
+
+class MssqlAdapter(ds: DataSource)
+  private val schema = if ds.schema != "" then ds.schema else "dbo"
+  private val conn   =
+    val port = if ds.port != 0 then ds.port else 1433
+    py.module("pymssql").connect(server=ds.host, user=ds.user, password=ds.password,
+                                 database=ds.database, port=port)
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -89,6 +96,11 @@ class MssqlAdapter(conn: py.Dynamic, schema: String)
         pk       = row[3].asBool)
     result
 
+  def ping(): Bool ~ String =
+    match query("SELECT 1", py.list())
+    case Ok(_)    => true ~ ""
+    case Err(msg) => false ~ msg
+
   def close(): Unit =
     conn.close()
 
@@ -98,3 +110,4 @@ class MssqlAdapter(conn: py.Dynamic, schema: String)
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")
 end
+

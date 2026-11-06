@@ -19,9 +19,18 @@
   ! tableColumns() use UPPER() in WHERE clauses so comparisons are case-safe.
 //]
 
-namespace admin
+namespace admin.db
 
-class SnowflakeAdapter(conn: py.Dynamic, database: String, schema: String)
+import admin.DataSource
+
+class SnowflakeAdapter(ds: DataSource)
+  private val database = ds.database
+  private val schema   = ds.schema
+  private val conn     =
+    py.module("snowflake.connector").connect(user=ds.user, password=ds.password, account=ds.host,
+                                             database=ds.database, schema=ds.schema,
+                                             warehouse=ds.warehouse)
+
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -80,6 +89,11 @@ class SnowflakeAdapter(conn: py.Dynamic, database: String, schema: String)
         pk       = false)
     result
 
+  def ping(): Bool ~ String =
+    match query("SELECT 1", py.list())
+    case Ok(_)    => true ~ ""
+    case Err(msg) => false ~ msg
+
   def close(): Unit =
     conn.close()
 
@@ -89,3 +103,4 @@ class SnowflakeAdapter(conn: py.Dynamic, database: String, schema: String)
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")
 end
+

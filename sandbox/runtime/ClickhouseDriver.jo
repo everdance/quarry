@@ -20,7 +20,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class ClickhouseDriver(host: String, port: Int, user: String, password: String, database: String)
+class ClickhouseDriver(host: String, port: Int, user: String, password: String, database: String, timeoutSecs: Int)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -87,10 +87,12 @@ class ClickhouseDriver(host: String, port: Int, user: String, password: String, 
   // ── private ─────────────────────────────────────────────────────────────────
 
   private def openClient(): py.Dynamic =
-    val ch = py.module("clickhouse_connect")
-    val p  = if port != 0 then port else 8123
+    val ch       = py.module("clickhouse_connect")
+    val p        = if port != 0 then port else 8123
+    val settings = py.dict()
+    if timeoutSecs > 0 then settings.set("max_execution_time", timeoutSecs)
     match py.try(ch.get_client(host=host, port=p, username=user, password=password,
-                                database=database))
+                                database=database, settings=settings))
     case Err(e) => abort("ClickhouseDriver: cannot connect: " + e.message)
     case Ok(c)  => c
 

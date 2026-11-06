@@ -8,9 +8,21 @@
   ! script()      — splits on ";", executes each statement, then commits
 //]
 
-namespace admin
+namespace admin.db
 
-class PostgresAdapter(conn: py.Dynamic, schema: String)
+import admin.DataSource
+
+class PostgresAdapter(ds: DataSource)
+  private val port   = if ds.port != 0 then ds.port else 5432
+  private val schema = if ds.schema != "" then ds.schema else "public"
+  private val conn   =
+    val c = py.module("psycopg2").connect(host=ds.host, user=ds.user, password=ds.password,
+                                          dbname=ds.database, port=port)
+    val cur = c.cursor()
+    cur.execute("SET search_path TO " + schema)
+    c.commit()
+    c
+
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -79,6 +91,11 @@ class PostgresAdapter(conn: py.Dynamic, schema: String)
         pk       = row[3].asBool)
     result
 
+  def ping(): Bool ~ String =
+    match query("SELECT 1", py.list())
+    case Ok(_)    => true ~ ""
+    case Err(msg) => false ~ msg
+
   def close(): Unit =
     conn.close()
 
@@ -88,3 +105,4 @@ class PostgresAdapter(conn: py.Dynamic, schema: String)
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")
 end
+

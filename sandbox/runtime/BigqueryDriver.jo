@@ -21,7 +21,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class BigqueryDriver(project: String, dataset: String)
+class BigqueryDriver(project: String, dataset: String, timeoutSecs: Int)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -47,7 +47,11 @@ class BigqueryDriver(project: String, dataset: String)
   def executeSql(sql: String, isDml: Bool): SqlResult =
     val bq        = py.module("google.cloud.bigquery")
     val client    = openClient()
-    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
+    val jobConfig =
+      if timeoutSecs > 0 then
+        bq.QueryJobConfig(default_dataset=project + "." + dataset, timeout_ms=timeoutSecs * 1000)
+      else
+        bq.QueryJobConfig(default_dataset=project + "." + dataset)
     val iter      = client.query(sql, job_config=jobConfig).result()
 
     if isDml then

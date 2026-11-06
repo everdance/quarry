@@ -15,9 +15,17 @@
   ! auto-commit — call commit() after a logical unit of work. script() commits.
 //]
 
-namespace admin
+namespace admin.db
 
-class RedshiftAdapter(conn: py.Dynamic, schema: String)
+import admin.DataSource
+
+class RedshiftAdapter(ds: DataSource)
+  private val schema = if ds.schema != "" then ds.schema else "public"
+  private val conn   =
+    val port = if ds.port != 0 then ds.port else 5439
+    py.module("redshift_connector").connect(host=ds.host, database=ds.database, user=ds.user,
+                                           password=ds.password, port=port)
+
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -89,6 +97,11 @@ class RedshiftAdapter(conn: py.Dynamic, schema: String)
         pk       = row[3].asBool)
     result
 
+  def ping(): Bool ~ String =
+    match query("SELECT 1", py.list())
+    case Ok(_)    => true ~ ""
+    case Err(msg) => false ~ msg
+
   def close(): Unit =
     conn.close()
 
@@ -98,3 +111,4 @@ class RedshiftAdapter(conn: py.Dynamic, schema: String)
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")
 end
+

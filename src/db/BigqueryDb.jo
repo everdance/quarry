@@ -24,9 +24,15 @@
   ! dataset.
 //]
 
-namespace admin
+namespace admin.db
 
-class BigqueryAdapter(client: py.Dynamic, project: String, dataset: String)
+import admin.DataSource
+
+class BigqueryAdapter(ds: DataSource)
+  private val project = ds.host
+  private val dataset = ds.schema
+  private val client  = py.module("google.cloud.bigquery").Client(project=project)
+
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -92,6 +98,14 @@ class BigqueryAdapter(client: py.Dynamic, project: String, dataset: String)
           pk       = false)
       result
 
+  def ping(): Bool ~ String =
+    val bq        = py.module("google.cloud.bigquery")
+    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
+    match py.try(client.query("SELECT 1", job_config=jobConfig).result())
+    case Ok(_)  => true ~ ""
+    case Err(e) => false ~ e.message
+
   def close(): Unit =
     val _ = py.try(client.close())
 end
+

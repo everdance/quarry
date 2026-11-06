@@ -18,7 +18,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class MySqlDriver(host: String, port: Int, user: String, password: String, database: String)
+class MySqlDriver(host: String, port: Int, user: String, password: String, database: String, timeoutSecs: Int)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -65,6 +65,10 @@ class MySqlDriver(host: String, port: Int, user: String, password: String, datab
     val p     = if port != 0 then port else 3306
     match py.try(mysql.connect(host=host, user=user, password=password, database=database, port=p))
     case Err(e)   => abort("MySqlDriver: cannot connect: " + e.message)
-    case Ok(conn) => conn
+    case Ok(conn) =>
+      if timeoutSecs > 0 then
+        val cur = conn.cursor()
+        cur.execute("SET SESSION MAX_EXECUTION_TIME = " + (timeoutSecs * 1000).toString)
+      conn
 
 end

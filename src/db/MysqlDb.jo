@@ -1,23 +1,24 @@
-//[ DatabricksDb.jo
+//[ MysqlDb.jo
   !
-  ! Databricks SQL Warehouse implementation of DbAdapter via databricks-sql-connector.
+  ! MySQL implementation of DbAdapter via mysql-connector-python.
   !
-  ! DSN format:   databricks://token@server_hostname/sql/1.0/warehouses/warehouse_id
-  !               The token is the Databricks personal access token (encoded as the
-  !               username component). The path is the SQL Warehouse HTTP path.
-  ! Schema field: catalog.schema or just schema (e.g. "main.default" or "default").
-  !               If schema contains a dot, the first segment is treated as the catalog.
-  !
-  ! Placeholder style: databricks-sql-connector uses %s (DB-API 2.0 pyformat).
-  ! translatePlaceholders() converts ? → %s.
-  !
-  ! Transaction model: Databricks SQL supports transactions for Delta tables.
-  ! exec() does not auto-commit — call commit() when ready. script() commits.
+  ! Placeholder translation: ? in caller SQL → %s for mysql-connector-python.
+  ! tables()       — queries information_schema for the target database
+  ! tableColumns() — queries information_schema.columns
+  ! script()       — splits on ";", executes each statement, then commits
 //]
 
-namespace admin
+namespace admin.db
 
-class DatabricksAdapter(conn: py.Dynamic, schema: String)
+import admin.DataSource
+
+class MysqlAdapter(ds: DataSource)
+  private val database = ds.database
+  private val conn     =
+    val port = if ds.port != 0 then ds.port else 3306
+    py.module("mysql.connector").connect(host=ds.host, user=ds.user, password=ds.password,
+                                        database=ds.database, port=port)
+
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -45,47 +46,52 @@ class DatabricksAdapter(conn: py.Dynamic, schema: String)
     conn.commit()
 
   def tables(): List[String] =
-    val parts    = schema.split("\\.")
-    val dbSchema = if py.len(py.dynamic(parts)) > 1 then parts[1] else parts[0]
     val cur = conn.cursor()
     cur.execute("""
       SELECT table_name
       FROM information_schema.tables
       WHERE table_schema = %s
         AND table_type = 'BASE TABLE'
-        AND table_name NOT LIKE '\\_sa\\_%'
+        AND table_name NOT LIKE '\_sa\_%'
       ORDER BY table_name
-    """, py.list(dbSchema))
+    """, py.list(database))
     var result: List[String] = []
     for row in py.iter(cur.fetchall()) do
       result = result + row[0].asString
     result
 
   def tableColumns(name: String): List[Column] =
-    val parts    = schema.split("\\.")
-    val dbSchema = if parts.size > 1 then parts[1] else parts[0]
     val cur = conn.cursor()
     cur.execute("""
-      SELECT column_name, full_data_type, is_nullable
+      SELECT column_name,
+             column_type,
+             is_nullable,
+             column_key
       FROM information_schema.columns
       WHERE table_schema = %s AND table_name = %s
       ORDER BY ordinal_position
-    """, py.list(dbSchema, name))
+    """, py.list(database, name))
     var result: List[Column] = []
     for row in py.iter(cur.fetchall()) do
       result = result + new Column(
         name     = row[0].asString,
         colType  = row[1].asString,
         nullable = row[2].asString == "YES",
-        pk       = false)
+        pk       = row[3].asString == "PRI")
     result
+
+  def ping(): Bool ~ String =
+    match query("SELECT 1", py.list())
+    case Ok(_)    => true ~ ""
+    case Err(msg) => false ~ msg
 
   def close(): Unit =
     conn.close()
 
   // ── private ─────────────────────────────────────────────────────────────────
 
-  //[ Translate ? placeholders to %s for databricks-sql-connector. //]
+  //[ Translate ? placeholders to %s for mysql-connector-python. //]
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")
 end
+
