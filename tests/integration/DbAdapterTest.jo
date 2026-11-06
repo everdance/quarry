@@ -30,6 +30,7 @@ import jtest.test
 import jtest.check
 import jtest.checkEquals
 import admin.*
+import admin.db.*
 import harpe.ffi.os
 
 def dbAdapterSuite(): Unit receives thisSuite =
@@ -847,74 +848,76 @@ private def databricksSuite(): Unit receives thisSuite =
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
-private def openTempSqlite(): SqliteAdapter ~ String =
-  val ret: py.Dynamic    = py.module("tempfile").mkstemp()
+private def openTempSqlite(): DbAdapter ~ String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp()
   val path = ret[1].asString
-  val conn    = DB.openSqlite("sqlite:///" + path)
-  val adapter = new SqliteAdapter(conn)
+  val ds = new DataSource(id="test", name="test", kind="sqlite", dsn="sqlite:///" + path,
+    host="", port=0, user="", password="", database="",
+    schema="", warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  val adapter = new SqliteAdapter(ds)
   adapter ~ path
 
 private def openPg(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="postgres", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema=schema, warehouse="", httpPath="")
-  match DB.open(ds)
+    schema=schema, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.openRaw(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openMysql(host: String, port: Int, user: String, password: String, database: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="mysql", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema="", warehouse="", httpPath="")
-  match DB.open(ds)
+    schema="", warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.openRaw(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openBigquery(project: String, dataset: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="bigquery", dsn="",
     host=project, port=0, user="", password="", database="",
-    schema=dataset, warehouse="", httpPath="")
-  match DB.open(ds)
+    schema=dataset, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.openRaw(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openSnowflake(account: String, user: String, password: String, database: String, warehouse: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="snowflake", dsn="",
     host=account, port=0, user=user, password=password, database=database,
-    schema=schema, warehouse=warehouse, httpPath="")
-  match DB.open(ds)
+    schema=schema, warehouse=warehouse, httpPath="", poolSize=0, queryTimeout=0)
+  match DB.openRaw(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openRedshift(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="redshift", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema=schema, warehouse="", httpPath="")
-  match DB.open(ds)
+    schema=schema, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.openRaw(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openMssql(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="mssql", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema=schema, warehouse="", httpPath="")
-  match DB.open(ds)
+    schema=schema, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.openRaw(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openClickhouse(host: String, port: Int, user: String, password: String, database: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="clickhouse", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema="", warehouse="", httpPath="")
-  match DB.open(ds)
+    schema="", warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.openRaw(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openDatabricks(host: String, httpPath: String, token: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="databricks", dsn="",
     host=host, port=0, user="", password=token, database="",
-    schema=schema, warehouse="", httpPath=httpPath)
-  match DB.open(ds)
+    schema=schema, warehouse="", httpPath=httpPath, poolSize=0, queryTimeout=0)
+  match DB.openRaw(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 

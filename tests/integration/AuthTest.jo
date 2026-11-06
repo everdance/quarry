@@ -12,6 +12,7 @@ import jtest.test
 import jtest.check
 import jtest.checkEquals
 import admin.*
+import admin.db.DB
 
 def authSuite(): Unit receives thisSuite =
   suite: "Bootstrap + Auth", () =>
