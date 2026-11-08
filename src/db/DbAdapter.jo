@@ -40,20 +40,15 @@ interface DbAdapter
   //[ Execute a parameterized INSERT / UPDATE / DELETE. Use ? placeholders.
     ! Does NOT auto-commit — call commit() when ready.
   //]
-  def exec(sql: String, params: py.List): Int
-
-  //[ Execute a multi-statement DDL / seed script. Auto-commits.
-    ! Use ? placeholders; driver substitutes CURRENT_TIMESTAMP for now() expressions.
-  //]
-  def script(ddl: String): Unit
+  def exec(sql: String, params: py.List): Result[Int, String]
 
   //[ List all non-app user tables. Excludes _sa_* and any driver system tables. //]
-  def tables(): List[String]
+  def tables(): Result[List[String], String]
 
   //[ Return structured column info for the named table.
     ! Returns an empty list if the table is not found.
   //]
-  def tableColumns(name: String): List[Column]
+  def tableColumns(name: String): Result[List[Column], String]
 
   //[ Test liveness of this connection. Returns true ~ "" if the connection
     ! is healthy, or false ~ errorMessage if it has gone stale.
@@ -92,10 +87,9 @@ end
 private class PooledAdapter(inner: DbAdapter, pool: ConnPool)
   view DbAdapter
   def query(sql: String, params: py.List): Result[QueryResult, String] = inner.query(sql, params)
-  def exec(sql: String, params: py.List): Int                           = inner.exec(sql, params)
-  def script(ddl: String): Unit                                         = inner.script(ddl)
-  def tables(): List[String]                                            = inner.tables()
-  def tableColumns(name: String): List[Column]                          = inner.tableColumns(name)
+  def exec(sql: String, params: py.List): Result[Int, String]           = inner.exec(sql, params)
+  def tables(): Result[List[String], String]                            = inner.tables()
+  def tableColumns(name: String): Result[List[Column], String]          = inner.tableColumns(name)
   def ping(): Bool ~ String                                             = inner.ping()
   def close(): Unit                                                     = pool.release(inner)
 end
@@ -124,7 +118,7 @@ class ConnPool(ds: DataSource)
     lock.release()
 
     val db = match candidate
-      case None => DB.openRaw(ds) rescue Err(msg) =>
+      case None => DB.connect(ds) rescue Err(msg) =>
           sem.release()
           return Err(msg)
       case Some(conn) =>
@@ -133,7 +127,7 @@ class ConnPool(ds: DataSource)
         if alive then conn
         else
           conn.close()
-          DB.openRaw(ds) rescue Err(msg) =>
+          DB.connect(ds) rescue Err(msg) =>
             sem.release()
             return Err(msg)
 
@@ -163,7 +157,16 @@ class DbPool()
     if (ds.kind == "snowflake" || ds.kind == "databricks") && ds.poolSize > 0 then
       pool(ds).acquire()
     else
-      DB.openRaw(ds)
+      DB.connect(ds)
+
+  //[ Ping a datasource to test liveness. Opens a connection and calls ping() on it. //]
+  def ping(ds: DataSource): Bool ~ String =
+    match open(ds)
+    case Err(msg) => false ~ msg
+    case Ok(conn) =>
+      val result = conn.ping()
+      conn.close()
+      result
 
   private def pool(ds: DataSource): ConnPool =
     poolLock.acquire()
@@ -187,7 +190,7 @@ section DB
       case Ok(conn) => conn
 
   //[ Open a raw (unpooled) connection. Each adapter constructs its own connection. //]
-  def openRaw(ds: DataSource): Result[DbAdapter, String] =
+  def connect(ds: DataSource): Result[DbAdapter, String] =
     match ds.kind
     case "sqlite" =>
       match py.try(new SqliteAdapter(ds))
@@ -226,15 +229,6 @@ section DB
       case Err(e) => Err("Cannot connect to Databricks: " + e.message)
       case Ok(a)  => Ok(a)
     case _ => Err("Unsupported datasource kind '" + ds.kind + "' for datasource '" + ds.id + "'")
-
-  //[ Ping a datasource to test liveness. Opens a connection and calls ping() on it. //]
-  def ping(ds: DataSource): Bool ~ String =
-    match openRaw(ds)
-    case Err(msg) => false ~ msg
-    case Ok(conn) =>
-      val result = conn.ping()
-      conn.close()
-      result
 
   //[ Validate a direct SELECT query before execution.
     !

@@ -39,36 +39,32 @@ class MssqlAdapter(ds: DataSource)
         cols = cols + colDesc[0].asString
       Ok(new QueryResult(cols, rows.cast[py.List]))
 
-  def exec(sql: String, params: py.List): Int =
+  def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
-    cur.execute(translatePlaceholders(sql), params)
-    cur.rowcount.asInt
+    match py.try(cur.execute(translatePlaceholders(sql), params))
+    case Err(e) => Err(e.message)
+    case Ok(_)  => Ok(cur.rowcount.asInt)
 
-  def script(ddl: String): Unit =
+  def tables(): Result[List[String], String] =
     val cur = conn.cursor()
-    for rawStmt in ddl.split(";") do
-      val stmt = rawStmt.trim
-      if stmt != "" then cur.execute(stmt)
-    conn.commit()
-
-  def tables(): List[String] =
-    val cur = conn.cursor()
-    cur.execute("""
+    match py.try(cur.execute("""
       SELECT TABLE_NAME
       FROM INFORMATION_SCHEMA.TABLES
       WHERE TABLE_SCHEMA = %s
         AND TABLE_TYPE = 'BASE TABLE'
         AND TABLE_NAME NOT LIKE '\_sa\_%'
       ORDER BY TABLE_NAME
-    """, py.list(schema))
-    var result: List[String] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + row[0].asString
-    result
+    """, py.list(schema)))
+    case Err(e) => Err(e.message)
+    case Ok(_)  =>
+      var result: List[String] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + row[0].asString
+      Ok(result)
 
-  def tableColumns(name: String): List[Column] =
+  def tableColumns(name: String): Result[List[Column], String] =
     val cur = conn.cursor()
-    cur.execute("""
+    match py.try(cur.execute("""
       SELECT c.COLUMN_NAME,
              c.DATA_TYPE,
              c.IS_NULLABLE,
@@ -86,15 +82,17 @@ class MssqlAdapter(ds: DataSource)
       ) pk ON c.COLUMN_NAME = pk.COLUMN_NAME
       WHERE c.TABLE_SCHEMA = %s AND c.TABLE_NAME = %s
       ORDER BY c.ORDINAL_POSITION
-    """, py.list(schema, name, schema, name))
-    var result: List[Column] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + new Column(
-        name     = row[0].asString,
-        colType  = row[1].asString,
-        nullable = row[2].asString == "YES",
-        pk       = row[3].asBool)
-    result
+    """, py.list(schema, name, schema, name)))
+    case Err(e) => Err(e.message)
+    case Ok(_)  =>
+      var result: List[Column] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + new Column(
+          name     = row[0].asString,
+          colType  = row[1].asString,
+          nullable = row[2].asString == "YES",
+          pk       = row[3].asBool)
+      Ok(result)
 
   def ping(): Bool ~ String =
     match query("SELECT 1", py.list())

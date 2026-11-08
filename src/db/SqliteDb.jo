@@ -30,36 +30,39 @@ class SqliteAdapter(ds: DataSource)
         cols = cols + colDesc[0].asString
       Ok(new QueryResult(cols, rows))
 
-  def exec(sql: String, params: py.List): Int =
-    val cur = conn.execute(sql, params)
-    val count = cur.rowcount
-    conn.commit()
-    count
+  def exec(sql: String, params: py.List): Result[Int, String] =
+    match py.try(conn.execute(sql, params))
+    case Err(e)  => Err(e.message)
+    case Ok(cur) =>
+      val count = cur.rowcount
+      conn.commit()
+      Ok(count)
 
-  def script(ddl: String): Unit =
-    val _ = conn.executescript(ddl)
+  def tables(): Result[List[String], String] =
+    match py.try(conn.execute(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name", py.list()))
+    case Err(e)  => Err(e.message)
+    case Ok(cur) =>
+      var result: List[String] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + row[0].asString
+      Ok(result)
 
-  def tables(): List[String] =
-    val cur = conn.execute(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name", py.list())
-    var result: List[String] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + row[0].asString
-    result
-
-  def tableColumns(name: String): List[Column] =
+  def tableColumns(name: String): Result[List[Column], String] =
     // PRAGMA does not support parameterised queries; quote the identifier manually.
     val quoted = "\"" + name.replace("\"", "\"\"") + "\""
-    val cur    = conn.execute("PRAGMA table_info(" + quoted + ")", py.list())
-    // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
-    var result: List[Column] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + new Column(
-        name     = row[1].asString,
-        colType  = row[2].asString,
-        nullable = row[3].asInt == 0,
-        pk       = row[5].asInt > 0)
-    result
+    match py.try(conn.execute("PRAGMA table_info(" + quoted + ")", py.list()))
+    case Err(e)  => Err(e.message)
+    case Ok(cur) =>
+      // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
+      var result: List[Column] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + new Column(
+          name     = row[1].asString,
+          colType  = row[2].asString,
+          nullable = row[3].asInt == 0,
+          pk       = row[5].asInt > 0)
+      Ok(result)
 
 
   def ping(): Bool ~ String = true ~ ""

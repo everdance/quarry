@@ -31,6 +31,8 @@ import admin.DataSource
 class BigqueryAdapter(ds: DataSource)
   private val project = ds.host
   private val dataset = ds.schema
+  private val bq      = py.module("google.cloud.bigquery")
+  private val jobCfg  = bq.QueryJobConfig(default_dataset=project + "." + dataset)
   private val client  = py.module("google.cloud.bigquery").Client(project=project)
 
   view DbAdapter
@@ -38,9 +40,8 @@ class BigqueryAdapter(ds: DataSource)
   def query(sql: String, params: py.List): Result[QueryResult, String] =
     if py.len(params) > 0 then
       return Err("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
-    val bq        = py.module("google.cloud.bigquery")
-    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
-    match py.try(client.query(sql, job_config=jobConfig).result())
+
+    match py.try(client.query(sql, job_config=jobCfg).result())
     case Err(e) => Err(e.message)
     case Ok(iter) =>
       var cols: List[String] = []
@@ -51,43 +52,38 @@ class BigqueryAdapter(ds: DataSource)
         pyRows.append(row)
       Ok(new QueryResult(cols, pyRows))
 
-  def exec(sql: String, params: py.List): Int =
+  def exec(sql: String, params: py.List): Result[Int, String] =
     if py.len(params) > 0 then
-      abort("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
-    val bq        = py.module("google.cloud.bigquery")
-    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
-    val result    = client.query(sql, job_config=jobConfig).result()
-    match py.try(result.num_dml_affected_rows.asInt)
-    case Ok(n)  => n
-    case Err(_) => 0
+      return Err("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
 
-  def script(ddl: String): Unit =
-    val bq        = py.module("google.cloud.bigquery")
-    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
-    for rawStmt in ddl.split(";") do
-      val stmt = rawStmt.trim
-      if stmt != "" then
-        val _ = client.query(stmt, job_config=jobConfig).result()
+    match py.try(client.query(sql, job_config=jobCfg).result())
+    case Err(e)    => Err(e.message)
+    case Ok(result) =>
+      match py.try(result.num_dml_affected_rows.asInt)
+      case Ok(n)  => Ok(n)
+      case Err(_) => Ok(0)
 
-  def tables(): List[String] =
-    val sql  = "SELECT table_name FROM `" + project + "." + dataset +
-               ".INFORMATION_SCHEMA.TABLES` WHERE table_type = 'BASE TABLE' ORDER BY table_name"
-    val iter = client.query(sql).result()
-    var result: List[String] = []
-    for row in py.iter(iter) do
-      val name = row[0].asString
-      if !name.startsWith("_sa_") then
-        result = result + name
-    result
+  def tables(): Result[List[String], String] =
+    val sql = "SELECT table_name FROM `" + project + "." + dataset +
+              ".INFORMATION_SCHEMA.TABLES` WHERE table_type = 'BASE TABLE' ORDER BY table_name"
+    match py.try(client.query(sql).result())
+    case Err(e)    => Err(e.message)
+    case Ok(iter)  =>
+      var result: List[String] = []
+      for row in py.iter(iter) do
+        val name = row[0].asString
+        if !name.startsWith("_sa_") then
+          result = result + name
+      Ok(result)
 
   //[ Uses client.get_table() for column metadata. BigQuery does not enforce
     ! primary keys on most tables, so pk is always false.
     ! REPEATED fields are surfaced with nullable=true (they are array-typed).
   //]
-  def tableColumns(name: String): List[Column] =
+  def tableColumns(name: String): Result[List[Column], String] =
     val tableRef = project + "." + dataset + "." + name
     match py.try(client.get_table(tableRef))
-    case Err(_) => []
+    case Err(e)  => Err(e.message)
     case Ok(tbl) =>
       var result: List[Column] = []
       for field in py.iter(tbl.schema) do
@@ -96,12 +92,10 @@ class BigqueryAdapter(ds: DataSource)
           colType  = field.field_type.asString,
           nullable = field.mode.asString != "REQUIRED",
           pk       = false)
-      result
+      Ok(result)
 
   def ping(): Bool ~ String =
-    val bq        = py.module("google.cloud.bigquery")
-    val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
-    match py.try(client.query("SELECT 1", job_config=jobConfig).result())
+    match py.try(client.query("SELECT 1", job_config=jobCfg).result())
     case Ok(_)  => true ~ ""
     case Err(e) => false ~ e.message
 
