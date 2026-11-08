@@ -18,12 +18,12 @@
     // ── UI layout ─────────────────────────────────────────────────────────────
     sidebarCollapsed: false,
     adminOpen: false,
+    auditOpen: false,
 
     // ── Table explorer ────────────────────────────────────────────────────────
     tableList: [],
     dsErrors: [],
-    tablesOpen: {},   // { [tableName]: bool }
-    dsOpen: {},       // { [dsId]: bool }
+    tableListLoading: true,
     dsStatusCache: {}, // { [dsId]: bool }
 
     // ── Chat ──────────────────────────────────────────────────────────────────
@@ -468,7 +468,7 @@
   }
 
   function selectMessage(index) {
-    if (index === store.activeMessageIndex) return;
+    if (index === store.activeMessageIndex && store.dataPane.visible) return;
     var msg = store.messages[index];
     if (!msg || !msg.result) return;
     store.activeMessageIndex = index;
@@ -540,6 +540,7 @@
   ];
 
   function loadTableList() {
+    store.tableListLoading = true;
     fetch(apiUrl('/api/tables'))
       .then(function (r) { return r.json(); })
       .then(function (data) {
@@ -550,8 +551,9 @@
         });
         store.tableList = data.tables || [];
         store.dsErrors = errors;
+        store.tableListLoading = false;
       })
-      .catch(function () {});
+      .catch(function () { store.tableListLoading = false; });
   }
 
   var dsHeartbeatInterval = null;
@@ -584,6 +586,19 @@
   }
 
   // ── Admin ─────────────────────────────────────────────────────────────────────
+
+  function loadAuditLog(params) {
+    var qs = [];
+    if (params.userId) qs.push('user_id=' + encodeURIComponent(params.userId));
+    if (params.sessionId) qs.push('session_id=' + encodeURIComponent(params.sessionId));
+    if (params.success !== '') qs.push('success=' + encodeURIComponent(params.success));
+    if (params.limit) qs.push('limit=' + encodeURIComponent(params.limit));
+    var path = '/admin/audit' + (qs.length ? '?' + qs.join('&') : '');
+    return fetch(apiUrl(path))
+      .then(function (r) { return r.json(); })
+      .then(function (data) { return data.entries || []; })
+      .catch(function () { return []; });
+  }
 
   function loadAdminUsers() {
     return fetch(apiUrl('/admin/users'))
@@ -647,6 +662,7 @@
     stopDsHeartbeat: stopDsHeartbeat,
     insertTemplate: insertTemplate,
     loadAdminUsers: loadAdminUsers,
+    loadAuditLog: loadAuditLog,
     setUserCanWrite: setUserCanWrite,
     addUser: addUser,
     deleteAdminUser: deleteAdminUser,

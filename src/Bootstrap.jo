@@ -12,6 +12,8 @@
 
 namespace admin
 
+import admin.db.SqliteConn
+
 section Bootstrap
 
   //[ Bootstrap schema and seed admin into the given admin DB connection. //]

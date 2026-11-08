@@ -51,9 +51,9 @@ interface SqlCap
   //]
   def query(sql: String): SqlResult
 
-  //[ Execute an INSERT or UPDATE. Only these DML types are permitted.
+  //[ Execute an INSERT, UPDATE, or DELETE. Only these DML types are permitted.
     !
-    ! Returns SqlErr if the statement type is not INSERT/UPDATE, or any
+    ! Returns SqlErr if the statement type is not INSERT/UPDATE/DELETE, or any
     ! referenced table is not in the user's write-allowed set.
   //]
   def mutate(sql: String): SqlResult

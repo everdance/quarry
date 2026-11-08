@@ -12,7 +12,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class PostgresDriver(host: String, port: Int, user: String, password: String, database: String, schema: String)
+class PostgresDriver(host: String, port: Int, user: String, password: String, database: String, schema: String, timeoutSecs: Int)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -101,7 +101,7 @@ class PostgresDriver(host: String, port: Int, user: String, password: String, da
                                               dbname=database, port=p)
     val cur  = conn.cursor()
     cur.execute("SET search_path TO " + schema)
-    conn.commit()
+    if timeoutSecs > 0 then cur.execute("SET statement_timeout = " + (timeoutSecs * 1000).toString)
     conn
 
   private def translateSql(sql: String): String =

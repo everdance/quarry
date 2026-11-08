@@ -17,9 +17,16 @@
   ! does not expose DML row counts reliably for all statement types).
 //]
 
-namespace admin
+namespace admin.db
 
-class ClickhouseAdapter(client: py.Dynamic, database: String)
+import admin.DataSource
+
+class ClickhouseAdapter(ds: DataSource)
+  private val database = ds.database
+  private val client   =
+    val port = if ds.port != 0 then ds.port else 8123
+    py.module("clickhouse_connect").get_client(host=ds.host, port=port, username=ds.user,
+                                               password=ds.password, database=ds.database)
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -36,49 +43,54 @@ class ClickhouseAdapter(client: py.Dynamic, database: String)
         pyRows.append(row)
       Ok(new QueryResult(cols, pyRows))
 
-  def exec(sql: String, params: py.List): Int =
+  def exec(sql: String, params: py.List): Result[Int, String] =
     if py.len(params) > 0 then
-      abort("ClickhouseAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
-    val _ = client.command(sql)
-    0
+      return Err("ClickhouseAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
+    match py.try(client.command(sql))
+    case Err(e) => Err(e.message)
+    case Ok(_)  => Ok(0)
 
-  def script(ddl: String): Unit =
-    for rawStmt in ddl.split(";") do
-      val stmt = rawStmt.trim
-      if stmt != "" then
-        val _ = client.command(stmt)
-
-  def tables(): List[String] =
-    val sql  = "SELECT name FROM system.tables WHERE database = '" +
-               database.replace("'", "\\'") + "' AND engine NOT LIKE 'System%'" +
-               " AND name NOT LIKE '\\_sa\\_%' ORDER BY name"
-    val res  = client.query(sql)
-    var result: List[String] = []
-    for row in py.iter(res.result_rows) do
-      result = result + row[0].asString
-    result
+  def tables(): Result[List[String], String] =
+    val sql = "SELECT name FROM system.tables WHERE database = '" +
+              database.replace("'", "\\'") + "' AND engine NOT LIKE 'System%'" +
+              " AND name NOT LIKE '\\_sa\\_%' ORDER BY name"
+    match py.try(client.query(sql))
+    case Err(e)   => Err(e.message)
+    case Ok(res)  =>
+      var result: List[String] = []
+      for row in py.iter(res.result_rows) do
+        result = result + row[0].asString
+      Ok(result)
 
   //[ Uses system.columns for metadata. ClickHouse PKs are part of the
     ! ORDER BY ENGINE clause, not constraints; is_in_primary_key reflects
     ! columns declared in the table's primary key tuple.
     ! Nullable columns have type wrapped as Nullable(T).
   //]
-  def tableColumns(name: String): List[Column] =
+  def tableColumns(name: String): Result[List[Column], String] =
     val sql = "SELECT name, type, is_in_primary_key FROM system.columns" +
               " WHERE database = '" + database.replace("'", "\\'") + "'" +
               " AND table = '" + name.replace("'", "\\'") + "'" +
               " ORDER BY position"
-    val res = client.query(sql)
-    var result: List[Column] = []
-    for row in py.iter(res.result_rows) do
-      val colType = row[1].asString
-      result = result + new Column(
-        name     = row[0].asString,
-        colType  = colType,
-        nullable = colType.startsWith("Nullable("),
-        pk       = row[2].asInt != 0)
-    result
+    match py.try(client.query(sql))
+    case Err(e)  => Err(e.message)
+    case Ok(res) =>
+      var result: List[Column] = []
+      for row in py.iter(res.result_rows) do
+        val colType = row[1].asString
+        result = result + new Column(
+          name     = row[0].asString,
+          colType  = colType,
+          nullable = colType.startsWith("Nullable("),
+          pk       = row[2].asInt != 0)
+      Ok(result)
+
+  def ping(): Bool ~ String =
+    match py.try(client.query("SELECT 1"))
+    case Ok(_)  => true ~ ""
+    case Err(e) => false ~ e.message
 
   def close(): Unit =
     val _ = py.try(client.close())
 end
+

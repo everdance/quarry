@@ -1,0 +1,73 @@
+//[ SqliteAdapter.jo
+  !
+  ! SQLite implementation of DbAdapter. Holds a single open sqlite3 connection.
+  !
+  ! Placeholder style: ? (native sqlite3)
+  ! tables()      — excludes _sa_* via sqlite_master filter
+  ! tableSchema() — returns raw CREATE TABLE DDL from sqlite_master
+  ! script()      — uses executescript() which auto-commits
+//]
+
+namespace admin.db
+
+import admin.DataSource
+
+class SqliteAdapter(ds: DataSource)
+  private val conn: SqliteConn =
+    val path = ds.dsn.split("///")[1]
+    py.module("sqlite3").connect(path, autocommit=true).cast[SqliteConn]
+
+  view DbAdapter
+
+  def query(sql: String, params: py.List): Result[QueryResult, String] =
+    match py.try(conn.execute(sql, params))
+    case Err(e) => Err(e.message)
+    case Ok(cur) =>
+      val desc = cur.description
+      var rows = cur.fetchall()
+      var cols: List[String] = []
+      for colDesc in py.iter(desc) do
+        cols = cols + colDesc[0].asString
+      Ok(new QueryResult(cols, rows))
+
+  def exec(sql: String, params: py.List): Result[Int, String] =
+    match py.try(conn.execute(sql, params))
+    case Err(e)  => Err(e.message)
+    case Ok(cur) =>
+      val count = cur.rowcount
+      conn.commit()
+      Ok(count)
+
+  def tables(): Result[List[String], String] =
+    match py.try(conn.execute(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name", py.list()))
+    case Err(e)  => Err(e.message)
+    case Ok(cur) =>
+      var result: List[String] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + row[0].asString
+      Ok(result)
+
+  def tableColumns(name: String): Result[List[Column], String] =
+    // PRAGMA does not support parameterised queries; quote the identifier manually.
+    val quoted = "\"" + name.replace("\"", "\"\"") + "\""
+    match py.try(conn.execute("PRAGMA table_info(" + quoted + ")", py.list()))
+    case Err(e)  => Err(e.message)
+    case Ok(cur) =>
+      // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
+      var result: List[Column] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + new Column(
+          name     = row[1].asString,
+          colType  = row[2].asString,
+          nullable = row[3].asInt == 0,
+          pk       = row[5].asInt > 0)
+      Ok(result)
+
+
+  def ping(): Bool ~ String = true ~ ""
+
+  def close(): Unit =
+    conn.close()
+end
+

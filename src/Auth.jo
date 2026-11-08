@@ -12,6 +12,7 @@
 namespace admin
 
 import harpe.ffi.threading
+import admin.db.DB
 
 //[ The resolved identity for one authenticated user. //]
 class UserAuth(

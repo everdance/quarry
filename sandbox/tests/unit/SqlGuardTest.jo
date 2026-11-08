@@ -80,9 +80,21 @@ def sqlGuardSuite(): Unit receives thisSuite =
           true, tables)
         check("allowed", isNone(err))
 
+      test: "DELETE on allowed table passes", () =>
+        val err = SqlGuard.check(
+          "DELETE FROM orders WHERE id = 1",
+          true, tables)
+        check("allowed", isNone(err))
+
       test: "INSERT on unknown table is blocked", () =>
         val err = SqlGuard.check(
           "INSERT INTO secrets (key, val) VALUES ('x', 'y')",
+          true, tables)
+        check("blocked", isSome(err))
+
+      test: "DELETE on unknown table is blocked", () =>
+        val err = SqlGuard.check(
+          "DELETE FROM secrets WHERE id = 1",
           true, tables)
         check("blocked", isSome(err))
 

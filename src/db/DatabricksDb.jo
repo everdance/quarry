@@ -15,9 +15,16 @@
   ! exec() does not auto-commit — call commit() when ready. script() commits.
 //]
 
-namespace admin
+namespace admin.db
 
-class DatabricksAdapter(conn: py.Dynamic, schema: String)
+import admin.DataSource
+
+class DatabricksAdapter(ds: DataSource)
+  private val schema = ds.schema
+  private val conn   =
+    py.module("databricks.sql").connect(server_hostname=ds.host, http_path=ds.httpPath,
+                                        access_token=ds.password)
+
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -32,53 +39,56 @@ class DatabricksAdapter(conn: py.Dynamic, schema: String)
         cols = cols + colDesc[0].asString
       Ok(new QueryResult(cols, rows.cast[py.List]))
 
-  def exec(sql: String, params: py.List): Int =
+  def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
-    cur.execute(translatePlaceholders(sql), params)
-    cur.rowcount.asInt
+    match py.try(cur.execute(translatePlaceholders(sql), params))
+    case Err(e) => Err(e.message)
+    case Ok(_)  => Ok(cur.rowcount.asInt)
 
-  def script(ddl: String): Unit =
-    val cur = conn.cursor()
-    for rawStmt in ddl.split(";") do
-      val stmt = rawStmt.trim
-      if stmt != "" then cur.execute(stmt)
-    conn.commit()
-
-  def tables(): List[String] =
+  def tables(): Result[List[String], String] =
     val parts    = schema.split("\\.")
     val dbSchema = if py.len(py.dynamic(parts)) > 1 then parts[1] else parts[0]
     val cur = conn.cursor()
-    cur.execute("""
+    match py.try(cur.execute("""
       SELECT table_name
       FROM information_schema.tables
       WHERE table_schema = %s
         AND table_type = 'BASE TABLE'
         AND table_name NOT LIKE '\\_sa\\_%'
       ORDER BY table_name
-    """, py.list(dbSchema))
-    var result: List[String] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + row[0].asString
-    result
+    """, py.list(dbSchema)))
+    case Err(e) => Err(e.message)
+    case Ok(_)  =>
+      var result: List[String] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + row[0].asString
+      Ok(result)
 
-  def tableColumns(name: String): List[Column] =
+  def tableColumns(name: String): Result[List[Column], String] =
     val parts    = schema.split("\\.")
     val dbSchema = if parts.size > 1 then parts[1] else parts[0]
     val cur = conn.cursor()
-    cur.execute("""
+    match py.try(cur.execute("""
       SELECT column_name, full_data_type, is_nullable
       FROM information_schema.columns
       WHERE table_schema = %s AND table_name = %s
       ORDER BY ordinal_position
-    """, py.list(dbSchema, name))
-    var result: List[Column] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + new Column(
-        name     = row[0].asString,
-        colType  = row[1].asString,
-        nullable = row[2].asString == "YES",
-        pk       = false)
-    result
+    """, py.list(dbSchema, name)))
+    case Err(e) => Err(e.message)
+    case Ok(_)  =>
+      var result: List[Column] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + new Column(
+          name     = row[0].asString,
+          colType  = row[1].asString,
+          nullable = row[2].asString == "YES",
+          pk       = false)
+      Ok(result)
+
+  def ping(): Bool ~ String =
+    match query("SELECT 1", py.list())
+    case Ok(_)    => true ~ ""
+    case Err(msg) => false ~ msg
 
   def close(): Unit =
     conn.close()
@@ -89,3 +99,4 @@ class DatabricksAdapter(conn: py.Dynamic, schema: String)
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")
 end
+

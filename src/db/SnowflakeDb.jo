@@ -19,9 +19,18 @@
   ! tableColumns() use UPPER() in WHERE clauses so comparisons are case-safe.
 //]
 
-namespace admin
+namespace admin.db
 
-class SnowflakeAdapter(conn: py.Dynamic, database: String, schema: String)
+import admin.DataSource
+
+class SnowflakeAdapter(ds: DataSource)
+  private val database = ds.database
+  private val schema   = ds.schema
+  private val conn     =
+    py.module("snowflake.connector").connect(user=ds.user, password=ds.password, account=ds.host,
+                                             database=ds.database, schema=ds.schema,
+                                             warehouse=ds.warehouse)
+
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -36,49 +45,52 @@ class SnowflakeAdapter(conn: py.Dynamic, database: String, schema: String)
         cols = cols + colDesc[0].asString
       Ok(new QueryResult(cols, rows.cast[py.List]))
 
-  def exec(sql: String, params: py.List): Int =
+  def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
-    cur.execute(translatePlaceholders(sql), params)
-    cur.rowcount.asInt
+    match py.try(cur.execute(translatePlaceholders(sql), params))
+    case Err(e) => Err(e.message)
+    case Ok(_)  => Ok(cur.rowcount.asInt)
 
-  def script(ddl: String): Unit =
+  def tables(): Result[List[String], String] =
     val cur = conn.cursor()
-    for rawStmt in ddl.split(";") do
-      val stmt = rawStmt.trim
-      if stmt != "" then cur.execute(stmt)
-    conn.commit()
-
-  def tables(): List[String] =
-    val cur = conn.cursor()
-    cur.execute("""
+    match py.try(cur.execute("""
       SELECT table_name
       FROM information_schema.tables
       WHERE table_schema = %s
         AND table_type = 'BASE TABLE'
         AND table_name NOT LIKE '\\_SA\\_%'
       ORDER BY table_name
-    """, py.list(schema.toUpper()))
-    var result: List[String] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + row[0].asString
-    result
+    """, py.list(schema.toUpper())))
+    case Err(e) => Err(e.message)
+    case Ok(_)  =>
+      var result: List[String] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + row[0].asString
+      Ok(result)
 
-  def tableColumns(name: String): List[Column] =
+  def tableColumns(name: String): Result[List[Column], String] =
     val cur = conn.cursor()
-    cur.execute("""
+    match py.try(cur.execute("""
       SELECT column_name, data_type, is_nullable
       FROM information_schema.columns
       WHERE table_schema = %s AND table_name = %s
       ORDER BY ordinal_position
-    """, py.list(schema.toUpper(), name.toUpper()))
-    var result: List[Column] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + new Column(
-        name     = row[0].asString,
-        colType  = row[1].asString,
-        nullable = row[2].asString == "YES",
-        pk       = false)
-    result
+    """, py.list(schema.toUpper(), name.toUpper())))
+    case Err(e) => Err(e.message)
+    case Ok(_)  =>
+      var result: List[Column] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + new Column(
+          name     = row[0].asString,
+          colType  = row[1].asString,
+          nullable = row[2].asString == "YES",
+          pk       = false)
+      Ok(result)
+
+  def ping(): Bool ~ String =
+    match query("SELECT 1", py.list())
+    case Ok(_)    => true ~ ""
+    case Err(msg) => false ~ msg
 
   def close(): Unit =
     conn.close()
@@ -89,3 +101,4 @@ class SnowflakeAdapter(conn: py.Dynamic, database: String, schema: String)
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")
 end
+

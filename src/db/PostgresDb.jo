@@ -8,9 +8,21 @@
   ! script()      — splits on ";", executes each statement, then commits
 //]
 
-namespace admin
+namespace admin.db
 
-class PostgresAdapter(conn: py.Dynamic, schema: String)
+import admin.DataSource
+
+class PostgresAdapter(ds: DataSource)
+  private val port   = if ds.port != 0 then ds.port else 5432
+  private val schema = if ds.schema != "" then ds.schema else "public"
+  private val conn   =
+    val c = py.module("psycopg2").connect(host=ds.host, user=ds.user, password=ds.password,
+                                          dbname=ds.database, port=port)
+    val cur = c.cursor()
+    cur.execute("SET search_path TO " + schema)
+    c.commit()
+    c
+
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
@@ -25,35 +37,31 @@ class PostgresAdapter(conn: py.Dynamic, schema: String)
         cols = cols + colDesc[0].asString
       Ok(new QueryResult(cols, rows.cast[py.List]))
 
-  def exec(sql: String, params: py.List): Int =
+  def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
-    cur.execute(translatePlaceholders(sql), params)
-    cur.rowcount.asInt
+    match py.try(cur.execute(translatePlaceholders(sql), params))
+    case Err(e) => Err(e.message)
+    case Ok(_)  => Ok(cur.rowcount.asInt)
 
-  def script(ddl: String): Unit =
+  def tables(): Result[List[String], String] =
     val cur = conn.cursor()
-    for rawStmt in ddl.split(";") do
-      val stmt = rawStmt.trim
-      if stmt != "" then cur.execute(stmt)
-    conn.commit()
-
-  def tables(): List[String] =
-    val cur  = conn.cursor()
-    cur.execute("""
+    match py.try(cur.execute("""
       SELECT table_name
       FROM information_schema.tables
       WHERE table_schema = %s
         AND table_type = 'BASE TABLE'
       ORDER BY table_name
-    """, py.list(schema))
-    var result: List[String] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + row[0].asString
-    result
+    """, py.list(schema)))
+    case Err(e) => Err(e.message)
+    case Ok(_)  =>
+      var result: List[String] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + row[0].asString
+      Ok(result)
 
-  def tableColumns(name: String): List[Column] =
-    val cur  = conn.cursor()
-    cur.execute("""
+  def tableColumns(name: String): Result[List[Column], String] =
+    val cur = conn.cursor()
+    match py.try(cur.execute("""
       SELECT a.attname,
              format_type(a.atttypid, a.atttypmod),
              a.attnotnull,
@@ -69,15 +77,22 @@ class PostgresAdapter(conn: py.Dynamic, schema: String)
       WHERE c.relname = %s AND n.nspname = %s
         AND a.attnum > 0 AND NOT a.attisdropped
       ORDER BY a.attnum
-    """, py.list(name, schema))
-    var result: List[Column] = []
-    for row in py.iter(cur.fetchall()) do
-      result = result + new Column(
-        name     = row[0].asString,
-        colType  = row[1].asString,
-        nullable = !row[2].asBool,
-        pk       = row[3].asBool)
-    result
+    """, py.list(name, schema)))
+    case Err(e) => Err(e.message)
+    case Ok(_)  =>
+      var result: List[Column] = []
+      for row in py.iter(cur.fetchall()) do
+        result = result + new Column(
+          name     = row[0].asString,
+          colType  = row[1].asString,
+          nullable = !row[2].asBool,
+          pk       = row[3].asBool)
+      Ok(result)
+
+  def ping(): Bool ~ String =
+    match query("SELECT 1", py.list())
+    case Ok(_)    => true ~ ""
+    case Err(msg) => false ~ msg
 
   def close(): Unit =
     conn.close()
@@ -88,3 +103,4 @@ class PostgresAdapter(conn: py.Dynamic, schema: String)
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")
 end
+

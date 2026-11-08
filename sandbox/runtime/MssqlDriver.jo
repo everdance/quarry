@@ -17,7 +17,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class MssqlDriver(host: String, port: Int, user: String, password: String, database: String, schema: String)
+class MssqlDriver(host: String, port: Int, user: String, password: String, database: String, schema: String, timeoutSecs: Int)
   view Driver
 
   def fetchSchema(table: String): String =
@@ -93,7 +93,7 @@ class MssqlDriver(host: String, port: Int, user: String, password: String, datab
     val pymssql = py.module("pymssql")
     val p       = if port != 0 then port else 1433
     match py.try(pymssql.connect(server=host, user=user, password=password,
-                                  database=database, port=p))
+                                  database=database, port=p, timeout=timeoutSecs))
     case Err(e)   => abort("MssqlDriver: cannot connect: " + e.message)
     case Ok(conn) => conn
 

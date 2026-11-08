@@ -1,0 +1,279 @@
+//[ DbAdapter.jo
+  !
+  ! Interface for a live database connection. Abstracts the underlying driver
+  ! (SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift, SQL Server,
+  ! ClickHouse, Databricks).
+  !
+  ! Obtain a connection via DbPool.open(ds).
+  ! Always call close() when done — connections are held open until explicitly closed.
+  !
+  ! Transaction model: exec() does NOT auto-commit. Call commit() explicitly
+  ! after a logical unit of work. script() auto-commits (DDL is self-contained).
+  !
+  ! Parameter placeholders: always use ? in SQL passed to query() and exec().
+  ! Each driver translates to its own native style internally.
+//]
+
+namespace admin.db
+
+import jo.IO.stdout
+import harpe.ffi.os
+import harpe.ffi.threading
+import harpe.util.File
+import admin.DataSource
+
+//[ Result of a SELECT query.
+  ! rows — Python list of Python row objects; access cells via row[i].asString / .asInt
+//]
+class QueryResult(columns: List[String], rows: py.List)
+
+//[ Metadata for a single column returned by tableColumns(). //]
+class Column(name: String, colType: String, nullable: Bool, pk: Bool)
+
+//[ Abstraction over a live SQL database connection. //]
+interface DbAdapter
+  //[ Execute a parameterized SELECT query. Use ? placeholders.
+    ! Returns Ok(result) on success or Err(message) on query failure.
+  //]
+  def query(sql: String, params: py.List): Result[QueryResult, String]
+
+  //[ Execute a parameterized INSERT / UPDATE / DELETE. Use ? placeholders.
+    ! Does NOT auto-commit — call commit() when ready.
+  //]
+  def exec(sql: String, params: py.List): Result[Int, String]
+
+  //[ List all non-app user tables. Excludes _sa_* and any driver system tables. //]
+  def tables(): Result[List[String], String]
+
+  //[ Return structured column info for the named table.
+    ! Returns an empty list if the table is not found.
+  //]
+  def tableColumns(name: String): Result[List[Column], String]
+
+  //[ Test liveness of this connection. Returns true ~ "" if the connection
+    ! is healthy, or false ~ errorMessage if it has gone stale.
+  //]
+  def ping(): Bool ~ String
+
+  //[ Close the connection. //]
+  def close(): Unit
+end
+
+@py.interop
+interface SqliteConn
+  def execute(sql: String, params: py.List): SqliteCursor
+  def executescript(script: String): SqliteCursor
+  def close(): Unit
+  def commit(): Unit
+  def rollback(): Unit
+end
+
+@py.interop
+interface SqliteCursor
+  def execute(sql: String, params: py.List): Unit
+  def fetchone(): py.Dynamic
+  def fetchall(): py.List
+  @py.property
+  def lastrowid(): Int
+  @py.property
+  def rowcount(): Int
+  @py.property
+  def description(): py.List
+end
+
+//[ Wraps a pooled DbAdapter so that close() returns it to its pool
+  ! instead of actually closing the underlying connection.
+//]
+private class PooledAdapter(inner: DbAdapter, pool: ConnPool)
+  view DbAdapter
+  def query(sql: String, params: py.List): Result[QueryResult, String] = inner.query(sql, params)
+  def exec(sql: String, params: py.List): Result[Int, String]           = inner.exec(sql, params)
+  def tables(): Result[List[String], String]                            = inner.tables()
+  def tableColumns(name: String): Result[List[Column], String]          = inner.tableColumns(name)
+  def ping(): Bool ~ String                                             = inner.ping()
+  def close(): Unit                                                     = pool.release(inner)
+end
+
+//[ Per-datasource connection pool for Snowflake and Databricks.
+  !
+  ! acquire() blocks up to 5 s if all connections are in use, then returns
+  ! Err("pool exhausted"). On success it performs a liveness ping (SELECT 1);
+  ! if the connection is stale it is discarded and a fresh one is opened.
+  ! release() returns a connection to the idle list and unblocks a waiter.
+//]
+class ConnPool(ds: DataSource)
+  private val sem  = py.module("threading").Semaphore(ds.poolSize)
+  private val lock = threading.Lock()
+  private var idle: List[DbAdapter] = []
+
+  def acquire(): Result[DbAdapter, String] =
+    val acquired = sem.acquire(py.dynamic(true), py.dynamic(5.0)).asBool
+    if !acquired then return Err("Connection pool exhausted for datasource '" + ds.id + "'")
+
+    lock.acquire()
+    val candidate: Option[DbAdapter] = if idle.isEmpty then None else
+      val h = idle.get(0)
+      idle = idle.drop(1)
+      Some(h)
+    lock.release()
+
+    val db = match candidate
+      case None => DB.connect(ds) rescue Err(msg) =>
+          sem.release()
+          return Err(msg)
+      case Some(conn) =>
+        // liveness check — discard and reconnect if stale
+        val alive ~ _ = conn.ping()
+        if alive then conn
+        else
+          conn.close()
+          DB.connect(ds) rescue Err(msg) =>
+            sem.release()
+            return Err(msg)
+
+    Ok(new PooledAdapter(db, this))
+
+  def release(db: DbAdapter): Unit =
+    lock.acquire()
+    idle = idle + db
+    lock.release()
+    sem.release()
+end
+
+//[ Per-process connection pool manager. Snowflake and Databricks with
+  ! pool_size > 0 are pooled; all other drivers open a fresh connection.
+  !
+  ! Pool state is fully encapsulated — callers see only open(ds).
+  ! Obtain via: val db = new DbPool()
+//]
+class DbPool()
+  private var poolRegistry: Map[String, ConnPool] = Map()
+  private val poolLock = threading.Lock()
+
+  //[ Open a connection. Routes through pool for snowflake/databricks with
+    ! pool_size > 0; opens a fresh connection for all other drivers.
+  //]
+  def open(ds: DataSource): Result[DbAdapter, String] =
+    if (ds.kind == "snowflake" || ds.kind == "databricks") && ds.poolSize > 0 then
+      pool(ds).acquire()
+    else
+      DB.connect(ds)
+
+  //[ Ping a datasource to test liveness. Opens a connection and calls ping() on it. //]
+  def ping(ds: DataSource): Bool ~ String =
+    match open(ds)
+    case Err(msg) => false ~ msg
+    case Ok(conn) =>
+      val result = conn.ping()
+      conn.close()
+      result
+
+  private def pool(ds: DataSource): ConnPool =
+    poolLock.acquire()
+    val p = match poolRegistry.getOpt(ds.id)
+      case Some(existing) => existing
+      case None =>
+        val newPool = new ConnPool(ds)
+        poolRegistry = poolRegistry ++ Map(ds.id ~ newPool)
+        newPool
+    poolLock.release()
+    p
+end
+
+section DB
+  //[ Open a sqlite connection. //]
+  def openSqlite(dsn: String): SqliteConn =
+    val sqlite3 = py.module("sqlite3")
+    val path = dsn.split("///")[1]
+    match py.try(sqlite3.connect(path, autocommit=true).cast[SqliteConn])
+      case Err(e) => abort("DB.open: cannot connect to " + dsn + ": " + e.message)
+      case Ok(conn) => conn
+
+  //[ Open a raw (unpooled) connection. Each adapter constructs its own connection. //]
+  def connect(ds: DataSource): Result[DbAdapter, String] =
+    match ds.kind
+    case "sqlite" =>
+      match py.try(new SqliteAdapter(ds))
+      case Err(e) => Err(e.message)
+      case Ok(a)  => Ok(a)
+    case "postgres" =>
+      match py.try(new PostgresAdapter(ds))
+      case Err(e) => Err("Cannot connect to PostgreSQL: " + e.message)
+      case Ok(a)  => Ok(a)
+    case "mysql" =>
+      match py.try(new MysqlAdapter(ds))
+      case Err(e) => Err("Cannot connect to MySQL: " + e.message)
+      case Ok(a)  => Ok(a)
+    case "bigquery" =>
+      match py.try(new BigqueryAdapter(ds))
+      case Err(e) => Err("Cannot connect to BigQuery project '" + ds.host + "': " + e.message)
+      case Ok(a)  => Ok(a)
+    case "snowflake" =>
+      match py.try(new SnowflakeAdapter(ds))
+      case Err(e) => Err("Cannot connect to Snowflake: " + e.message)
+      case Ok(a)  => Ok(a)
+    case "redshift" =>
+      match py.try(new RedshiftAdapter(ds))
+      case Err(e) => Err("Cannot connect to Redshift: " + e.message)
+      case Ok(a)  => Ok(a)
+    case "mssql" =>
+      match py.try(new MssqlAdapter(ds))
+      case Err(e) => Err("Cannot connect to SQL Server: " + e.message)
+      case Ok(a)  => Ok(a)
+    case "clickhouse" =>
+      match py.try(new ClickhouseAdapter(ds))
+      case Err(e) => Err("Cannot connect to ClickHouse: " + e.message)
+      case Ok(a)  => Ok(a)
+    case "databricks" =>
+      match py.try(new DatabricksAdapter(ds))
+      case Err(e) => Err("Cannot connect to Databricks: " + e.message)
+      case Ok(a)  => Ok(a)
+    case _ => Err("Unsupported datasource kind '" + ds.kind + "' for datasource '" + ds.id + "'")
+
+  //[ Validate a direct SELECT query before execution.
+    !
+    ! Checks (in order):
+    !   1. SQL is parseable
+    !   2. Statement is a SELECT (no DDL, no DML)
+    !
+    ! Returns None on success or Some(errorMessage) on the first violation.
+  //]
+  def validateQuery(sql: String, allowedTables: List[String]): Option[String] =
+    val sqlglot  = py.module("sqlglot")
+    val expMod   = py.module("sqlglot.expressions")
+    val builtins = py.module("builtins")
+
+    val ast = py.try(sqlglot.parse_one(sql)) rescue Err(e) =>
+      return Some("SQL parse error: could not parse the statement \{e.message}")
+
+    val ddlTuple = py.tuple(expMod.Create, expMod.Drop, expMod.Alter, expMod.TruncateTable, expMod.Command)
+    val isDdlVal = py.try(builtins.isinstance(ast, ddlTuple)) rescue Err(e) =>
+      return Some("Could not validate SQL statement type: \{e.message}")
+
+    if isDdlVal.asBool then return Some("DDL statements are not permitted")
+
+    if !builtins.isinstance(ast, expMod.Select).asBool then
+      Some("Only SELECT statements are allowed for direct queries")
+    else None
+
+  //[ Return the DSN for the local SQLite database that stores _sa_* app tables.
+    ! Always lives at {appHome}/data/admin.db regardless of the target DB.
+  //]
+  def admin(appHome: String): String =
+    resolveDsn(appHome, "sqlite:///data/admin.db")
+
+  //[ Resolve relative SQLite paths against appHome. //]
+  def resolveDsn(appHome: String, raw: String): String =
+    if !raw.startsWith("sqlite:///") then
+      return raw
+    end
+
+    val rel = raw.split("///")[1]
+    val absPath =
+      if rel.startsWith("/") then rel
+      else
+        val dir = os.path.join(appHome, os.path.dirname(rel))
+        if !os.path.isdir(dir) then File.ensureDir(dir)
+        os.path.join(appHome, rel)
+    "sqlite:///" + absPath
+end

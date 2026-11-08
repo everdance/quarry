@@ -23,7 +23,7 @@
   ! SQL enforcement (Layer 2 — runtime defence in depth):
   !   1. Parse with sqlglot — reject malformed SQL immediately
   !   2. Detect DDL (CREATE/DROP/ALTER/PRAGMA) — always blocked
-  !   3. Check statement type matches the method (query=SELECT, mutate=INSERT/UPDATE)
+  !   3. Check statement type matches the method (query=SELECT, mutate=INSERT/UPDATE/DELETE)
   !   4. Extract ALL table references including subqueries, CTEs, UNIONs
   !   5. Reject any reference not in the datasource's table set
   !   6. For mutate(): reject if can_write is false
@@ -67,19 +67,20 @@ private def run(): Unit receives stdout =
     val warehouse = item["warehouse"].asString
     val httpPath  = item["http_path"].asString
     val dsn      = item["dsn"].asString
-    val tables   = item["tables"].asString.split(",").map(t => t.trim).select(t => t != "")
-    val canWrite = item["can_write"].asBool
+    val tables       = item["tables"].asString.split(",").map(t => t.trim).select(t => t != "")
+    val canWrite     = item["can_write"].asBool
+    val timeoutSecs  = item["query_timeout"].asInt
     val driver: Driver =
       match kind
-      case "sqlite"     => new SqliteDriver(dsn.split("///")[1])
-      case "postgres"   => new PostgresDriver(host, port, user, password, database, schema)
-      case "mysql"      => new MySqlDriver(host, port, user, password, database)
-      case "bigquery"   => new BigqueryDriver(host, schema)
-      case "snowflake"  => new SnowflakeDriver(host, user, password, database, warehouse, schema)
-      case "redshift"   => new RedshiftDriver(host, port, user, password, database, schema)
-      case "mssql"      => new MssqlDriver(host, port, user, password, database, schema)
-      case "clickhouse" => new ClickhouseDriver(host, port, user, password, database)
-      case "databricks" => new DatabricksDriver(host, httpPath, password, schema)
+      case "sqlite"     => new SqliteDriver(dsn.split("///")[1], timeoutSecs)
+      case "postgres"   => new PostgresDriver(host, port, user, password, database, schema, timeoutSecs)
+      case "mysql"      => new MySqlDriver(host, port, user, password, database, timeoutSecs)
+      case "bigquery"   => new BigqueryDriver(host, schema, timeoutSecs)
+      case "snowflake"  => new SnowflakeDriver(host, user, password, database, warehouse, schema, timeoutSecs)
+      case "redshift"   => new RedshiftDriver(host, port, user, password, database, schema, timeoutSecs)
+      case "mssql"      => new MssqlDriver(host, port, user, password, database, schema, timeoutSecs)
+      case "clickhouse" => new ClickhouseDriver(host, port, user, password, database, timeoutSecs)
+      case "databricks" => new DatabricksDriver(host, httpPath, password, schema, timeoutSecs)
       case _            => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
     val cap: SqlCap = new SqlCapImpl(id, driver, tables, canWrite)
     capsMap = capsMap ++ Map(id ~ cap)
@@ -240,39 +241,39 @@ end
 section Cap
   //[ Construct a SqlCap backed by a SQLite file at dbPath. //]
   def sqlite(id: String, dbPath: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new SqliteDriver(dbPath), tables, canWrite)
+    new SqlCapImpl(id, new SqliteDriver(dbPath, 0), tables, canWrite)
 
   //[ Construct a SqlCap backed by a PostgreSQL connection. //]
   def postgres(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new PostgresDriver(host, port, user, password, database, schema), tables, canWrite)
+    new SqlCapImpl(id, new PostgresDriver(host, port, user, password, database, schema, 0), tables, canWrite)
 
   //[ Construct a SqlCap backed by a MySQL connection. //]
   def mysql(id: String, host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new MySqlDriver(host, port, user, password, database), tables, canWrite)
+    new SqlCapImpl(id, new MySqlDriver(host, port, user, password, database, 0), tables, canWrite)
 
   //[ Construct a SqlCap backed by a BigQuery project/dataset. //]
   def bigquery(id: String, project: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new BigqueryDriver(project, dataset), tables, canWrite)
+    new SqlCapImpl(id, new BigqueryDriver(project, dataset, 0), tables, canWrite)
 
   //[ Construct a SqlCap backed by a Snowflake connection. //]
   def snowflake(id: String, account: String, user: String, password: String, database: String, warehouse: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new SnowflakeDriver(account, user, password, database, warehouse, schema), tables, canWrite)
+    new SqlCapImpl(id, new SnowflakeDriver(account, user, password, database, warehouse, schema, 0), tables, canWrite)
 
   //[ Construct a SqlCap backed by an Amazon Redshift connection. //]
   def redshift(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new RedshiftDriver(host, port, user, password, database, schema), tables, canWrite)
+    new SqlCapImpl(id, new RedshiftDriver(host, port, user, password, database, schema, 0), tables, canWrite)
 
   //[ Construct a SqlCap backed by a SQL Server / Azure SQL connection. //]
   def mssql(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new MssqlDriver(host, port, user, password, database, schema), tables, canWrite)
+    new SqlCapImpl(id, new MssqlDriver(host, port, user, password, database, schema, 0), tables, canWrite)
 
   //[ Construct a SqlCap backed by a ClickHouse connection. //]
   def clickhouse(id: String, host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new ClickhouseDriver(host, port, user, password, database), tables, canWrite)
+    new SqlCapImpl(id, new ClickhouseDriver(host, port, user, password, database, 0), tables, canWrite)
 
   //[ Construct a SqlCap backed by a Databricks SQL Warehouse connection. //]
   def databricks(id: String, host: String, httpPath: String, token: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new DatabricksDriver(host, httpPath, token, schema), tables, canWrite)
+    new SqlCapImpl(id, new DatabricksDriver(host, httpPath, token, schema, 0), tables, canWrite)
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────

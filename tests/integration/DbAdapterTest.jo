@@ -30,6 +30,7 @@ import jtest.test
 import jtest.check
 import jtest.checkEquals
 import admin.*
+import admin.db.*
 import harpe.ffi.os
 
 def dbAdapterSuite(): Unit receives thisSuite =
@@ -59,12 +60,10 @@ private def sqliteSuite(): Unit receives thisSuite =
   suite: "tables()", () =>
     test: "returns user tables, excludes _sa_* tables", () =>
       val adapter ~ path = openTempSqlite()
-      adapter.script("""
-        CREATE TABLE fruits (id INTEGER PRIMARY KEY, name TEXT);
-        CREATE TABLE vegs  (id INTEGER PRIMARY KEY, name TEXT);
-        CREATE TABLE _sa_internal (x INTEGER);
-      """)
-      val result = adapter.tables()
+      adapter.exec("CREATE TABLE fruits (id INTEGER PRIMARY KEY, name TEXT)", py.list()) rescue Err(msg) => abort(msg)
+      adapter.exec("CREATE TABLE vegs  (id INTEGER PRIMARY KEY, name TEXT)", py.list()) rescue Err(msg) => abort(msg)
+      adapter.exec("CREATE TABLE _sa_internal (x INTEGER)", py.list()) rescue Err(msg) => abort(msg)
+      val result = adapter.tables() rescue Err(msg) => abort(msg)
       adapter.close()
       check("includes fruits",      result.contains("fruits"))
       check("includes vegs",        result.contains("vegs"))
@@ -73,7 +72,7 @@ private def sqliteSuite(): Unit receives thisSuite =
 
     test: "returns empty list for a schema with no user tables", () =>
       val adapter ~ path = openTempSqlite()
-      val result = adapter.tables()
+      val result = adapter.tables() rescue Err(msg) => abort(msg)
       adapter.close()
       checkEquals("empty", result, [])
       cleanup(path)
@@ -81,9 +80,9 @@ private def sqliteSuite(): Unit receives thisSuite =
   suite: "query()", () =>
     test: "returns columns and rows from a SELECT", () =>
       val adapter ~ path = openTempSqlite()
-      adapter.script("CREATE TABLE items (id INTEGER, name TEXT);")
-      val _ = adapter.exec("INSERT INTO items VALUES (1, 'apple')", py.list())
-      val _ = adapter.exec("INSERT INTO items VALUES (2, 'banana')", py.list())
+      adapter.exec("CREATE TABLE items (id INTEGER, name TEXT)", py.list()) rescue Err(msg) => abort(msg)
+      val _ = adapter.exec("INSERT INTO items VALUES (1, 'apple')", py.list()) rescue Err(msg) => abort(msg)
+      val _ = adapter.exec("INSERT INTO items VALUES (2, 'banana')", py.list()) rescue Err(msg) => abort(msg)
       val result = adapter.query("SELECT id, name FROM items ORDER BY id", py.list()) rescue Err(msg) => abort(msg)
       adapter.close()
       checkEquals("columns", result.columns, ["id", "name"])
@@ -92,7 +91,7 @@ private def sqliteSuite(): Unit receives thisSuite =
 
     test: "returns empty rows for a SELECT with no matches", () =>
       val adapter ~ path = openTempSqlite()
-      adapter.script("CREATE TABLE items (id INTEGER, name TEXT);")
+      adapter.exec("CREATE TABLE items (id INTEGER, name TEXT)", py.list()) rescue Err(msg) => abort(msg)
       val result = adapter.query("SELECT * FROM items", py.list()) rescue Err(msg) => abort(msg)
       adapter.close()
       checkEquals("no rows", py.len(result.rows), 0)
@@ -101,18 +100,18 @@ private def sqliteSuite(): Unit receives thisSuite =
   suite: "exec()", () =>
     test: "INSERT returns 1 affected row", () =>
       val adapter ~ path = openTempSqlite()
-      adapter.script("CREATE TABLE things (x INTEGER);")
-      val count = adapter.exec("INSERT INTO things (x) VALUES (42)", py.list())
+      adapter.exec("CREATE TABLE things (x INTEGER)", py.list()) rescue Err(msg) => abort(msg)
+      val count = adapter.exec("INSERT INTO things (x) VALUES (42)", py.list()) rescue Err(msg) => abort(msg)
       adapter.close()
       checkEquals("one row affected", count, 1)
       cleanup(path)
 
     test: "UPDATE returns the count of affected rows", () =>
       val adapter ~ path = openTempSqlite()
-      adapter.script("CREATE TABLE things (x INTEGER);")
-      val _ = adapter.exec("INSERT INTO things (x) VALUES (1)", py.list())
-      val _ = adapter.exec("INSERT INTO things (x) VALUES (2)", py.list())
-      val count = adapter.exec("UPDATE things SET x = 99", py.list())
+      adapter.exec("CREATE TABLE things (x INTEGER)", py.list()) rescue Err(msg) => abort(msg)
+      val _ = adapter.exec("INSERT INTO things (x) VALUES (1)", py.list()) rescue Err(msg) => abort(msg)
+      val _ = adapter.exec("INSERT INTO things (x) VALUES (2)", py.list()) rescue Err(msg) => abort(msg)
+      val count = adapter.exec("UPDATE things SET x = 99", py.list()) rescue Err(msg) => abort(msg)
       adapter.close()
       checkEquals("two rows affected", count, 2)
       cleanup(path)
@@ -120,15 +119,15 @@ private def sqliteSuite(): Unit receives thisSuite =
   suite: "tableColumns()", () =>
     test: "returns column info for an existing table", () =>
       val adapter ~ path = openTempSqlite()
-      adapter.script("CREATE TABLE persons (id INTEGER PRIMARY KEY, name TEXT NOT NULL);")
-      val cols = adapter.tableColumns("persons")
+      adapter.exec("CREATE TABLE persons (id INTEGER PRIMARY KEY, name TEXT NOT NULL)", py.list()) rescue Err(msg) => abort(msg)
+      val cols = adapter.tableColumns("persons") rescue Err(msg) => abort(msg)
       adapter.close()
       check("two columns", cols.size == 2)
       cleanup(path)
 
     test: "returns empty list for a missing table", () =>
       val adapter ~ path = openTempSqlite()
-      val cols = adapter.tableColumns("no_such_table")
+      val cols = adapter.tableColumns("no_such_table") rescue Err(msg) => abort(msg)
       adapter.close()
       checkEquals("empty", cols.size, 0)
       cleanup(path)
@@ -153,27 +152,26 @@ private def pgSuite(): Unit receives thisSuite =
     suite: "tables()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openPg(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name TEXT);")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name TEXT)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "includes the test table", () =>
         val adapter = openPg(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("test table present", result.contains(tbl))
 
       test: "excludes _sa_* tables", () =>
         val adapter = openPg(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("no _sa_ leakage", result.select(t => t.startsWith("_sa_")).isEmpty)
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openPg(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT, name TEXT);" +
-          "INSERT INTO " + tbl + "_q VALUES (1, 'apple');")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT, name TEXT)", py.list()) rescue Err(msg) => abort(msg)
+        adapter.exec("INSERT INTO " + tbl + "_q VALUES (1, 'apple')", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns columns and rows", () =>
@@ -186,12 +184,12 @@ private def pgSuite(): Unit receives thisSuite =
     suite: "exec()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openPg(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT);")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "INSERT returns 1 affected row", () =>
         val adapter = openPg(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema)
-        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list())
+        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("one row", count, 1)
 
@@ -214,27 +212,26 @@ private def mysqlSuite(): Unit receives thisSuite =
     suite: "tables()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name VARCHAR(255));")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name VARCHAR(255))", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "includes the test table", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("test table present", result.contains(tbl))
 
       test: "excludes _sa_* tables", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("no _sa_ leakage", result.select(t => t.startsWith("_sa_")).isEmpty)
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT, name VARCHAR(255));" +
-          "INSERT INTO " + tbl + "_q VALUES (1, 'apple');")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT, name VARCHAR(255))", py.list()) rescue Err(msg) => abort(msg)
+        adapter.exec("INSERT INTO " + tbl + "_q VALUES (1, 'apple')", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns columns and rows", () =>
@@ -253,54 +250,52 @@ private def mysqlSuite(): Unit receives thisSuite =
     suite: "exec()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT);")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "INSERT returns 1 affected row", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list())
+        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("one row", count, 1)
 
       test: "UPDATE returns the count of affected rows", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val _ = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (10)", py.list())
-        val _ = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (20)", py.list())
-        val count = adapter.exec("UPDATE " + tbl + "_e SET x = 99 WHERE x IN (10, 20)", py.list())
+        val _ = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (10)", py.list()) rescue Err(msg) => abort(msg)
+        val _ = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (20)", py.list()) rescue Err(msg) => abort(msg)
+        val count = adapter.exec("UPDATE " + tbl + "_e SET x = 99 WHERE x IN (10, 20)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("two rows affected", count, 2)
 
     suite: "tableColumns()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_c " +
-          "(id INT NOT NULL, name VARCHAR(255), PRIMARY KEY (id));")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_c (id INT NOT NULL, name VARCHAR(255), PRIMARY KEY (id))", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns column info for an existing table", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is not nullable", !cols[0].nullable)
         check("name is nullable",    cols[1].nullable)
 
       test: "marks primary key columns correctly", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is pk",        cols[0].pk)
         check("name is not pk", !cols[1].pk)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
-        val cols    = adapter.tableColumns("no_such_table")
+        val cols    = adapter.tableColumns("no_such_table") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
@@ -318,27 +313,26 @@ private def bqSuite(): Unit receives thisSuite =
     suite: "tables()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT64, name STRING)")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT64, name STRING)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "includes the test table", () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("test table present", result.contains(tbl))
 
       test: "excludes _sa_* tables", () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("no _sa_ leakage", result.select(t => t.startsWith("_sa_")).isEmpty)
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT64, name STRING);" +
-          "INSERT INTO " + tbl + "_q VALUES (1, 'apple')")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT64, name STRING)", py.list()) rescue Err(msg) => abort(msg)
+        adapter.exec("INSERT INTO " + tbl + "_q VALUES (1, 'apple')", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns columns and rows", () =>
@@ -357,38 +351,37 @@ private def bqSuite(): Unit receives thisSuite =
     suite: "exec()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT64)")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT64)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "INSERT returns 1 affected row", () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list())
+        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("one row", count, 1)
 
     suite: "tableColumns()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_c (id INT64 NOT NULL, name STRING)")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_c (id INT64 NOT NULL, name STRING)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns column info for an existing table", () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is not nullable", !cols[0].nullable)
         check("name is nullable",    cols[1].nullable)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openBigquery(bqProject, bqDataset)
-        val cols    = adapter.tableColumns("no_such_table")
+        val cols    = adapter.tableColumns("no_such_table") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
@@ -410,27 +403,26 @@ private def snowflakeSuite(): Unit receives thisSuite =
     suite: "tables()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + " (id NUMBER, name VARCHAR(255));")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + " (id NUMBER, name VARCHAR(255))", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "includes the test table", () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("test table present", result.contains(tbl))
 
       test: "excludes _sa_* tables", () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("no _sa_ leakage", result.select(t => t.startsWith("_SA_")).isEmpty)
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_q (id NUMBER, name VARCHAR(255));" +
-          "INSERT INTO " + tbl + "_q VALUES (1, 'apple');")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_q (id NUMBER, name VARCHAR(255))", py.list()) rescue Err(msg) => abort(msg)
+        adapter.exec("INSERT INTO " + tbl + "_q VALUES (1, 'apple')", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns columns and rows", () =>
@@ -443,39 +435,37 @@ private def snowflakeSuite(): Unit receives thisSuite =
     suite: "exec()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x NUMBER);")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x NUMBER)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "INSERT returns 1 affected row", () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list())
+        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("one row", count, 1)
 
     suite: "tableColumns()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_c " +
-          "(id NUMBER NOT NULL, name VARCHAR(255));")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_c (id NUMBER NOT NULL, name VARCHAR(255))", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns column info for an existing table", () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is not nullable", !cols[0].nullable)
         check("name is nullable",    cols[1].nullable)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
-        val cols    = adapter.tableColumns("no_such_table")
+        val cols    = adapter.tableColumns("no_such_table") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
@@ -499,27 +489,26 @@ private def redshiftSuite(): Unit receives thisSuite =
     suite: "tables()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name VARCHAR(255));")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + " (id INT, name VARCHAR(255))", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "includes the test table", () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("test table present", result.contains(tbl))
 
       test: "excludes _sa_* tables", () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("no _sa_ leakage", result.select(t => t.startsWith("_sa_")).isEmpty)
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT, name VARCHAR(255));" +
-          "INSERT INTO " + tbl + "_q VALUES (1, 'apple');")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_q (id INT, name VARCHAR(255))", py.list()) rescue Err(msg) => abort(msg)
+        adapter.exec("INSERT INTO " + tbl + "_q VALUES (1, 'apple')", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns columns and rows", () =>
@@ -532,46 +521,44 @@ private def redshiftSuite(): Unit receives thisSuite =
     suite: "exec()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT);")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x INT)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "INSERT returns 1 affected row", () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list())
+        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("one row", count, 1)
 
     suite: "tableColumns()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_c " +
-          "(id INT NOT NULL, name VARCHAR(255), PRIMARY KEY (id));")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_c (id INT NOT NULL, name VARCHAR(255), PRIMARY KEY (id))", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns column info for an existing table", () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is not nullable", !cols[0].nullable)
         check("name is nullable",    cols[1].nullable)
 
       test: "marks primary key columns correctly", () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is pk",        cols[0].pk)
         check("name is not pk", !cols[1].pk)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openRedshift(rsHost, rsPort, rsUser, rsPassword, rsDatabase, rsSchema)
-        val cols    = adapter.tableColumns("no_such_table")
+        val cols    = adapter.tableColumns("no_such_table") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
@@ -595,27 +582,26 @@ private def mssqlSuite(): Unit receives thisSuite =
     suite: "tables()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        adapter.script("IF OBJECT_ID('" + tbl + "') IS NULL CREATE TABLE " + tbl + " (id INT, name NVARCHAR(255));")
+        adapter.exec("IF OBJECT_ID('" + tbl + "') IS NULL CREATE TABLE " + tbl + " (id INT, name NVARCHAR(255))", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "includes the test table", () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("test table present", result.contains(tbl))
 
       test: "excludes _sa_* tables", () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("no _sa_ leakage", result.select(t => t.startsWith("_sa_")).isEmpty)
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        adapter.script(
-          "IF OBJECT_ID('" + tbl + "_q') IS NULL CREATE TABLE " + tbl + "_q (id INT, name NVARCHAR(255));" +
-          "INSERT INTO " + tbl + "_q VALUES (1, 'apple');")
+        adapter.exec("IF OBJECT_ID('" + tbl + "_q') IS NULL CREATE TABLE " + tbl + "_q (id INT, name NVARCHAR(255))", py.list()) rescue Err(msg) => abort(msg)
+        adapter.exec("INSERT INTO " + tbl + "_q VALUES (1, 'apple')", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns columns and rows", () =>
@@ -628,46 +614,44 @@ private def mssqlSuite(): Unit receives thisSuite =
     suite: "exec()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        adapter.script("IF OBJECT_ID('" + tbl + "_e') IS NULL CREATE TABLE " + tbl + "_e (x INT);")
+        adapter.exec("IF OBJECT_ID('" + tbl + "_e') IS NULL CREATE TABLE " + tbl + "_e (x INT)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "INSERT returns 1 affected row", () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list())
+        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("one row", count, 1)
 
     suite: "tableColumns()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        adapter.script(
-          "IF OBJECT_ID('" + tbl + "_c') IS NULL CREATE TABLE " + tbl + "_c " +
-          "(id INT NOT NULL, name NVARCHAR(255), PRIMARY KEY (id));")
+        adapter.exec("IF OBJECT_ID('" + tbl + "_c') IS NULL CREATE TABLE " + tbl + "_c (id INT NOT NULL, name NVARCHAR(255), PRIMARY KEY (id))", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns column info for an existing table", () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is not nullable", !cols[0].nullable)
         check("name is nullable",    cols[1].nullable)
 
       test: "marks primary key columns correctly", () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is pk",        cols[0].pk)
         check("name is not pk", !cols[1].pk)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openMssql(msHost, msPort, msUser, msPassword, msDatabase, msSchema)
-        val cols    = adapter.tableColumns("no_such_table")
+        val cols    = adapter.tableColumns("no_such_table") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
@@ -690,29 +674,26 @@ private def clickhouseSuite(): Unit receives thisSuite =
     suite: "tables()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl +
-          " (id UInt32, name String) ENGINE = MergeTree() ORDER BY id;")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + " (id UInt32, name String) ENGINE = MergeTree() ORDER BY id", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "includes the test table", () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("test table present", result.contains(tbl))
 
       test: "excludes _sa_* tables", () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("no _sa_ leakage", result.select(t => t.startsWith("_sa_")).isEmpty)
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_q" +
-          " (id UInt32, name String) ENGINE = MergeTree() ORDER BY id;" +
-          "INSERT INTO " + tbl + "_q VALUES (1, 'apple');")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_q (id UInt32, name String) ENGINE = MergeTree() ORDER BY id", py.list()) rescue Err(msg) => abort(msg)
+        adapter.exec("INSERT INTO " + tbl + "_q VALUES (1, 'apple')", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns columns and rows", () =>
@@ -731,27 +712,25 @@ private def clickhouseSuite(): Unit receives thisSuite =
     suite: "tableColumns()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_c" +
-          " (id UInt32, name Nullable(String)) ENGINE = MergeTree() ORDER BY id;")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_c (id UInt32, name Nullable(String)) ENGINE = MergeTree() ORDER BY id", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns column info for an existing table", () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is not nullable", !cols[0].nullable)
         check("name is nullable",    cols[1].nullable)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
-        val cols    = adapter.tableColumns("no_such_table")
+        val cols    = adapter.tableColumns("no_such_table") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
@@ -771,27 +750,26 @@ private def databricksSuite(): Unit receives thisSuite =
     suite: "tables()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + " (id BIGINT, name STRING);")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + " (id BIGINT, name STRING)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "includes the test table", () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("test table present", result.contains(tbl))
 
       test: "excludes _sa_* tables", () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        val result  = adapter.tables()
+        val result  = adapter.tables() rescue Err(msg) => abort(msg)
         adapter.close()
         check("no _sa_ leakage", result.select(t => t.startsWith("_sa_")).isEmpty)
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_q (id BIGINT, name STRING);" +
-          "INSERT INTO " + tbl + "_q VALUES (1, 'apple');")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_q (id BIGINT, name STRING)", py.list()) rescue Err(msg) => abort(msg)
+        adapter.exec("INSERT INTO " + tbl + "_q VALUES (1, 'apple')", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns columns and rows", () =>
@@ -810,111 +788,112 @@ private def databricksSuite(): Unit receives thisSuite =
     suite: "exec()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        adapter.script("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x BIGINT);")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_e (x BIGINT)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "INSERT returns 1 affected row", () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list())
+        val count   = adapter.exec("INSERT INTO " + tbl + "_e (x) VALUES (1)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("one row", count, 1)
 
     suite: "tableColumns()", () =>
       thisSuite.beforeSuite = () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        adapter.script(
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_c (id BIGINT NOT NULL, name STRING);")
+        adapter.exec("CREATE TABLE IF NOT EXISTS " + tbl + "_c (id BIGINT NOT NULL, name STRING)", py.list()) rescue Err(msg) => abort(msg)
         adapter.close()
 
       test: "returns column info for an existing table", () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("two columns", cols.size, 2)
 
       test: "marks nullable columns correctly", () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        val cols    = adapter.tableColumns(tbl + "_c")
+        val cols    = adapter.tableColumns(tbl + "_c") rescue Err(msg) => abort(msg)
         adapter.close()
         check("id is not nullable", !cols[0].nullable)
         check("name is nullable",    cols[1].nullable)
 
       test: "returns empty list for a missing table", () =>
         val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
-        val cols    = adapter.tableColumns("no_such_table")
+        val cols    = adapter.tableColumns("no_such_table") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
-private def openTempSqlite(): SqliteAdapter ~ String =
-  val ret: py.Dynamic    = py.module("tempfile").mkstemp()
+private def openTempSqlite(): DbAdapter ~ String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp()
   val path = ret[1].asString
-  val conn    = DB.openSqlite("sqlite:///" + path)
-  val adapter = new SqliteAdapter(conn)
+  val ds = new DataSource(id="test", name="test", kind="sqlite", dsn="sqlite:///" + path,
+    host="", port=0, user="", password="", database="",
+    schema="", warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  val adapter = new SqliteAdapter(ds)
   adapter ~ path
 
 private def openPg(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="postgres", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema=schema, warehouse="", httpPath="")
-  match DB.open(ds)
+    schema=schema, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openMysql(host: String, port: Int, user: String, password: String, database: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="mysql", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema="", warehouse="", httpPath="")
-  match DB.open(ds)
+    schema="", warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openBigquery(project: String, dataset: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="bigquery", dsn="",
     host=project, port=0, user="", password="", database="",
-    schema=dataset, warehouse="", httpPath="")
-  match DB.open(ds)
+    schema=dataset, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openSnowflake(account: String, user: String, password: String, database: String, warehouse: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="snowflake", dsn="",
     host=account, port=0, user=user, password=password, database=database,
-    schema=schema, warehouse=warehouse, httpPath="")
-  match DB.open(ds)
+    schema=schema, warehouse=warehouse, httpPath="", poolSize=0, queryTimeout=0)
+  match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openRedshift(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="redshift", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema=schema, warehouse="", httpPath="")
-  match DB.open(ds)
+    schema=schema, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openMssql(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="mssql", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema=schema, warehouse="", httpPath="")
-  match DB.open(ds)
+    schema=schema, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openClickhouse(host: String, port: Int, user: String, password: String, database: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="clickhouse", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema="", warehouse="", httpPath="")
-  match DB.open(ds)
+    schema="", warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+  match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
 private def openDatabricks(host: String, httpPath: String, token: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="databricks", dsn="",
     host=host, port=0, user="", password=token, database="",
-    schema=schema, warehouse="", httpPath=httpPath)
-  match DB.open(ds)
+    schema=schema, warehouse="", httpPath=httpPath, poolSize=0, queryTimeout=0)
+  match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 

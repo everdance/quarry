@@ -22,7 +22,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class DatabricksDriver(host: String, httpPath: String, token: String, schema: String)
+class DatabricksDriver(host: String, httpPath: String, token: String, schema: String, timeoutSecs: Int)
   view Driver
 
   def fetchSchema(table: String): String =

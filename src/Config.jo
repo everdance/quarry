@@ -10,6 +10,7 @@ namespace admin
 
 import harpe.ffi.os
 import harpe.util.File
+import admin.db.*
 
 //[ A configured data source.
   !
@@ -21,18 +22,20 @@ import harpe.util.File
   !             BigQuery: host = GCP project ID; schema = dataset name.
 //]
 class DataSource(
-  id:        String,
-  name:      String,
-  kind:      String,
-  dsn:       String,
-  host:      String,
-  port:      Int,
-  user:      String,
-  password:  String,
-  database:  String,
-  schema:    String,
-  warehouse: String,
-  httpPath:  String)
+  id:           String,
+  name:         String,
+  kind:         String,
+  dsn:          String,
+  host:         String,
+  port:         Int,
+  user:         String,
+  password:     String,
+  database:     String,
+  schema:       String,
+  warehouse:    String,
+  httpPath:     String,
+  poolSize:     Int,     // 0 = no pooling; only used for snowflake and databricks
+  queryTimeout: Int)     // 0 = no timeout; seconds applied at the driver level
 
 //[ Full application configuration loaded from config.yml. //]
 class AppConfig(
@@ -109,21 +112,25 @@ section Config
       val database  = item.get("database", "").asString
       val schema    = item.get("schema", "").asString
       val warehouse = item.get("warehouse", "").asString
-      val httpPath  = item.get("http_path", "").asString
+      val httpPath = item.get("http_path", "").asString
+      val poolSize     = item.get("pool_size", 0).asInt
+      val queryTimeout = item.get("query_timeout", 0).asInt
 
       sources = sources + new DataSource(
-        id        = id,
-        kind      = kind,
-        name      = item["name"].asString,
-        dsn       = dsn,
-        host      = host,
-        port      = port,
-        user      = user,
-        password  = password,
-        database  = database,
-        schema    = schema,
-        warehouse = warehouse,
-        httpPath  = httpPath)
+        id           = id,
+        kind         = kind,
+        name         = item["name"].asString,
+        dsn          = dsn,
+        host         = host,
+        port         = port,
+        user         = user,
+        password     = password,
+        database     = database,
+        schema       = schema,
+        warehouse    = warehouse,
+        httpPath     = httpPath,
+        poolSize     = poolSize,
+        queryTimeout = queryTimeout)
 
     new AppConfig(host, port, model, provider, apiKey, adminUser, adminPass, sources)
 

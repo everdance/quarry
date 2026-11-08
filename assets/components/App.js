@@ -7,6 +7,7 @@ window.AppComponents.App = {
     'chat-pane':     window.AppComponents.ChatPane,
     'data-pane':     window.AppComponents.DataPane,
     'admin-modal':   window.AppComponents.AdminModal,
+    'audit-modal':   window.AppComponents.AuditModal,
   },
   setup: function () {
     var store = AppStore.store;
@@ -49,6 +50,7 @@ window.AppComponents.App = {
       <chat-pane />
       <data-pane />
       <admin-modal />
+      <audit-modal />
     </template>
   `
 };

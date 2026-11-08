@@ -1,33 +1,8 @@
-// Sidebar — session list + table explorer + footer
+// Sidebar — session list + footer
 window.AppComponents = window.AppComponents || {};
 window.AppComponents.Sidebar = {
   setup: function () {
     var store = AppStore.store;
-    var TABLE_ACTIONS = AppStore.TABLE_ACTIONS;
-
-    // Build datasource groups from tableList for rendering
-    var computed = Vue.computed;
-
-    var dsGroups = computed(function () {
-      var order = [];
-      var groups = {};
-      store.tableList.forEach(function (tbl) {
-        var dsId = tbl.datasource || 'default';
-        if (!groups[dsId]) {
-          groups[dsId] = { id: dsId, name: tbl.datasource_name || dsId, tables: [] };
-          order.push(dsId);
-        }
-        groups[dsId].tables.push(tbl);
-      });
-      return order.map(function (id) { return groups[id]; });
-    });
-
-    function toggleDs(dsId) {
-      store.dsOpen[dsId] = !store.dsOpen[dsId];
-    }
-    function toggleTable(name) {
-      store.tablesOpen[name] = !store.tablesOpen[name];
-    }
 
     var dsNameMap = Vue.computed(function () {
       var map = {};
@@ -47,16 +22,11 @@ window.AppComponents.Sidebar = {
 
     return {
       store: store,
-      dsGroups: dsGroups,
-      TABLE_ACTIONS: TABLE_ACTIONS,
-      toggleDs: toggleDs,
-      toggleTable: toggleTable,
       dsNameFor: dsNameFor,
       openSession: AppStore.openSession,
       deleteSession: AppStore.deleteSession,
       newChat: AppStore.newChat,
       logout: AppStore.logout,
-      insertTemplate: AppStore.insertTemplate,
     };
   },
   template: `
@@ -72,72 +42,6 @@ window.AppComponents.Sidebar = {
       </div>
 
       <div class="sidebar-middle">
-        <!-- Table explorer -->
-        <div class="tables-section">
-          <!-- Unavailable datasources -->
-          <div v-for="ds in store.dsErrors" :key="ds.id" class="panel-section ds-unavailable">
-            <span class="ds-section-name">{{ ds.name }}</span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ds-warn-icon" :title="ds.error || 'unavailable'">
-              <circle cx="12" cy="12" r="10"></circle>
-              <line x1="12" y1="8" x2="12" y2="12"></line>
-              <line x1="12" y1="16" x2="12.01" y2="16"></line>
-            </svg>
-          </div>
-
-          <div class="tbl-empty" v-if="!store.tableList.length && !store.dsErrors.length">
-            No accessible tables.
-          </div>
-
-          <!-- Datasource groups -->
-          <template v-for="ds in dsGroups" :key="ds.id">
-            <div class="panel-section section-toggle">
-              <span class="ds-section-name">
-                <span class="ds-status-dot"
-                      :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"
-                      :title="store.dsStatusCache[ds.id] === false ? 'unavailable' : 'connected'">
-                </span>
-                {{ ds.name }}
-              </span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="section-chev"
-                   :style="!store.dsOpen[ds.id] ? 'transform:rotate(-90deg)' : ''"
-                   @click.stop="toggleDs(ds.id)">
-                <polyline points="6 9 12 15 18 9"></polyline>
-              </svg>
-            </div>
-
-            <div class="ds-tables" v-show="store.dsOpen[ds.id]">
-              <div class="tbl-item" v-for="tbl in ds.tables" :key="tbl.name">
-                <div class="tbl-head" @click="toggleTable(tbl.name)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-                       class="tbl-chev" :class="{ open: store.tablesOpen[tbl.name] }">
-                    <polyline points="9 18 15 12 9 6"></polyline>
-                  </svg>
-                  <span class="tbl-name" :title="tbl.can_write ? 'read / write' : 'read only'">{{ tbl.name }}</span>
-                </div>
-                <div class="tbl-detail" v-show="store.tablesOpen[tbl.name]">
-                  <div class="tbl-cols">
-                    <div class="tbl-col" v-for="col in tbl.columns || []" :key="col.name">
-                      <span class="tbl-col-name">{{ col.name }}</span>
-                      <span class="tbl-col-type">{{ col.type }}</span>
-                      <span class="tbl-col-badges">
-                        <span v-if="col.pk" class="tbl-badge pk">PK</span>
-                        <span v-else-if="!col.nullable" class="tbl-badge nn">NN</span>
-                      </span>
-                    </div>
-                  </div>
-                  <div class="tbl-actions">
-                    <button v-for="action in TABLE_ACTIONS" :key="action.id"
-                            class="tbl-action-btn"
-                            @click.stop="insertTemplate(action.tpl(tbl.name), action.send)">
-                      {{ action.label }}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </template>
-        </div>
-
         <!-- New chat button -->
         <button class="newchat" @click="newChat()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -179,6 +83,16 @@ window.AppComponents.Sidebar = {
           <span class="footer-username">{{ store.authUser }}</span>
         </div>
         <div class="footer-actions">
+          <button v-if="store.authRole === 'admin'" class="footer-icon-btn" title="Audit log"
+                  @click="store.auditOpen = true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+              <polyline points="10 9 9 9 8 9"></polyline>
+            </svg>
+          </button>
           <button v-if="store.authRole === 'admin'" class="footer-icon-btn" title="Users"
                   @click="store.adminOpen = true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

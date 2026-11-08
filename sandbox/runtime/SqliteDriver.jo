@@ -10,7 +10,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class SqliteDriver(path: String)
+class SqliteDriver(path: String, timeoutSecs: Int)
   view Driver
 
   def fetchSchema(table: String): String =

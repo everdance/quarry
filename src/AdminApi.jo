@@ -18,6 +18,7 @@ import harpe.server.Http.Status
 import harpe.server.Http.Mime
 import harpe.server.request
 import harpe.server.Response
+import admin.db.*
 
 class AdminApi(dsn: String)
 
@@ -127,3 +128,59 @@ class AdminApi(dsn: String)
       db.commit()
       db.close()
       Response.json(py.dict("ok" ~ true))
+
+  //[ GET /admin/audit — query the audit log.
+    ! Query params (all optional):
+    !   user_id    — filter by user ID (integer)
+    !   session_id — filter by session ID (exact match)
+    !   success    — "1" for successes only, "0" for failures only
+    !   limit      — max rows to return (default 200, max 1000)
+  //]
+  def listAuditLog(): Response receives request =
+    val userId    = request.query("user_id").getOrElse("").trim
+    val sessionId = request.query("session_id").getOrElse("").trim
+    val success   = request.query("success").getOrElse("").trim
+    val limitRaw  = request.query("limit").getOrElse("200").trim
+    val limit     = match py.try(py.module("builtins").int(limitRaw))
+      case Ok(n)  => if n.asInt > 1000 then 1000 else if n.asInt < 1 then 1 else n.asInt
+      case Err(_) => 200
+
+    var sql =
+      """
+      SELECT a.id, COALESCE(u.username, '?'), a.session_id, a.sql_text,
+             a.op_type, a.tables_used, a.executed_at, a.success, a.row_count, a.error_text
+      FROM _sa_audit_log a
+      LEFT JOIN _sa_users u ON a.user_id = u.id
+      WHERE 1=1
+      """
+    val args = py.list()
+    if userId != "" then
+      sql = sql + " AND a.user_id = ?"
+      args.append(userId)
+    if sessionId != "" then
+      sql = sql + " AND a.session_id = ?"
+      args.append(sessionId)
+    if success == "1" || success == "0" then
+      sql = sql + " AND a.success = ?"
+      args.append(success)
+    sql = sql + " ORDER BY a.id DESC LIMIT ?"
+    args.append(limit)
+
+    val conn = DB.openSqlite(dsn)
+    val cur  = conn.execute(sql, args)
+    val arr  = py.list()
+    for row in py.iter(cur.fetchall()) do
+      arr.append(py.dict:
+        "id"          ~ row[0].asInt
+        "username"    ~ row[1].asString
+        "session_id"  ~ row[2].asString
+        "sql_text"    ~ row[3].asString
+        "op_type"     ~ row[4].asString
+        "tables_used" ~ row[5].asString
+        "executed_at" ~ row[6].asString
+        "success"     ~ (row[7].asInt == 1)
+        "row_count"   ~ row[8].asInt
+        "error_text"  ~ row[9].asString)
+    conn.close()
+    Response.json(py.dict("entries" ~ arr))
+
