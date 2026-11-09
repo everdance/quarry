@@ -89,7 +89,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private var sourceStatus  : Map[String, DsStatus]  = Map()
   private val admin = new AdminApi(adminDb)
   private val auth  = new Auth(adminDb)
-  private val db    = new DbPool()
+  private val db    = new DbPool(config.datasources)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
@@ -159,15 +159,14 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
   // ── data source heartbeat ──────────────────────────────────────────────────
 
-  //[ Warm up connection pools for Snowflake and Databricks datasources.
-    ! Acquires and immediately releases one connection per pooled datasource.
+  //[ Populate the schema cache for all datasources. For pooled drivers (Snowflake,
+    ! Databricks) this also warms up the connection pool as a side effect.
   //]
   def warmUp(): Unit receives stdout =
     for ds in config.datasources do
-      if (ds.kind == "snowflake" || ds.kind == "databricks") && ds.poolSize > 0 then
-        match db.open(ds)
-        case Err(msg) => println "  Warning: pool warm-up failed for \{ds.name}: \{msg}"
-        case Ok(conn) => conn.close()
+      match db.refreshSchema(ds.id)
+      case Err(msg) => println "  Warning: schema warm-up failed for \{ds.name}: \{msg}"
+      case Ok(_)    => pass
 
   //[ Start a background daemon thread that pings each non-SQLite datasource
     ! every 20 seconds and caches the result in sourceStatus.
@@ -182,8 +181,10 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
   private def pingSources(): Unit receives stdout =
     for ds in config.datasources do
-      val ok ~ err = db.ping(ds)
-      if !ok then
+      val ok ~ err = db.ping(ds.id)
+      if ok then
+        val _ = db.refreshSchema(ds.id)
+      else
         println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
       sourceStatus = sourceStatus ++ Map(ds.id ~ new DsStatus(ds.id, ds.name, ok, Clock.now()))
 
@@ -204,41 +205,24 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     ! datasources are still included.
   //]
   private def handleTablesInfo(user: UserAuth): Response receives request, appHome =
-    val arr    = py.list()
-    val errors = py.list()
-    for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
-      match db.open(ds)
-      case Err(msg) =>
-        errors.append(py.dict:
-          "id"    ~ ds.id
-          "name"  ~ ds.name
-          "error" ~ msg)
-      case Ok(conn) =>
-        match conn.tables()
-        case Err(msg) =>
-          errors.append(py.dict:
-            "id"    ~ ds.id
-            "name"  ~ ds.name
-            "error" ~ msg)
-        case Ok(tbls) =>
-          for tbl in tbls do
-            val colArr = py.list()
-            val cols = conn.tableColumns(tbl) rescue Err(_) => []
-            for col in cols do
-              colArr.append(py.dict:
-                "name"     ~ col.name
-                "type"     ~ col.colType
-                "nullable" ~ col.nullable
-                "pk"       ~ col.pk)
-            arr.append(py.dict:
-              "datasource"      ~ ds.id
-              "datasource_name" ~ ds.name
-              "name"            ~ tbl
-              "can_read"        ~ true
-              "can_write"       ~ user.canWrite
-              "columns"         ~ colArr)
-        conn.close()
-    Response.json(py.dict("tables" ~ arr, "datasource_errors" ~ errors))
+    val arr = py.list()
+    for s in db.schemas(user.dsBlacklist) do
+      for tbl in s.tables do
+        val colArr = py.list()
+        for col in s.columns.getOpt(tbl).getOrElse([]) do
+          colArr.append(py.dict:
+            "name"     ~ col.name
+            "type"     ~ col.colType
+            "nullable" ~ col.nullable
+            "pk"       ~ col.pk)
+        arr.append(py.dict:
+          "datasource"      ~ s.id
+          "datasource_name" ~ s.name
+          "name"            ~ tbl
+          "can_read"        ~ true
+          "can_write"       ~ user.canWrite
+          "columns"         ~ colArr)
+    Response.json(py.dict("tables" ~ arr))
 
   //[ POST /api/query — execute a user-supplied SELECT directly against one datasource.
     !
@@ -261,18 +245,12 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     if user.dsBlacklist.contains(dsId) then
       return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
 
-    val ds = config.datasources.find(d => d.id == dsId) rescue None =>
-      return Response.complete(Status.NotFound, Mime.Json, "{\"error\":\"datasource not found\"}")
-
-    val conn = db.open(ds) rescue Err(msg) =>
-      return Response.json(py.dict("type" ~ "error", "message" ~ "Connection failed: \{msg}"))
-
-    val tables = conn.tables() rescue Err(msg) =>
-      conn.close()
-      return Response.json(py.dict("type" ~ "error", "message" ~ "Failed to list tables: \{msg}"))
+    val tables = db.schema(dsId).map(s => s.tables).getOrElse([])
     if DB.validateQuery(sql, tables) is Some(err) then
-      conn.close()
       return Response.json(py.dict("type" ~ "error", "message" ~ err))
+
+    val conn = db.open(dsId) rescue Err(msg) =>
+      return Response.json(py.dict("type" ~ "error", "message" ~ "Connection failed: \{msg}"))
 
     val result = conn.query(sql, py.list()) rescue Err(msg) =>
       conn.close()
@@ -406,21 +384,10 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     ! excluded. Unreachable datasources are noted but don't abort the block.
   //]
   private def buildSchemaBlock(user: UserAuth): String =
-    var sections: List[String] = []
-    for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
-      match db.open(ds)
-      case Err(msg) =>
-        sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ") — unavailable: " + msg)
-      case Ok(conn) =>
-        match conn.tables()
-        case Err(msg) =>
-          conn.close()
-          sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ") — unavailable: " + msg)
-        case Ok(tables) =>
-          conn.close()
-          sections = sections + ("Datasource: " + ds.name + " (id: " + ds.id + ")\nTables: " + tables.join(", "))
-    if sections.isEmpty then ""
-    else "<datasource-context>\n" + sections.join("\n") + "</datasource-context>"
+    val schemas = db.schemas(user.dsBlacklist)
+    if schemas.isEmpty then return ""
+    val sections = schemas.map(s => "Datasource: \{s.name} id: \{s.id}\nTables: " + s.tables.join(", "))
+    "<datasource-context>\n" + sections.join("\n") + "</datasource-context>"
 
   private def handleStop(): Response receives request =
     val body = request.json().getOrElse(py.dict())
@@ -501,12 +468,10 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   //]
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
-    for ds in config.datasources if !user.dsBlacklist.contains(ds.id) do
-      match db.open(ds)
-      case Err(_) => pass
-      case Ok(conn) =>
-        val allTables = conn.tables() rescue Err(_) => []
-        conn.close()
+    for s in db.schemas(user.dsBlacklist) do
+      match config.datasources.find(d => d.id == s.id)
+      case None     => pass
+      case Some(ds) =>
         dsArr.append(py.dict:
           "id"        ~ ds.id
           "kind"      ~ ds.kind
@@ -519,7 +484,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
           "schema"    ~ ds.schema
           "warehouse" ~ ds.warehouse
           "http_path" ~ ds.httpPath
-          "tables"        ~ allTables.join(",")
+          "tables"        ~ s.tables.join(",")
           "can_write"     ~ user.canWrite
           "query_timeout" ~ ds.queryTimeout)
     Map(

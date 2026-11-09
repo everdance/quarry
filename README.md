@@ -1,11 +1,11 @@
 # DB Data Agent
 
-An LLM-powered SQL admin tool built on the [Harpe](https://harpe.dev) / [Jo](https://jo-lang.dev) framework. Connect it to one or more SQL databases and chat with your data — query, visualise, and update rows through a sandboxed AI agent that can only touch the tables you explicitly permit.
+An LLM-powered data agent tool built on the [Harpe](https://harpe.dev) / [Jo](https://jo-lang.dev) framework. Connect it to one or more data sources and chat with your data — query, visualise, and update rows through a sandboxed AI agent that can only touch the tables you explicitly permit.
 
 ## Features
 
 - **Natural-language SQL** — ask questions in plain English; the agent writes and runs the SQL
-- **Multi-database** — connect SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift, SQL Server, ClickHouse, or Databricks; the agent can query across all of them in one session
+- **Multi-database** — connect SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift, ClickHouse, or Databricks; the agent can query across all of them in one session
 - **Capability-based sandbox** — LLM-generated code is compiled against a narrow `SqlCap` interface; it cannot import database drivers, touch the filesystem, or bypass privilege checks
 - **Two-layer SQL enforcement** — compile-time (harpe) + runtime AST validation via [sqlglot](https://github.com/tobymao/sqlglot); DDL and cross-table access are blocked before execution
 - **Per-user privilege control** — admin panel to manage users, assign read/write access, and restrict datasource access per user
@@ -79,7 +79,6 @@ POSTGRES_PASSWORD=mypassword
 | `bigquery` | `project`, `schema` (dataset); auth via `GOOGLE_APPLICATION_CREDENTIALS` or ADC |
 | `snowflake` | `host` (account), `database`, `warehouse`, `user`, `password`, `schema` |
 | `redshift` | `host`, `port` (5439), `database`, `user`, `password`, `schema` |
-| `mssql` | `host`, `port` (1433), `database`, `user`, `password`, `schema` |
 | `clickhouse` | `host`, `port` (8123), `database`, `user`, `password` |
 | `databricks` | `host`, `http_path`, `token`, `schema` |
 
@@ -105,7 +104,7 @@ In Jo/Harpe, sandboxing is a compile-time guarantee. If `sqlite3` isn't passed i
 - Jo 0.14 + Harpe
 - `pip install -r requirements.txt`
 
-All DB drivers are bundled in `requirements.txt` (`psycopg2-binary`, `mysql-connector-python`, `google-cloud-bigquery`, `snowflake-connector-python`, `redshift_connector`, `pymssql`, `clickhouse-connect`, `databricks-sql-connector`).
+All DB drivers are bundled in `requirements.txt` (`psycopg2-binary`, `mysql-connector-python`, `google-cloud-bigquery`, `snowflake-connector-python`, `redshift_connector`, `clickhouse-connect`, `databricks-sql-connector`).
 
 ## License
 

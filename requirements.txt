@@ -29,9 +29,6 @@ snowflake-connector-python>=3.0
 # Redshift driver (optional — only needed when kind: redshift in config.yml)
 redshift_connector>=2.1
 
-# SQL Server driver (optional — only needed when kind: mssql in config.yml)
-pymssql>=2.3
-
 # ClickHouse driver (optional — only needed when kind: clickhouse in config.yml)
 clickhouse-connect>=0.7
 

@@ -78,7 +78,6 @@ private def run(): Unit receives stdout =
       case "bigquery"   => new BigqueryDriver(host, schema, timeoutSecs)
       case "snowflake"  => new SnowflakeDriver(host, user, password, database, warehouse, schema, timeoutSecs)
       case "redshift"   => new RedshiftDriver(host, port, user, password, database, schema, timeoutSecs)
-      case "mssql"      => new MssqlDriver(host, port, user, password, database, schema, timeoutSecs)
       case "clickhouse" => new ClickhouseDriver(host, port, user, password, database, timeoutSecs)
       case "databricks" => new DatabricksDriver(host, httpPath, password, schema, timeoutSecs)
       case _            => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
@@ -262,10 +261,6 @@ section Cap
   //[ Construct a SqlCap backed by an Amazon Redshift connection. //]
   def redshift(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
     new SqlCapImpl(id, new RedshiftDriver(host, port, user, password, database, schema, 0), tables, canWrite)
-
-  //[ Construct a SqlCap backed by a SQL Server / Azure SQL connection. //]
-  def mssql(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new MssqlDriver(host, port, user, password, database, schema, 0), tables, canWrite)
 
   //[ Construct a SqlCap backed by a ClickHouse connection. //]
   def clickhouse(id: String, host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =

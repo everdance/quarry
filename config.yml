@@ -69,17 +69,6 @@ datasources:
 #    password: ${RS_PASSWORD}
 #    schema: public
 
-# Uncomment to add a SQL Server / Azure SQL datasource:
-#  - id: mssql
-#    kind: mssql
-#    name: My SQL Server
-#    host: my-server.database.windows.net
-#    port: 1433
-#    database: my_database
-#    user: ${MS_USER}
-#    password: ${MS_PASSWORD}
-#    schema: dbo
-
 # Uncomment to add a ClickHouse datasource:
 #  - id: clickhouse
 #    kind: clickhouse
