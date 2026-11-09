@@ -5,16 +5,16 @@
   !   Authentication
   !     GET  /login              the login page
   !     GET  /api/auth           returns {authenticated, username, role, can_write}
-  !     POST /api/login          validates credentials, returns {token, username, role, can_write}
-  !     POST /api/logout         removes the token
+  !     POST /api/login          validates credentials, sets HttpOnly cookie `token`
+  !     POST /api/logout         clears the token cookie
   !
   !   Admin routes (role = 'admin' required):
   !     GET    /admin/users
   !     POST   /admin/users
   !     POST   /admin/users/delete
-  !     POST   /admin/users/write
+  !     POST   /admin/users/role
   !
-  !   All other /api/* routes require a valid `token` query parameter.
+  !   All other /api/* routes require a valid `token` cookie.
   !   Unknown or missing tokens get a 401.
   !
   !   SQL privilege scoping
@@ -81,7 +81,7 @@ import harpe.logging.Value
 
 // ── ChatServer ────────────────────────────────────────────────────────────────
 
-class DsStatus(id: String, name: String, available: Bool, lastChecked: Float)
+class DsStatus(id: String, name: String, available: Bool, error: String, lastChecked: Float)
 
 class ChatServer(brain: Model, name: String, home: String, adminDb: String, config: AppConfig)
   private var registry      : Map[String, Session]   = Map()
@@ -113,7 +113,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/admin/users")                   => withAdmin(u => admin.listUsers())
     case Request.Post("/admin/users")                  => withAdmin(u => admin.createUser())
     case Request.Post("/admin/users/delete")           => withAdmin(u => admin.deleteUser())
-    case Request.Post("/admin/users/write")            => withAdmin(u => admin.setCanWrite())
+    case Request.Post("/admin/users/role")             => withAdmin(u => admin.setRole())
     case Request.Post("/admin/users/blacklist")        => withAdmin(u => admin.setDsBlacklist())
     case Request.Get("/admin/audit")                   => withAdmin(u => admin.listAuditLog())
 
@@ -137,13 +137,13 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
   // ── auth helpers ──────────────────────────────────────────────────────────
 
-  //[ Read the auth token from the `token` query parameter. //]
-  private def tokenFromQuery(): String =
-    request.query("token").getOrElse("")
+  //[ Read the auth token from the `token` HttpOnly cookie. //]
+  private def tokenFromCookie(): String =
+    request.cookie("token").getOrElse("")
 
   //[ Wrap a GET handler: validate token or respond 401. //]
   private def withAuth(handler: UserAuth => Response): Response receives request, appHome =
-    val token = tokenFromQuery()
+    val token = tokenFromCookie()
     match auth.verify(token)
     case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) => handler(user)
@@ -177,16 +177,15 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private def heartbeat(): Unit receives stdout =
     while true do
       pingSources()
+      auth.purgeExpired()
       py.module("time").sleep(10.0)
 
   private def pingSources(): Unit receives stdout =
     for ds in config.datasources do
       val ok ~ err = db.ping(ds.id)
-      if ok then
-        val _ = db.refreshSchema(ds.id)
-      else
+      if !ok then
         println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
-      sourceStatus = sourceStatus ++ Map(ds.id ~ new DsStatus(ds.id, ds.name, ok, Clock.now()))
+      sourceStatus = sourceStatus ++ Map(ds.id ~ new DsStatus(ds.id, ds.name, ok, if ok then "" else err, Clock.now()))
 
   //[ GET /api/datasources/status — cached liveness for each datasource. //]
   private def handlesourceStatus(): Response =
@@ -196,6 +195,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
         "id"           ~ s.id
         "name"         ~ s.name
         "available"    ~ s.available
+        "error"        ~ s.error
         "last_checked" ~ s.lastChecked)
     Response.json(py.dict("datasources" ~ arr))
 
@@ -286,7 +286,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     Response.json(obj)
 
   private def handleAuth(): Response receives request, appHome =
-    val token = tokenFromQuery()
+    val token = tokenFromCookie()
     match auth.verify(token)
     case None =>
       Response.json(py.dict("authenticated" ~ false))
@@ -309,17 +309,15 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     val user = auth.verify(token) rescue None =>
       return Response.complete(Status.ServerError, Mime.Json, "{\"error\":\"auth error\"}")
 
-    Response.json: py.dict:
-      "token"     ~ token
-      "username"  ~ user.username
-      "role"      ~ user.role
-      "can_write" ~ user.canWrite
+    val tokenCookie = Response.cookie("token", token, 86400, false)
+    Response.json(
+      py.dict("ok" ~ true, "username" ~ user.username, "role" ~ user.role, "can_write" ~ user.canWrite),
+      headers = [tokenCookie])
 
   private def handleLogout(): Response receives request, appHome =
-    val body  = request.json().getOrElse(py.dict())
-    val token = body.get("token", "").asString
+    val token = tokenFromCookie()
     auth.logout(token)
-    Response.json(py.dict("ok" ~ true))
+    Response.json(py.dict("ok" ~ true), headers = [Response.cookie("token", "", 0, false)])
 
   // ── page & static assets ─────────────────────────────────────────────────
 

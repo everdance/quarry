@@ -6,7 +6,7 @@
   !   GET    /admin/users              list all users
   !   POST   /admin/users              create user
   !   POST   /admin/users/delete       remove user
-  !   POST   /admin/users/write        set can_write flag for a user
+  !   POST   /admin/users/role         change a user's role
   !
   ! A fresh admin DB connection is opened and closed within each request so
   ! that SQLite connections are never shared across threads.
@@ -25,10 +25,10 @@ class AdminApi(dsn: String)
   def listUsers(): Response receives request =
     val conn = DB.openSqlite(dsn)
     val cur  = conn.execute(
-      "SELECT id, username, role, can_write, ds_blacklist FROM _sa_users ORDER BY username", py.list())
+      "SELECT id, username, role, ds_blacklist FROM _sa_users ORDER BY username", py.list())
     val arr = py.list()
     for row in py.iter(cur.fetchall()) do
-      val blackRaw = row[4].asString
+      val blackRaw = row[3].asString
       val blackArr = py.list()
       if blackRaw != "" then
         for id in blackRaw.split(",") do
@@ -38,7 +38,6 @@ class AdminApi(dsn: String)
         "id"           ~ row[0].asInt
         "username"     ~ row[1].asString
         "role"         ~ row[2].asString
-        "can_write"    ~ (row[3].asInt == 1)
         "ds_blacklist" ~ blackArr)
     conn.close()
     Response.json(py.dict("users" ~ arr))
@@ -48,7 +47,6 @@ class AdminApi(dsn: String)
     val username  = body.get("username", "").asString.trim
     val password  = body.get("password", "").asString
     val role      = body.get("role", "viewer").asString
-    val canWrite  = body.get("can_write", false).asBool
 
     if username == "" || password == "" then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"username and password required\"}")
@@ -61,9 +59,8 @@ class AdminApi(dsn: String)
       args.append(username)
       args.append(hash)
       args.append(role)
-      args.append(if canWrite then 1 else 0)
       match py.try(db.execute(
-        "INSERT INTO _sa_users (username, password_hash, role, can_write) VALUES (?, ?, ?, ?)", args))
+        "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, ?)", args))
       case Err(_) =>
         db.close()
         Response.complete(Status.Conflict, Mime.Json, "{\"error\":\"username already exists\"}")
@@ -71,7 +68,7 @@ class AdminApi(dsn: String)
         val userId = cur.lastrowid
         db.commit()
         db.close()
-        Response.json(py.dict("id" ~ userId, "username" ~ username, "role" ~ role, "can_write" ~ canWrite))
+        Response.json(py.dict("id" ~ userId, "username" ~ username, "role" ~ role))
 
   def deleteUser(): Response receives request =
     val body   = request.json().getOrElse(py.dict())
@@ -87,18 +84,20 @@ class AdminApi(dsn: String)
       db.close()
       Response.json(py.dict("ok" ~ true))
 
-  def setCanWrite(): Response receives request =
-    val body     = request.json().getOrElse(py.dict())
-    val userId   = body.get("id", 0).asInt
-    val canWrite = body.get("can_write", false).asBool
+  def setRole(): Response receives request =
+    val body   = request.json().getOrElse(py.dict())
+    val userId = body.get("id", 0).asInt
+    val role   = body.get("role", "").asString
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
+    else if role != "viewer" && role != "editor" && role != "admin" then
+      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be viewer, editor, or admin\"}")
     else
       val db   = DB.openSqlite(dsn)
       val args = py.list()
-      args.append(if canWrite then 1 else 0)
+      args.append(role)
       args.append(userId)
-      val _ = db.execute("UPDATE _sa_users SET can_write = ? WHERE id = ?", args)
+      val _ = db.execute("UPDATE _sa_users SET role = ? WHERE id = ?", args)
       db.commit()
       db.close()
       Response.json(py.dict("ok" ~ true))
