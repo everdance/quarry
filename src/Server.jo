@@ -87,9 +87,10 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private var registry      : Map[String, Session]   = Map()
   private val registryLock   = threading.Lock()
   private var sourceStatus  : Map[String, DsStatus]  = Map()
-  private val admin = new AdminApi(adminDb)
-  private val auth  = new Auth(adminDb)
-  private val db    = new DbPool(config.datasources)
+  private val admin       = new AdminApi(adminDb)
+  private val auth        = new Auth(adminDb)
+  private val db          = new DbPool(config.datasources)
+  private val rateLimiter = new RateLimiter(20, 60.0)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
@@ -126,8 +127,8 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/api/subscribe")                 => withAuth(u => handleSubscribe())
     case Request.Get("/api/file")                      => withAuth(u => handleFile())
 
-    case Request.Post("/api/query")                    => withAuth(u => handleDirectQuery(u))
-    case Request.Post("/api/message")                  => withAuth(u => handleMessage(u))
+    case Request.Post("/api/query")                    => withRateLimit(u => handleDirectQuery(u))
+    case Request.Post("/api/message")                  => withRateLimit(u => handleMessage(u))
     case Request.Post("/api/stop")                     => withAuth(u => handleStop())
     case Request.Post("/api/approval")                 => withAuth(u => handleApproval())
 
@@ -147,6 +148,17 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     match auth.verify(token)
     case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) => handler(user)
+
+  //[ Wrap a handler: validate token, then enforce per-user rate limit. //]
+  private def withRateLimit(handler: UserAuth => Response): Response receives request, appHome =
+    withAuth:
+      user =>
+        val allowed ~ retryAfter = rateLimiter.check(user.userId)
+        if !allowed then
+          Response.complete(Status.TooManyRequests, Mime.Json,
+            "{\"error\":\"rate_limit_exceeded\"}",
+            [Http.Header("Retry-After", retryAfter.toString)])
+        else handler(user)
 
   //[ Wrap a GET handler: require role = 'admin'. //]
   private def withAdmin(handler: UserAuth => Response): Response receives request, appHome =
