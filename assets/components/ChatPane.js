@@ -37,7 +37,7 @@ window.AppComponents.ChatPane = {
       store.tableList.forEach(function (tbl) {
         var dsId = tbl.datasource || 'default';
         if (!groups[dsId]) {
-          groups[dsId] = { id: dsId, name: tbl.datasource_name || dsId, tables: [] };
+          groups[dsId] = { id: dsId, name: AppStore.dsDisplayName(dsId), tables: [] };
           order.push(dsId);
         }
         groups[dsId].tables.push(tbl.name);

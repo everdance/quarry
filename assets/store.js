@@ -641,6 +641,19 @@
     }).then(function (r) { return r.json(); });
   }
 
+  // ── Display helpers ───────────────────────────────────────────────────────────
+
+  var DS_DISPLAY_NAMES = { '__uploads__': 'Uploads' };
+
+  function dsDisplayName(dsId) {
+    if (DS_DISPLAY_NAMES[dsId]) return DS_DISPLAY_NAMES[dsId];
+    var entry = store.tableList.find(function (t) { return (t.datasource || 'default') === dsId; });
+    if (entry && entry.datasource_name) return entry.datasource_name;
+    var errEntry = store.dsErrors.find(function (ds) { return ds.id === dsId; });
+    if (errEntry && errEntry.name) return errEntry.name;
+    return dsId;
+  }
+
   function apiFileUrl(session, fileRef) {
     return '/api/file?session=' + encodeURIComponent(session) + '&name=' + encodeURIComponent(fileRef);
   }
@@ -728,6 +741,7 @@
     clearDataPane: clearDataPane,
     selectMessage: selectMessage,
     runDirectQuery: runDirectQuery,
+    dsDisplayName: dsDisplayName,
     apiFileUrl: apiFileUrl,
     uploadFile: uploadFile,
     loadSavedQueries: loadSavedQueries,

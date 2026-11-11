@@ -10,13 +10,9 @@ window.AppComponents.MessageBubble = {
       var session = store.currentSession;
       return session ? AppStore.apiFileUrl(session, name) : '#';
     }
-    // Resolve datasource IDs to display names using the sidebar's tableList
     var dsNames = computed(function () {
       var ids = (props.msg && props.msg.datasources) || [];
-      return ids.map(function (id) {
-        var entry = store.tableList.find(function (t) { return (t.datasource || 'default') === id; });
-        return (entry && entry.datasource_name) || id;
-      });
+      return ids.map(function (id) { return AppStore.dsDisplayName(id); });
     });
     function onBubbleClick(event) {
       var result = props.msg.result;

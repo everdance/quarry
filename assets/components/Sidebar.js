@@ -4,20 +4,8 @@ window.AppComponents.Sidebar = {
   setup: function () {
     var store = AppStore.store;
 
-    var dsNameMap = Vue.computed(function () {
-      var map = {};
-      store.tableList.forEach(function (tbl) {
-        var id = tbl.datasource || 'default';
-        if (!map[id]) map[id] = tbl.datasource_name || id;
-      });
-      store.dsErrors.forEach(function (ds) {
-        if (!map[ds.id]) map[ds.id] = ds.name || ds.id;
-      });
-      return map;
-    });
-
     function dsNameFor(dsId) {
-      return dsNameMap.value[dsId] || dsId;
+      return AppStore.dsDisplayName(dsId);
     }
 
     var deletingQueryId = Vue.ref(null);
