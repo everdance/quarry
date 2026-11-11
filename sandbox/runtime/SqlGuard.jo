@@ -58,13 +58,16 @@ section SqlGuard
                 if !saBlocked.isEmpty then
                   Some("Access denied: internal tables are not accessible: [" + saBlocked.join(", ") + "]")
                 else
-                  val allowedLower = tables.map(t => t.toLower())
-                  var blocked: List[String] = []
-                  for t in sqlTables do
-                    if !allowedLower.contains(t.toLower()) then blocked = blocked + t
-                  if !blocked.isEmpty then
-                    Some("Access denied: tables not in your accessible set: [" + blocked.join(", ") + "]")
-                  else None
+                  // Empty table list means no static whitelist (e.g. uploads datasource)
+                  if tables.isEmpty then None
+                  else
+                    val allowedLower = tables.map(t => t.toLower())
+                    var blocked: List[String] = []
+                    for t in sqlTables do
+                      if !allowedLower.contains(t.toLower()) then blocked = blocked + t
+                    if !blocked.isEmpty then
+                      Some("Access denied: tables not in your accessible set: [" + blocked.join(", ") + "]")
+                    else None
 
   // ── private ──────────────────────────────────────────────────────────────
 

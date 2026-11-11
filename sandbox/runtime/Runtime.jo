@@ -99,7 +99,7 @@ private class SqlCapImpl(
     tables.sortBy(t => t)
 
   def tableSchema(table: String): String =
-    if !tables.map(t => t.toLower()).contains(table.toLower()) then
+    if !tables.isEmpty && !tables.map(t => t.toLower()).contains(table.toLower()) then
       "Error: table '" + table + "' is not in your accessible set"
     else
       match py.try(driver.fetchSchema(table))

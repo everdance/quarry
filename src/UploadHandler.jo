@@ -1,0 +1,69 @@
+//[ UploadHandler.jo
+  !
+  ! Parses user-uploaded CSV or Excel files into a session-scoped SQLite database
+  ! (uploads.db in the session data directory). Each uploaded file becomes one
+  ! table, named after the sanitized filename.
+  !
+  ! The uploads datasource is injected into every sandbox guest environment as
+  ! id "__uploads__" with an empty table list, which signals SqlGuard to skip
+  ! the static whitelist and allow the agent to discover tables live via
+  ! sql.allowedTables().
+//]
+
+namespace admin
+
+import harpe.ffi.os
+
+section UploadHandler
+
+  //[ Parse a CSV or Excel file into a SQLite table.
+    ! `savedPath`  — the temp path harpe wrote the upload to
+    ! `filename`   — original client filename, used to detect format
+    ! `tableName`  — destination table name in uploads.db
+    ! `dbPath`     — path to the session's uploads.db
+    !
+    ! Returns columns ~ rowCount. Aborts on parse or write failure (caller wraps in py.try).
+  //]
+  def parse(savedPath: String, filename: String, tableName: String, dbPath: String): List[String] ~ Int =
+    val pandas  = py.module("pandas")
+    val sqlite3 = py.module("sqlite3")
+    val lower   = filename.toLower()
+    val df =
+      if lower.endsWith(".xlsx") || lower.endsWith(".xls") then pandas.read_excel(savedPath)
+      else pandas.read_csv(savedPath)
+
+    val rowCount = py.module("builtins").len(df).asInt
+    val conn     = sqlite3.connect(dbPath)
+    val _ = df.to_sql(tableName, conn, if_exists = "replace", index = false)
+    conn.commit()
+    conn.close()
+
+    var cols: List[String] = []
+    for col in py.iter(df.columns.tolist()) do
+      cols = cols + col.asString
+    cols ~ rowCount
+
+  //[ Derive a safe SQLite table name from a client filename. //]
+  def tableNameFrom(filename: String): String =
+    val re    = py.module("re")
+    val noExt = py.dynamic(filename).rsplit(".", 1)[0].asString
+    val clean = re.sub("[^a-zA-Z0-9_]", "_", py.dynamic(noExt)).asString
+    val dedup = re.sub("_+", "_", py.dynamic(clean)).asString
+    val trimmed = py.dynamic(dedup).strip("_").asString
+    if trimmed == "" then "uploaded_data"
+    else py.dynamic(trimmed).lower().asString
+
+  //[ Return the table names in an existing uploads.db, or [] if the file doesn't exist. //]
+  def uploadedTables(dbPath: String): List[String] =
+    if !os.path.isfile(dbPath) then []
+    else
+      val sqlite3 = py.module("sqlite3")
+      val conn    = sqlite3.connect(dbPath)
+      val cur     = conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+      var tables: List[String] = []
+      for row in py.iter(cur.fetchall()) do
+        tables = tables + row[0].asString
+      conn.close()
+      tables
+
+end

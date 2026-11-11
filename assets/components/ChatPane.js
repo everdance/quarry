@@ -11,9 +11,12 @@ window.AppComponents.ChatPane = {
     var computed = Vue.computed;
     var mainEl = ref(null);
     var textareaEl = ref(null);
+    var fileInputEl = ref(null);
     var helpOpen = ref(false);
     var showScrollBtn = ref(false);
     var longChatDismissed = ref(false);
+    var uploadStatus = ref('idle'); // 'idle' | 'uploading' | 'done' | 'error'
+    var uploadLabel = ref('');
 
     var LONG_CHAT_THRESHOLD = 20; // agent turns
 
@@ -101,10 +104,37 @@ window.AppComponents.ChatPane = {
       }
     }
 
+    function triggerFileInput() {
+      if (fileInputEl.value) fileInputEl.value.click();
+    }
+
+    function onFileSelected(e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      e.target.value = '';
+      uploadStatus.value = 'uploading';
+      uploadLabel.value = file.name;
+      AppStore.uploadFile(file)
+        .then(function (data) {
+          if (data.ok) {
+            uploadStatus.value = 'done';
+            uploadLabel.value = data.table + ' (' + data.rowCount + ' rows)';
+          } else {
+            uploadStatus.value = 'error';
+            uploadLabel.value = data.error || 'Upload failed';
+          }
+        })
+        .catch(function () {
+          uploadStatus.value = 'error';
+          uploadLabel.value = 'Upload failed';
+        });
+    }
+
     return {
       store: store,
       mainEl: mainEl,
       textareaEl: textareaEl,
+      fileInputEl: fileInputEl,
       onKeyDown: onKeyDown,
       onInput: onInput,
       onSend: onSend,
@@ -119,6 +149,10 @@ window.AppComponents.ChatPane = {
       showLongChatWarning: showLongChatWarning,
       longChatDismissed: longChatDismissed,
       newChat: AppStore.newChat,
+      triggerFileInput: triggerFileInput,
+      onFileSelected: onFileSelected,
+      uploadStatus: uploadStatus,
+      uploadLabel: uploadLabel,
     };
   },
   template: `
@@ -271,7 +305,20 @@ window.AppComponents.ChatPane = {
 
       <footer>
         <div class="pending" style="display:none"></div>
+        <div v-if="uploadStatus !== 'idle'" class="upload-status" :class="'upload-' + uploadStatus">
+          <span v-if="uploadStatus === 'uploading'">Uploading {{ uploadLabel }}\u2026</span>
+          <span v-else-if="uploadStatus === 'done'">Loaded: {{ uploadLabel }}</span>
+          <span v-else-if="uploadStatus === 'error'">{{ uploadLabel }}</span>
+          <button class="upload-dismiss icon-btn" @click="uploadStatus = 'idle'" title="Dismiss">&times;</button>
+        </div>
         <div class="composer">
+          <input ref="fileInputEl" type="file" accept=".csv,.xlsx,.xls" style="display:none"
+                 @change="onFileSelected" />
+          <button class="icon-btn composer-attach" title="Upload CSV or Excel" @click="triggerFileInput()" :disabled="store.busy || uploadStatus === 'uploading'">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+            </svg>
+          </button>
           <textarea
             ref="textareaEl"
             rows="1"

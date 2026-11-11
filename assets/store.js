@@ -636,6 +636,29 @@
     return '/api/file?session=' + encodeURIComponent(session) + '&name=' + encodeURIComponent(fileRef);
   }
 
+  function uploadFile(file) {
+    var fd = new FormData();
+    fd.append('file', file);
+    // Session ID goes in the query string so the server knows the destination
+    // directory before harpe starts writing the uploaded file.
+    var url = store.currentSession
+      ? '/api/upload?session=' + encodeURIComponent(store.currentSession)
+      : '/api/upload';
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: fd
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.ok && data.session && data.session !== store.currentSession) {
+          store.currentSession = data.session;
+          history.pushState({}, '', '/c/' + data.session);
+        }
+        return data;
+      });
+  }
+
   // ── Export ────────────────────────────────────────────────────────────────────
 
   window.AppStore = {
@@ -664,5 +687,6 @@
     selectMessage: selectMessage,
     runDirectQuery: runDirectQuery,
     apiFileUrl: apiFileUrl,
+    uploadFile: uploadFile,
   };
 })();
