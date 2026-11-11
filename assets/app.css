@@ -123,6 +123,33 @@ body.collapsed #sidebar { display: none; }
 .session-item:hover .session-delete { opacity: 1; }
 .session-delete:hover { color: var(--error); background: rgba(192,57,43,.08); }
 .session-delete svg { width: 14px; height: 14px; }
+
+/* Saved queries */
+.saved-queries { display: flex; flex-direction: column; gap: 2px; }
+.saved-query-item {
+  display: flex; align-items: center; gap: 4px;
+  padding: 2px 5px 2px 2px; border-radius: var(--radius); font-size: 13px;
+}
+.saved-query-item:hover { background: var(--agent); }
+.saved-query-item:hover .session-delete { opacity: 1; }
+.saved-query-main {
+  flex: 1; min-width: 0; cursor: pointer;
+  display: flex; flex-direction: column; gap: 1px; padding: 3px 6px;
+}
+.saved-query-name {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink);
+}
+.saved-query-ds { font-size: 11px; color: var(--muted); }
+.saved-query-confirm-text { flex: 1; font-size: 12px; color: var(--ink); padding-left: 6px; }
+.saved-query-confirm-yes {
+  font-size: 11px; padding: 2px 7px; border-radius: 4px; cursor: pointer; border: none;
+  background: var(--error); color: #fff; font-weight: 600;
+}
+.saved-query-confirm-no {
+  font-size: 11px; padding: 2px 7px; border-radius: 4px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--bg); color: var(--muted);
+}
+
 .sidebar-footer {
   flex: none; padding: 8px; border-top: 1px solid var(--line);
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -382,6 +409,27 @@ body.collapsed .opener { display: grid; }
 }
 .sql-edit-btn:hover { background: var(--line); color: var(--fg); }
 .sql-edit-btn svg { width: 12px; height: 12px; }
+.sql-save-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border: none; background: transparent;
+  border-radius: 4px; cursor: pointer; color: var(--muted); flex: none;
+}
+.sql-save-btn:hover { background: var(--line); color: var(--accent); }
+.sql-save-btn svg { width: 12px; height: 12px; }
+.sql-save-btn.sql-save-flash { color: var(--success); }
+
+/* SQL save panel */
+.sql-save-panel {
+  background: #0d1117; padding: 10px 14px; display: flex; flex-direction: column; gap: 8px;
+}
+.sql-save-input {
+  width: 100%; box-sizing: border-box;
+  background: #161b22; color: #e6edf3;
+  border: 1px solid #30363d; border-radius: 4px;
+  padding: 6px 8px; font-size: 13px; font-family: var(--font);
+  outline: none;
+}
+.sql-save-input:focus { border-color: var(--accent); }
 
 /* SQL edit panel */
 .sql-edit-panel {

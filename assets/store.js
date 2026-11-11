@@ -64,6 +64,9 @@
       directError: '',
     },
 
+    // ── Saved queries ─────────────────────────────────────────────────────────
+    savedQueries: [],   // [{ id, name, datasource, sql, created_at }]
+
     // ── Developer ─────────────────────────────────────────────────────────────
     showCodeTrace: false,
 
@@ -105,6 +108,7 @@
           store.authenticated = true;
           loadTableList();
           loadSessions();
+          loadSavedQueries();
           startDsHeartbeat();
           routeFromUrl();
         } else {
@@ -132,6 +136,7 @@
           store.authenticated = true;
           loadTableList();
           loadSessions();
+          loadSavedQueries();
           startDsHeartbeat();
           routeFromUrl();
           return { ok: true };
@@ -148,6 +153,7 @@
     store.sessionList = [];
     store.currentSession = null;
     store.messages = [];
+    store.savedQueries = [];
     clearDataPane();
   }
 
@@ -414,7 +420,8 @@
   function renderDataPaneResult(result) {
     var dp = store.dataPane;
 
-    // Reset edit state whenever a new result is rendered
+    // Reset edit state and show the pane whenever a result is rendered
+    dp.visible = true;
     dp.editMode = false;
     dp.editSql = '';
     dp.editDatasource = '';
@@ -505,19 +512,21 @@
       .then(function (data) {
         dp.directLoading = false;
         if (data.error) {
-          dp.directError = data.error;
+          if (dp.editMode) { dp.directError = data.error; }
+          else { renderDataPaneResult({ type: 'error', message: data.error, sql: sql, datasource: dsId }); }
           return;
         }
         if (data.type === 'error') {
-          dp.directError = data.message || 'Query error';
+          if (dp.editMode) { dp.directError = data.message || 'Query error'; }
+          else { renderDataPaneResult({ type: 'error', message: data.message || 'Query error', sql: data.sql || sql, datasource: dsId }); }
           return;
         }
         renderDataPaneResult(data);
-        dp.editMode = false;
       })
       .catch(function () {
         dp.directLoading = false;
-        dp.directError = 'Connection error';
+        if (dp.editMode) { dp.directError = 'Connection error'; }
+        else { renderDataPaneResult({ type: 'error', message: 'Connection error', sql: sql, datasource: dsId }); }
       });
   }
 
@@ -636,6 +645,39 @@
     return '/api/file?session=' + encodeURIComponent(session) + '&name=' + encodeURIComponent(fileRef);
   }
 
+  // ── Saved queries ─────────────────────────────────────────────────────────────
+
+  function loadSavedQueries() {
+    fetch('/api/saved-queries', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { store.savedQueries = data.queries || []; })
+      .catch(function () {});
+  }
+
+  function saveQuery(name, datasource, sql) {
+    return fetch('/api/saved-queries', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ name: name, datasource: datasource, sql: sql })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.id) store.savedQueries.unshift(data);
+        return data;
+      });
+  }
+
+  function deleteSavedQuery(id) {
+    store.savedQueries = store.savedQueries.filter(function (q) { return q.id !== id; });
+    fetch('/api/saved-query', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ id: id })
+    }).catch(function () { loadSavedQueries(); }); // re-sync on failure
+  }
+
   function uploadFile(file) {
     var fd = new FormData();
     fd.append('file', file);
@@ -688,5 +730,8 @@
     runDirectQuery: runDirectQuery,
     apiFileUrl: apiFileUrl,
     uploadFile: uploadFile,
+    loadSavedQueries: loadSavedQueries,
+    saveQuery: saveQuery,
+    deleteSavedQuery: deleteSavedQuery,
   };
 })();

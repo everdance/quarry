@@ -55,6 +55,16 @@ section Bootstrap
         error_text  TEXT
       )
     """, py.list())
+    val _ = db.execute("""
+      CREATE TABLE IF NOT EXISTS _sa_saved_queries (
+        id         INTEGER PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES _sa_users(id) ON DELETE CASCADE,
+        name       TEXT NOT NULL,
+        datasource TEXT NOT NULL,
+        sql        TEXT NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+      )
+    """, py.list())
     db.commit()
 
   private def seedAdmin(db: SqliteConn, username: String, password: String): Unit =

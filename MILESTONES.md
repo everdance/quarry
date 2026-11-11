@@ -6,26 +6,30 @@ Feature roadmap prioritized by impact and effort.
 
 ## Milestone 1 — Backend Foundations
 
-### 1. Rate Limiting
+### 1. Rate Limiting ✓
 No limits on message frequency. A rogue query or LLM bug can exhaust the DB or LLM API budget.
 
-- Add a per-user message rate limit (e.g. 20/min) in `src/Server.jo`.
-- Return HTTP 429 with a `Retry-After` header on breach.
-- File: `src/Server.jo`
+- Per-user sliding-window limiter (20 req/min) in `src/RateLimiter.jo`; self-pruning, no background thread.
+- `withRateLimit` wrapper applied to `/api/message`, `/api/query`, and `/api/upload` in `src/Server.jo`.
+- Returns HTTP 429 with `Retry-After` header on breach.
 
-### 2. User-Uploaded Tabular Data
-Users frequently need to cross-reference their own CSV/Excel data against the connected database. There is no upload path today.
+### 2. User-Uploaded Tabular Data ✓
+Users frequently need to cross-reference their own CSV/Excel data against the connected database.
 
-- Accept `multipart/form-data` file upload on a new `POST /api/upload` endpoint.
-- Parse CSV and Excel (via `pandas`) into a temporary SQLite table scoped to the session.
-- Register the temp table in the schema context so the LLM can JOIN against it.
-- Auto-drop temp tables on session close.
-- Files: `src/Server.jo` + new `src/UploadHandler.jo`
+- `POST /api/upload` accepts `multipart/form-data`; session ID via query param so the data dir is known before streaming.
+- CSV and Excel parsed via `pandas` into a session-scoped `uploads.db` SQLite database (`src/UploadHandler.jo`).
+- `__uploads__` datasource injected into every sandbox run; empty table list signals SqlGuard and `tableSchema` to skip the static whitelist and allow live discovery.
+- Schema context updated on first turn (via `buildSchemaBlock`) and uploaded table names injected as a note on subsequent turns.
+- Paperclip button in the composer with upload status banner (`assets/components/ChatPane.js`, `assets/store.js`).
+- `sandbox/jo.toml` now contains only `api`/`runtime`/`guest`; test modules moved to `sandbox/tests/jo.toml` so `RunCodeTool`'s `.py.done` glob always resolves to `guest.py.done`.
 
-### 3. Saved Queries
+### 3. Saved Queries ✓
 Allow users to name and save generated SQL for one-click re-runs, bypassing the LLM for repeat analyses.
 
-- Requires: new table in `admin.db`, new endpoints in `src/Server.jo`, UI in sidebar.
+- `_sa_saved_queries` table in `admin.db` (per-user, with `ON DELETE CASCADE`).
+- `src/SavedQueries.jo`: `GET /api/saved-queries`, `POST /api/saved-queries`, `DELETE /api/saved-query`.
+- DataPane: save button (floppy icon) next to Edit for SELECT results; inline name input with auto-derived default; "Saved!" flash on success.
+- Sidebar: "Saved queries" section; click runs query directly in data pane; inline delete confirmation.
 
 ### 4. Long Query Optimization & Async Execution
 Long-running queries block the SSE stream, hold the HTTP worker thread, and produce no feedback to the user. Queries that exceed ~5s should run asynchronously.
@@ -89,9 +93,9 @@ User personas:
 
 | # | Feature | Impact | Effort |
 |---|---------|--------|--------|
-| 1 | Rate limiting | High | Low |
-| 2 | User-uploaded tabular data | High | Medium |
-| 3 | Saved queries | Medium | Medium |
+| 1 | Rate limiting | High | Low | ✓ |
+| 2 | User-uploaded tabular data | High | Medium | ✓ |
+| 3 | Saved queries | Medium | Medium | ✓ |
 | 4 | Long query async + timeouts | High | Medium |
 | 5 | Pagination & large result perf | High | Medium |
 | UX | See Milestone 2 | Medium–High | Low–Medium |

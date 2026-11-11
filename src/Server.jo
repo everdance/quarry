@@ -17,6 +17,11 @@
   !   All other /api/* routes require a valid `token` cookie.
   !   Unknown or missing tokens get a 401.
   !
+  !   Saved queries (per-user):
+  !     GET    /api/saved-queries  list caller's saved queries
+  !     POST   /api/saved-queries  save a query { name, datasource, sql }
+  !     DELETE /api/saved-query    delete a query { id }
+  !
   !   User uploads:
   !     POST /api/upload         parse CSV/Excel → session-scoped SQLite uploads.db
   !
@@ -90,8 +95,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private var registry      : Map[String, Session]   = Map()
   private val registryLock   = threading.Lock()
   private var sourceStatus  : Map[String, DsStatus]  = Map()
-  private val admin       = new AdminApi(adminDb)
-  private val auth        = new Auth(adminDb)
+  private val admin         = new AdminApi(adminDb)
+  private val savedQueries  = new SavedQueries(adminDb)
+  private val auth          = new Auth(adminDb)
   private val db          = new DbPool(config.datasources)
   private val rateLimiter = new RateLimiter(20, 60.0)
   private val runTool: RunCodeTool =
@@ -129,6 +135,10 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/api/history")                   => withAuth(u => handleHistory(u))
     case Request.Get("/api/subscribe")                 => withAuth(u => handleSubscribe())
     case Request.Get("/api/file")                      => withAuth(u => handleFile())
+
+    case Request.Get("/api/saved-queries")             => withAuth(u => savedQueries.list(u))
+    case Request.Post("/api/saved-queries")            => withAuth(u => savedQueries.save(u))
+    case Request.Delete("/api/saved-query")            => withAuth(u => savedQueries.delete(u))
 
     case Request.Post("/api/upload")                   => withRateLimit(u => handleUpload(u))
     case Request.Post("/api/query")                    => withRateLimit(u => handleDirectQuery(u))

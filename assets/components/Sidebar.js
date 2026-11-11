@@ -20,6 +20,26 @@ window.AppComponents.Sidebar = {
       return dsNameMap.value[dsId] || dsId;
     }
 
+    var deletingQueryId = Vue.ref(null);
+
+    function runSavedQuery(q) {
+      AppStore.store.dataPane.visible = true;
+      AppStore.runDirectQuery(q.datasource, q.sql);
+    }
+
+    function confirmDeleteQuery(id) {
+      deletingQueryId.value = id;
+    }
+
+    function cancelDeleteQuery() {
+      deletingQueryId.value = null;
+    }
+
+    function doDeleteQuery(id) {
+      AppStore.deleteSavedQuery(id);
+      deletingQueryId.value = null;
+    }
+
     return {
       store: store,
       dsNameFor: dsNameFor,
@@ -27,6 +47,11 @@ window.AppComponents.Sidebar = {
       deleteSession: AppStore.deleteSession,
       newChat: AppStore.newChat,
       logout: AppStore.logout,
+      runSavedQuery: runSavedQuery,
+      deletingQueryId: deletingQueryId,
+      confirmDeleteQuery: confirmDeleteQuery,
+      cancelDeleteQuery: cancelDeleteQuery,
+      doDeleteQuery: doDeleteQuery,
     };
   },
   template: `
@@ -75,6 +100,32 @@ window.AppComponents.Sidebar = {
             </div>
           </div>
         </div>
+        <!-- Saved queries -->
+        <template v-if="store.savedQueries.length">
+          <div class="panel-section">Saved queries</div>
+          <div class="saved-queries">
+            <div v-for="q in store.savedQueries" :key="q.id" class="saved-query-item">
+              <template v-if="deletingQueryId === q.id">
+                <span class="saved-query-confirm-text">Delete "{{ q.name }}"?</span>
+                <button class="saved-query-confirm-yes" @click="doDeleteQuery(q.id)">Delete</button>
+                <button class="saved-query-confirm-no" @click="cancelDeleteQuery()">Cancel</button>
+              </template>
+              <template v-else>
+                <div class="saved-query-main" @click="runSavedQuery(q)">
+                  <span class="saved-query-name">{{ q.name }}</span>
+                  <span class="saved-query-ds">{{ dsNameFor(q.datasource) }}</span>
+                </div>
+                <button class="session-delete" title="Delete" @click.stop="confirmDeleteQuery(q.id)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6l-1 14H6L5 6"></path>
+                    <path d="M10 11v6"></path><path d="M14 11v6"></path>
+                  </svg>
+                </button>
+              </template>
+            </div>
+          </div>
+        </template>
       </div><!-- /.sidebar-middle -->
 
       <div class="sidebar-footer">
