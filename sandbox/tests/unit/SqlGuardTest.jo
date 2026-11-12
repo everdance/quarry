@@ -117,9 +117,11 @@ def sqlGuardSuite(): Unit receives thisSuite =
         check("blocked", isSome(err))
 
     suite: "empty table set", () =>
-      test: "any table reference is blocked when tables is empty", () =>
+      test: "empty table list bypasses the whitelist (uploads datasource behaviour)", () =>
+        // An empty list signals no static whitelist — the datasource (e.g. __uploads__)
+        // discovers its tables live. Any syntactically valid SELECT must be allowed.
         val err = SqlGuard.check("SELECT * FROM users", false, [])
-        check("blocked", isSome(err))
+        check("allowed", isNone(err))
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
