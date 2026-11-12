@@ -49,5 +49,5 @@ links = [
 start = "jo build --spec sandbox/jo.toml guest && jo run"
 unit = "jo run tests"
 test-integration = "jo run integration"
-test-sandbox = "jo run --spec sandbox/jo.toml sandbox-tests"
-test-sandbox-integration = "jo run --spec sandbox/jo.toml sandbox-integration"
+test-sandbox = "jo run --spec sandbox/tests/jo.toml sandbox-tests"
+test-sandbox-integration = "jo run --spec sandbox/tests/jo.toml sandbox-integration"
