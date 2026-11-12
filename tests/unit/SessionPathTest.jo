@@ -1,0 +1,73 @@
+//[ SessionPathTest.jo
+  !
+  ! Unit tests for Session.sanitizeName and Session.within — the two path-safety
+  ! helpers promoted to section Session during the Server.jo refactor.
+  !
+  ! Session.sanitizeName: strips directory components and rejects traversal tokens.
+  ! Session.within:       true iff a resolved path is inside (or equal to) a directory.
+  !
+  ! Both functions only do path string math via os.path; no I/O required.
+//]
+
+namespace tests.unit.SessionPathTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.Session
+
+def sessionPathSuite(): Unit receives thisSuite =
+  suite: "Session path helpers", () =>
+
+    // ── sanitizeName ────────────────────────────────────────────────────────
+
+    test: "simple name passes through unchanged", () =>
+      checkEquals("simple", Session.sanitizeName("20240101T120000-ab12"), "20240101T120000-ab12")
+
+    test: "empty string returns empty", () =>
+      checkEquals("empty", Session.sanitizeName(""), "")
+
+    test: "dot returns empty", () =>
+      checkEquals("dot", Session.sanitizeName("."), "")
+
+    test: "double-dot returns empty", () =>
+      checkEquals("dotdot", Session.sanitizeName(".."), "")
+
+    test: "Unix path — only basename is kept", () =>
+      checkEquals("unix path", Session.sanitizeName("/data/sessions/abc"), "abc")
+
+    test: "nested Unix path — only basename is kept", () =>
+      checkEquals("nested unix", Session.sanitizeName("/etc/passwd"), "passwd")
+
+    test: "Windows path — backslash replaced, basename kept", () =>
+      checkEquals("windows", Session.sanitizeName("C:\\Users\\foo\\bar"), "bar")
+
+    test: "traversal prefix /../ reduced to safe basename", () =>
+      checkEquals("traversal", Session.sanitizeName("../../etc/passwd"), "passwd")
+
+    test: "name with no path separators passes through", () =>
+      checkEquals("no sep", Session.sanitizeName("report.csv"), "report.csv")
+
+    // ── within ──────────────────────────────────────────────────────────────
+
+    test: "path directly inside dir is within", () =>
+      check("child", Session.within("/tmp/da-test", "/tmp/da-test/file.csv"))
+
+    test: "deeply nested path is within", () =>
+      check("deep", Session.within("/tmp/da-test", "/tmp/da-test/a/b/c.txt"))
+
+    test: "path equal to dir is within", () =>
+      check("equal", Session.within("/tmp/da-test", "/tmp/da-test"))
+
+    test: "sibling directory is not within", () =>
+      check("sibling", !Session.within("/tmp/da-test", "/tmp/da-other"))
+
+    test: "parent directory is not within", () =>
+      check("parent", !Session.within("/tmp/da-test", "/tmp"))
+
+    test: "prefix match without separator is not within", () =>
+      // /tmp/da-test2 must NOT be considered inside /tmp/da-test
+      check("prefix only", !Session.within("/tmp/da-test", "/tmp/da-test2"))
+

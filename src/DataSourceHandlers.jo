@@ -1,0 +1,141 @@
+//[ DataSourceHandlers.jo
+  !
+  ! Datasource-related HTTP handlers and periodic status refresh.
+  !
+  !   GET /api/datasources/status  — cached liveness for each datasource
+  !   GET /api/tables              — all tables with column metadata
+  !   POST /api/query              — execute a user-supplied SELECT directly
+  !
+  ! warmUp() is called once on startup. pingAll() is called periodically from
+  ! the heartbeat daemon owned by ChatServer (Server.jo).
+//]
+
+namespace admin
+
+import jo.IO.stdout
+import harpe.util.Clock
+import harpe.ffi.json
+import harpe.server.Http.Status
+import harpe.server.Http.Mime
+import harpe.server.request
+import harpe.server.Response
+import admin.db.*
+
+class DsStatus(id: String, name: String, available: Bool, error: String, lastChecked: Float)
+
+class DataSourceHandlers(config: AppConfig, db: DbPool, adminDb: String)
+  private var sourceStatus: Map[String, DsStatus] = Map()
+
+  //[ Populate the schema cache for all datasources on startup. //]
+  def warmUp(): Unit receives stdout =
+    for ds in config.datasources do
+      match db.refreshSchema(ds.id)
+      case Err(msg) => println "  Warning: schema warm-up failed for \{ds.name}: \{msg}"
+      case Ok(_)    => pass
+
+  //[ Ping every datasource once and update the cached status. Called from the
+    ! heartbeat daemon in Server.jo.
+  //]
+  def pingAll(): Unit receives stdout =
+    for ds in config.datasources do
+      val ok ~ err = db.ping(ds.id)
+      if !ok then
+        println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
+      sourceStatus = sourceStatus ++ Map(ds.id ~
+        new DsStatus(ds.id, ds.name, ok, if ok then "" else err, Clock.now()))
+
+  //[ GET /api/datasources/status — cached liveness for each datasource. //]
+  def handleSourceStatus(): Response =
+    val arr = py.list()
+    for _ ~ s in sourceStatus do
+      arr.append(py.dict:
+        "id"           ~ s.id
+        "name"         ~ s.name
+        "available"    ~ s.available
+        "error"        ~ s.error
+        "last_checked" ~ s.lastChecked)
+    Response.json(py.dict("datasources" ~ arr))
+
+  //[ GET /api/tables — all data tables across all datasources with column info. //]
+  def handleTablesInfo(user: UserAuth): Response =
+    val arr = py.list()
+    for s in db.schemas(user.dsBlacklist) do
+      for tbl in s.tables do
+        val colArr = py.list()
+        for col in s.columns.getOpt(tbl).getOrElse([]) do
+          colArr.append(py.dict:
+            "name"     ~ col.name
+            "type"     ~ col.colType
+            "nullable" ~ col.nullable
+            "pk"       ~ col.pk)
+        arr.append(py.dict:
+          "datasource"      ~ s.id
+          "datasource_name" ~ s.name
+          "name"            ~ tbl
+          "can_read"        ~ true
+          "can_write"       ~ user.canWrite
+          "columns"         ~ colArr)
+    Response.json(py.dict("tables" ~ arr))
+
+  //[ POST /api/query — execute a user-supplied SELECT directly against one datasource.
+    !
+    ! Bypasses the LLM agent loop. Runs the same SqlGuard-equivalent checks inline:
+    !   1. Must be a SELECT (no DDL, no INSERT/UPDATE)
+    !   2. No _sa_* internal table references
+    !   3. All referenced tables must be in the datasource's accessible set
+    !
+    ! Returns up to 100 rows. Never writes to the session transcript.
+    ! Body: { datasource: String, sql: String }
+  //]
+  def handleDirectQuery(user: UserAuth): Response receives request =
+    val body  = request.json().getOrElse(py.dict())
+    val dsId  = body.get("datasource", "").asString
+    val sql   = body.get("sql", "").asString.trim
+
+    if dsId == "" || sql == "" then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"datasource and sql required\"}")
+
+    if user.dsBlacklist.contains(dsId) then
+      return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
+
+    val tables = db.schema(dsId).map(s => s.tables).getOrElse([])
+    if DB.validateQuery(sql, tables) is Some(err) then
+      return Response.json(py.dict("type" ~ "error", "message" ~ err))
+
+    val conn = db.open(dsId) rescue Err(msg) =>
+      return Response.json(py.dict("type" ~ "error", "message" ~ "Connection failed: \{msg}"))
+
+    val result = conn.query(sql, py.list()) rescue Err(msg) =>
+      conn.close()
+      AuditLog.logQuery(adminDb, user.userId, "", sql, 0, false, "Query error: \{msg}")
+      return Response.json(py.dict("type" ~ "error", "message" ~ "Query error: \{msg}"))
+
+    conn.close()
+    val colArr = py.list()
+    for c in result.columns do colArr.append(c)
+    val allRows  = result.rows
+    val total    = py.module("builtins").len(allRows).asInt
+    AuditLog.logQuery(adminDb, user.userId, "", sql, total, true, "")
+    val rowArr   = py.list()
+    var rowsSeen = 0
+
+    for pyRow in py.iter(allRows) do
+      if rowsSeen < 100 then
+        val cells = py.list()
+        for cell in py.iter(pyRow) do
+          match py.try(json.dumps(cell))
+          case Ok(_) => cells.append(cell)
+          case Err(_) => cells.append(py.dynamic(cell.asString))
+        rowArr.append(cells)
+      rowsSeen = rowsSeen + 1
+    val obj = py.dict:
+      "type"       ~ "table"
+      "sql"        ~ sql
+      "datasource" ~ dsId
+      "columns"    ~ colArr
+      "rows"       ~ rowArr
+      "rowCount"   ~ total
+    if total > 100 then obj.set("truncated", true)
+    Response.json(obj)
+
+end

@@ -14,6 +14,10 @@ bcrypt>=4.0
 # yaml
 pyyaml>=6.0.3
 
+# CSV / Excel parsing for user data uploads
+pandas>=2.0
+openpyxl>=3.1
+
 # PostgreSQL driver (optional — only needed when DB_DSN=postgresql://)
 psycopg2-binary>=2.9
 
@@ -28,9 +32,6 @@ snowflake-connector-python>=3.0
 
 # Redshift driver (optional — only needed when kind: redshift in config.yml)
 redshift_connector>=2.1
-
-# SQL Server driver (optional — only needed when kind: mssql in config.yml)
-pymssql>=2.3
 
 # ClickHouse driver (optional — only needed when kind: clickhouse in config.yml)
 clickhouse-connect>=0.7

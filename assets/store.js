@@ -7,7 +7,6 @@
   var store = reactive({
     // ── Auth ────────────────────────────────────────────────────────────────
     authenticated: false,
-    authToken: sessionStorage.getItem('admin_token') || '',
     authUser: '',
     authRole: '',
 
@@ -65,6 +64,9 @@
       directError: '',
     },
 
+    // ── Saved queries ─────────────────────────────────────────────────────────
+    savedQueries: [],   // [{ id, name, datasource, sql, created_at }]
+
     // ── Developer ─────────────────────────────────────────────────────────────
     showCodeTrace: false,
 
@@ -73,11 +75,6 @@
   });
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
-
-  function apiUrl(path) {
-    var sep = path.indexOf('?') >= 0 ? '&' : '?';
-    return store.authToken ? path + sep + 'token=' + encodeURIComponent(store.authToken) : path;
-  }
 
   function normalizeRow(row) {
     var steps = row.steps || [];
@@ -102,7 +99,7 @@
   // ── Auth ──────────────────────────────────────────────────────────────────────
 
   function checkAuth() {
-    fetch(apiUrl('/api/auth'))
+    fetch('/api/auth', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         if (data.authenticated) {
@@ -111,6 +108,7 @@
           store.authenticated = true;
           loadTableList();
           loadSessions();
+          loadSavedQueries();
           startDsHeartbeat();
           routeFromUrl();
         } else {
@@ -124,6 +122,7 @@
     return fetch('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ username: username, password: password })
     })
       .then(function (r) {
@@ -131,14 +130,13 @@
         return r.json();
       })
       .then(function (data) {
-        if (data.token) {
-          store.authToken = data.token;
+        if (data.ok) {
           store.authUser = data.username || username;
           store.authRole = data.role || '';
-          sessionStorage.setItem('admin_token', store.authToken);
           store.authenticated = true;
           loadTableList();
           loadSessions();
+          loadSavedQueries();
           startDsHeartbeat();
           routeFromUrl();
           return { ok: true };
@@ -148,26 +146,21 @@
   }
 
   function logout() {
-    fetch('/api/logout?' + 'token=' + encodeURIComponent(store.authToken), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: store.authToken })
-    }).catch(function () {});
-    store.authToken = '';
+    fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(function () {});
     store.authUser = '';
     store.authRole = '';
-    sessionStorage.removeItem('admin_token');
     store.authenticated = false;
     store.sessionList = [];
     store.currentSession = null;
     store.messages = [];
+    store.savedQueries = [];
     clearDataPane();
   }
 
   // ── Sessions ──────────────────────────────────────────────────────────────────
 
   function loadSessions() {
-    fetch(apiUrl('/api/sessions'))
+    fetch('/api/sessions', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         store.sessionList = data.sessions || [];
@@ -196,9 +189,10 @@
   }
 
   function deleteSession(id) {
-    fetch(apiUrl('/api/session'), {
+    fetch('/api/session', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ session: id })
     })
       .then(function (r) { return r.json(); })
@@ -234,7 +228,7 @@
     store.streamPhase = 'idle';
     store.historyLoading = true;
 
-    fetch(apiUrl('/api/history') + '&session=' + encodeURIComponent(id))
+    fetch('/api/history?session=' + encodeURIComponent(id), { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         store.historyLoading = false;
@@ -260,11 +254,10 @@
 
     store.messages.push({ role: 'user', text: text, steps: [] });
 
-    var url = '/api/message?' + 'token=' + encodeURIComponent(store.authToken);
-
-    fetch(url, {
+    fetch('/api/message', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ text: text, session: store.currentSession || '' })
     })
       .then(function (r) {
@@ -381,9 +374,10 @@
   function cancelTurn() {
     if (store.stopSent || !store.currentSession) return;
     store.stopSent = true;
-    fetch('/api/stop?' + 'token=' + encodeURIComponent(store.authToken), {
+    fetch('/api/stop', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ session: store.currentSession })
     }).catch(function () {});
   }
@@ -426,7 +420,8 @@
   function renderDataPaneResult(result) {
     var dp = store.dataPane;
 
-    // Reset edit state whenever a new result is rendered
+    // Reset edit state and show the pane whenever a result is rendered
+    dp.visible = true;
     dp.editMode = false;
     dp.editSql = '';
     dp.editDatasource = '';
@@ -507,28 +502,31 @@
     var dp = store.dataPane;
     dp.directLoading = true;
     dp.directError = '';
-    fetch(apiUrl('/api/query'), {
+    fetch('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ datasource: dsId, sql: sql })
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         dp.directLoading = false;
         if (data.error) {
-          dp.directError = data.error;
+          if (dp.editMode) { dp.directError = data.error; }
+          else { renderDataPaneResult({ type: 'error', message: data.error, sql: sql, datasource: dsId }); }
           return;
         }
         if (data.type === 'error') {
-          dp.directError = data.message || 'Query error';
+          if (dp.editMode) { dp.directError = data.message || 'Query error'; }
+          else { renderDataPaneResult({ type: 'error', message: data.message || 'Query error', sql: data.sql || sql, datasource: dsId }); }
           return;
         }
         renderDataPaneResult(data);
-        dp.editMode = false;
       })
       .catch(function () {
         dp.directLoading = false;
-        dp.directError = 'Connection error';
+        if (dp.editMode) { dp.directError = 'Connection error'; }
+        else { renderDataPaneResult({ type: 'error', message: 'Connection error', sql: sql, datasource: dsId }); }
       });
   }
 
@@ -541,39 +539,39 @@
 
   function loadTableList() {
     store.tableListLoading = true;
-    fetch(apiUrl('/api/tables'))
+    fetch('/api/tables', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        var errors = data.datasource_errors || [];
-        errors.forEach(function (ds) { store.dsStatusCache[ds.id] = false; });
-        (data.tables || []).forEach(function (tbl) {
-          if (store.dsStatusCache[tbl.datasource] === undefined) store.dsStatusCache[tbl.datasource] = true;
-        });
         store.tableList = data.tables || [];
-        store.dsErrors = errors;
         store.tableListLoading = false;
       })
       .catch(function () { store.tableListLoading = false; });
+  }
+
+  function checkDsStatus() {
+    fetch('/api/datasources/status', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var changed = false;
+        var errors = [];
+        (data.datasources || []).forEach(function (ds) {
+          var prev = store.dsStatusCache[ds.id];
+          if (prev !== undefined && prev !== ds.available) changed = true;
+          store.dsStatusCache[ds.id] = ds.available;
+          if (!ds.available) errors.push(ds);
+        });
+        store.dsErrors = errors;
+        if (changed) loadTableList();
+      })
+      .catch(function () {});
   }
 
   var dsHeartbeatInterval = null;
 
   function startDsHeartbeat() {
     if (dsHeartbeatInterval) return;
-    dsHeartbeatInterval = setInterval(function () {
-      fetch(apiUrl('/api/datasources/status'))
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-          var changed = false;
-          (data.datasources || []).forEach(function (ds) {
-            var prev = store.dsStatusCache[ds.id];
-            if (prev !== undefined && prev !== ds.available) changed = true;
-            store.dsStatusCache[ds.id] = ds.available;
-          });
-          if (changed) loadTableList();
-        })
-        .catch(function () {});
-    }, 20000);
+    checkDsStatus();
+    dsHeartbeatInterval = setInterval(checkDsStatus, 20000);
   }
 
   function stopDsHeartbeat() {
@@ -594,53 +592,126 @@
     if (params.success !== '') qs.push('success=' + encodeURIComponent(params.success));
     if (params.limit) qs.push('limit=' + encodeURIComponent(params.limit));
     var path = '/admin/audit' + (qs.length ? '?' + qs.join('&') : '');
-    return fetch(apiUrl(path))
+    return fetch(path, { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) { return data.entries || []; })
       .catch(function () { return []; });
   }
 
   function loadAdminUsers() {
-    return fetch(apiUrl('/admin/users'))
+    return fetch('/admin/users', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) { return data.users || []; })
       .catch(function () { return []; });
   }
 
-  function setUserCanWrite(id, canWrite) {
-    fetch(apiUrl('/admin/users/write'), {
+  function setUserRole(id, role) {
+    return fetch('/admin/users/role', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: id, can_write: canWrite })
-    }).catch(function () {});
+      credentials: 'same-origin',
+      body: JSON.stringify({ id: id, role: role })
+    }).then(function (r) { return r.json(); });
   }
 
-  function addUser(username, password, role, canWrite) {
-    return fetch(apiUrl('/admin/users'), {
+  function addUser(username, password, role) {
+    return fetch('/admin/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: username, password: password, role: role, can_write: canWrite })
+      credentials: 'same-origin',
+      body: JSON.stringify({ username: username, password: password, role: role })
     }).then(function (r) { return r.json(); });
   }
 
   function deleteAdminUser(id) {
-    return fetch(apiUrl('/admin/users/delete'), {
+    return fetch('/admin/users/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ id: id })
     }).then(function (r) { return r.json(); });
   }
 
   function setUserDsBlacklist(id, blacklist) {
-    return fetch(apiUrl('/admin/users/blacklist'), {
+    return fetch('/admin/users/blacklist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
       body: JSON.stringify({ id: id, ds_blacklist: blacklist })
     }).then(function (r) { return r.json(); });
   }
 
+  // ── Display helpers ───────────────────────────────────────────────────────────
+
+  var DS_DISPLAY_NAMES = { '__uploads__': 'Uploads' };
+
+  function dsDisplayName(dsId) {
+    if (DS_DISPLAY_NAMES[dsId]) return DS_DISPLAY_NAMES[dsId];
+    var entry = store.tableList.find(function (t) { return (t.datasource || 'default') === dsId; });
+    if (entry && entry.datasource_name) return entry.datasource_name;
+    var errEntry = store.dsErrors.find(function (ds) { return ds.id === dsId; });
+    if (errEntry && errEntry.name) return errEntry.name;
+    return dsId;
+  }
+
   function apiFileUrl(session, fileRef) {
-    return apiUrl('/api/file') + '&session=' + encodeURIComponent(session) + '&name=' + encodeURIComponent(fileRef);
+    return '/api/file?session=' + encodeURIComponent(session) + '&name=' + encodeURIComponent(fileRef);
+  }
+
+  // ── Saved queries ─────────────────────────────────────────────────────────────
+
+  function loadSavedQueries() {
+    fetch('/api/saved-queries', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { store.savedQueries = data.queries || []; })
+      .catch(function () {});
+  }
+
+  function saveQuery(name, datasource, sql) {
+    return fetch('/api/saved-queries', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ name: name, datasource: datasource, sql: sql })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.id) store.savedQueries.unshift(data);
+        return data;
+      });
+  }
+
+  function deleteSavedQuery(id) {
+    store.savedQueries = store.savedQueries.filter(function (q) { return q.id !== id; });
+    fetch('/api/saved-query', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ id: id })
+    }).catch(function () { loadSavedQueries(); }); // re-sync on failure
+  }
+
+  function uploadFile(file) {
+    var fd = new FormData();
+    fd.append('file', file);
+    // Session ID goes in the query string so the server knows the destination
+    // directory before harpe starts writing the uploaded file.
+    var url = store.currentSession
+      ? '/api/upload?session=' + encodeURIComponent(store.currentSession)
+      : '/api/upload';
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: fd
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.ok && data.session && data.session !== store.currentSession) {
+          store.currentSession = data.session;
+          history.pushState({}, '', '/c/' + data.session);
+        }
+        return data;
+      });
   }
 
   // ── Export ────────────────────────────────────────────────────────────────────
@@ -663,13 +734,18 @@
     insertTemplate: insertTemplate,
     loadAdminUsers: loadAdminUsers,
     loadAuditLog: loadAuditLog,
-    setUserCanWrite: setUserCanWrite,
+    setUserRole: setUserRole,
     addUser: addUser,
     deleteAdminUser: deleteAdminUser,
     setUserDsBlacklist: setUserDsBlacklist,
     clearDataPane: clearDataPane,
     selectMessage: selectMessage,
     runDirectQuery: runDirectQuery,
+    dsDisplayName: dsDisplayName,
     apiFileUrl: apiFileUrl,
+    uploadFile: uploadFile,
+    loadSavedQueries: loadSavedQueries,
+    saveQuery: saveQuery,
+    deleteSavedQuery: deleteSavedQuery,
   };
 })();

@@ -1,14 +1,13 @@
 //[ DbAdapter.jo
   !
   ! Interface for a live database connection. Abstracts the underlying driver
-  ! (SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift, SQL Server,
+  ! (SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift,
   ! ClickHouse, Databricks).
   !
-  ! Obtain a connection via DbPool.open(ds).
+  ! Obtain a connection via DbPool.open(dsId).
   ! Always call close() when done — connections are held open until explicitly closed.
   !
-  ! Transaction model: exec() does NOT auto-commit. Call commit() explicitly
-  ! after a logical unit of work. script() auto-commits (DDL is self-contained).
+  ! Transaction model: exec() does NOT auto-commit — call commit() explicitly.
   !
   ! Parameter placeholders: always use ? in SQL passed to query() and exec().
   ! Each driver translates to its own native style internally.
@@ -29,6 +28,11 @@ class QueryResult(columns: List[String], rows: py.List)
 
 //[ Metadata for a single column returned by tableColumns(). //]
 class Column(name: String, colType: String, nullable: Bool, pk: Bool)
+
+//[ Cached schema for one datasource: its display name, table list, and per-table columns.
+  ! Returned by DbPool.schema(dsId) and DbPool.schemas(blacklist).
+//]
+class DsSchema(id: String, name: String, tables: List[String], columns: Map[String, List[Column]])
 
 //[ Abstraction over a live SQL database connection. //]
 interface DbAdapter
@@ -143,30 +147,66 @@ end
 //[ Per-process connection pool manager. Snowflake and Databricks with
   ! pool_size > 0 are pooled; all other drivers open a fresh connection.
   !
-  ! Pool state is fully encapsulated — callers see only open(ds).
-  ! Obtain via: val db = new DbPool()
+  ! Pool state is fully encapsulated — callers use open(dsId) and ping(dsId).
+  ! Obtain via: val db = new DbPool(config.datasources)
 //]
-class DbPool()
+class DbPool(datasources: List[DataSource])
   private var poolRegistry: Map[String, ConnPool] = Map()
-  private val poolLock = threading.Lock()
+  private val poolLock     = threading.Lock()
+  private val schemaCache  = new SchemaCache(datasources, 300)
 
-  //[ Open a connection. Routes through pool for snowflake/databricks with
-    ! pool_size > 0; opens a fresh connection for all other drivers.
+  //[ Open a connection by datasource ID. Routes through pool for snowflake/databricks
+    ! with pool_size > 0; opens a fresh connection for all other drivers.
+    ! Returns Err if the datasource ID is not registered.
   //]
-  def open(ds: DataSource): Result[DbAdapter, String] =
+  def open(dsId: String): Result[DbAdapter, String] =
+    val ds = datasources.find(d => d.id == dsId) rescue None =>
+      return Err("Datasource '" + dsId + "' not found")
     if (ds.kind == "snowflake" || ds.kind == "databricks") && ds.poolSize > 0 then
       pool(ds).acquire()
     else
       DB.connect(ds)
 
-  //[ Ping a datasource to test liveness. Opens a connection and calls ping() on it. //]
-  def ping(ds: DataSource): Bool ~ String =
-    match open(ds)
+  //[ Ping a datasource by ID. Opens a connection and calls ping() on it. //]
+  def ping(dsId: String): Bool ~ String =
+    match open(dsId)
     case Err(msg) => false ~ msg
     case Ok(conn) =>
       val result = conn.ping()
       conn.close()
       result
+
+  //[ Fetch tables and column metadata from the live database and update the schema cache.
+    ! For pooled drivers (Snowflake, Databricks) this also warms up the connection pool.
+  //]
+  def refreshSchema(dsId: String): Result[Unit, String] =
+    val ds = datasources.find(d => d.id == dsId) rescue None =>
+      return Err("Datasource '" + dsId + "' not found")
+    val conn = open(dsId) rescue Err(msg) => return Err(msg)
+    val tables = conn.tables() rescue Err(msg) =>
+      conn.close()
+      return Err(msg)
+    var colMap: Map[String, List[Column]] = Map()
+    for tbl in tables do
+      val cols = conn.tableColumns(tbl) rescue Err(_) => []
+      colMap = colMap ++ Map(tbl ~ cols)
+    conn.close()
+    Ok(schemaCache.update(dsId, ds.name, tables, colMap))
+
+  //[ Refresh schema for all datasources. Per-datasource errors are silently ignored. //]
+  def refreshAllSchemas(): Unit =
+    for ds in datasources do
+      val _ = refreshSchema(ds.id)
+
+  //[ Return the cached schema for one datasource, or None if not yet cached. //]
+  def schema(dsId: String): Option[DsSchema] =
+    schemaCache.get(dsId)
+
+  //[ Return cached schemas for all datasources not in the blacklist.
+    ! Datasources with no cached entry are omitted. Order follows config.
+  //]
+  def schemas(blacklist: List[String]): List[DsSchema] =
+    schemaCache.getAll(blacklist)
 
   private def pool(ds: DataSource): ConnPool =
     poolLock.acquire()
@@ -215,10 +255,6 @@ section DB
     case "redshift" =>
       match py.try(new RedshiftAdapter(ds))
       case Err(e) => Err("Cannot connect to Redshift: " + e.message)
-      case Ok(a)  => Ok(a)
-    case "mssql" =>
-      match py.try(new MssqlAdapter(ds))
-      case Err(e) => Err("Cannot connect to SQL Server: " + e.message)
       case Ok(a)  => Ok(a)
     case "clickhouse" =>
       match py.try(new ClickhouseAdapter(ds))

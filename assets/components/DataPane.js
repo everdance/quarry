@@ -13,7 +13,11 @@ window.AppComponents.DataPane = {
 
     var sqlInspectorEl = ref(null);
     var editTextareaEl = ref(null);
+    var saveNameEl = ref(null);
     var dpWidth = ref(360);
+    var saveMode = ref(false);
+    var saveName = ref('');
+    var saveFlash = ref(false);
 
     function startResize(e) {
       var startX = e.clientX;
@@ -52,6 +56,29 @@ window.AppComponents.DataPane = {
     function cancelEditMode() {
       dp.editMode = false;
       dp.directError = '';
+    }
+
+    function enterSaveMode() {
+      // Derive a default name: first table from SQL or truncated SQL
+      var sql = dp.sql || '';
+      var m = sql.match(/\bfrom\s+(\w+)/i);
+      saveName.value = m ? m[1] : sql.replace(/\s+/g, ' ').substring(0, 40).trim();
+      saveMode.value = true;
+      Vue.nextTick(function () { if (saveNameEl.value) saveNameEl.value.select(); });
+    }
+
+    function cancelSaveMode() {
+      saveMode.value = false;
+    }
+
+    function confirmSave() {
+      var name = saveName.value.trim();
+      if (!name || !dp.sql || !dp.datasource) return;
+      AppStore.saveQuery(name, dp.datasource, dp.sql).then(function () {
+        saveMode.value = false;
+        saveFlash.value = true;
+        setTimeout(function () { saveFlash.value = false; }, 1800);
+      });
     }
 
     function runQuery() {
@@ -97,6 +124,7 @@ window.AppComponents.DataPane = {
       dp: dp,
       sqlInspectorEl: sqlInspectorEl,
       editTextareaEl: editTextareaEl,
+      saveNameEl: saveNameEl,
       metaText: metaText,
       downloadUrl: downloadUrl,
       downloadClientCsv: downloadClientCsv,
@@ -106,6 +134,12 @@ window.AppComponents.DataPane = {
       enterEditMode: enterEditMode,
       cancelEditMode: cancelEditMode,
       runQuery: runQuery,
+      saveMode: saveMode,
+      saveName: saveName,
+      saveFlash: saveFlash,
+      enterSaveMode: enterSaveMode,
+      cancelSaveMode: cancelSaveMode,
+      confirmSave: confirmSave,
     };
   },
   template: `
@@ -135,10 +169,30 @@ window.AppComponents.DataPane = {
               <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
             </svg>
           </button>
+          <button v-if="dp.sql && dp.sqlType === 'select' && !dp.editMode && dp.datasource !== '__uploads__'"
+                  class="sql-save-btn" :class="{ 'sql-save-flash': saveFlash }"
+                  :title="saveFlash ? 'Saved!' : 'Save query'"
+                  @click.stop.prevent="enterSaveMode()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+              <polyline points="17 21 17 13 7 13 7 21"></polyline>
+              <polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+          </button>
         </summary>
 
         <!-- Static SQL display -->
-        <pre v-if="!dp.editMode" class="sql-inspector-code" :class="'sql-' + dp.sqlType">{{ dp.sql }}</pre>
+        <pre v-if="!dp.editMode && !saveMode" class="sql-inspector-code" :class="'sql-' + dp.sqlType">{{ dp.sql }}</pre>
+
+        <!-- Save mode -->
+        <div v-if="saveMode" class="sql-save-panel">
+          <input ref="saveNameEl" class="sql-save-input" v-model="saveName"
+                 placeholder="Query name" @keydown.enter="confirmSave()" @keydown.esc="cancelSaveMode()" />
+          <div class="sql-edit-actions">
+            <button class="sql-run-btn" :disabled="!saveName.trim()" @click="confirmSave()">Save</button>
+            <button class="sql-cancel-btn" @click="cancelSaveMode()">Cancel</button>
+          </div>
+        </div>
 
         <!-- Edit mode -->
         <div v-if="dp.editMode" class="sql-edit-panel">

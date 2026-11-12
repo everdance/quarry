@@ -1,0 +1,348 @@
+//[ SessionHandlers.jo
+  !
+  ! Owns the in-memory session registry and all HTTP handlers that create,
+  ! manage, or query sessions and their turn history.
+  !
+  !   POST   /api/message    — run one agent turn (buffered NDJSON)
+  !   POST   /api/stop       — cancel a running turn
+  !   POST   /api/approval   — approve / reject a pending tool call
+  !   GET    /api/subscribe  — receive buffered events for an active turn
+  !   GET    /api/sessions   — list persisted sessions
+  !   DELETE /api/session    — delete a session
+  !   GET    /api/history    — one session's committed messages
+  !   GET    /api/file       — download a session-scoped file
+//]
+
+namespace admin
+
+import harpe.ffi.secrets
+import harpe.util.Clock
+import harpe.ffi.time
+import harpe.ffi.json
+import harpe.ffi.os
+import harpe.util.File
+import harpe.ffi.threading
+
+import harpe.util.Process
+import harpe.Agent
+import admin.db.*
+import harpe.logging.logger
+import harpe.Model
+import harpe.Model.Message
+import harpe.Model.Assistant
+import harpe.Model.ToolResults
+import harpe.Model.Attachment
+import harpe.tools.*
+import harpe.context.WindowedContext
+import harpe.Tool
+import harpe.Handler
+import harpe.Toolset
+import harpe.Tool.ToolInput
+import harpe.server.Http.Status
+import harpe.server.Http.Mime
+import harpe.server.request
+import harpe.server.Response
+import harpe.transcript.Journal
+import harpe.turns.TurnData
+import harpe.logging.Value
+
+class SessionHandlers(
+    brain: Model, home: String, adminDb: String,
+    config: AppConfig, db: DbPool, runTool: RunCodeTool)
+
+  private var registry    : Map[String, Session] = Map()
+  private val registryLock = threading.Lock()
+
+  // ── turn handlers ─────────────────────────────────────────────────────────
+
+  //[ Buffer all NDJSON events for one turn, then return them as one response. //]
+  def handleMessage(user: UserAuth): Response receives request, appHome =
+    val body            = request.json().getOrElse(py.dict())
+    val text            = body.get("text", "").asString
+    val reqId           = body.get("session", "").asString
+    val sanitizedId     = Session.sanitizeName(reqId)
+    val attachmentItems = body.get("attachments", py.list()).cast[py.List]
+
+    val chunks = py.list()
+    val sink: Sink = (obj: py.Dict) =>
+      chunks.append(py.dynamic(json.dumps(obj) + "\n"))
+
+    if reqId != "" && sanitizedId != reqId then
+      sink(py.dict("type" ~ "error", "detail" ~ "invalid session"))
+    else if text.trim == "" && attachmentItems.size == 0 then
+      sink(py.dict("type" ~ "error", "detail" ~ "empty message"))
+    else
+      evictIdle()
+      val minted  = reqId == ""
+      val session = if minted then createSession(user) else openSession(sanitizedId, user)
+
+      if minted then sink(py.dict("type" ~ "session", "id" ~ session.id))
+
+      val attachments = parseAttachments(attachmentItems, Session.dataDir(session.id))
+      val turnReq     = Journal.payload("text" ~ text, "files" ~ uploadedFiles(attachments))
+      val basePrompt  = Model.userContent(text, attachments)
+
+      val isFirstTurn = minted || Session.load(session.id, user.userId).isEmpty
+      val schemaBlock = if isFirstTurn then buildSchemaBlock(user, session.id) else ""
+
+      val uploadsNote =
+        if !isFirstTurn then
+          val tbls = UploadHandler.uploadedTables(os.path.join(Session.dataDir(session.id), "uploads.db"))
+          if tbls.isEmpty then ""
+          else "[Uploaded tables in __uploads__: " + tbls.join(", ") + "]\n\n"
+        else ""
+
+      val fullPrompt =
+        if schemaBlock != "" then schemaBlock + "\n\n" + uploadsNote + basePrompt
+        else if uploadsNote != "" then uploadsNote + basePrompt
+        else basePrompt
+      session.runTurn(turnReq, fullPrompt, sink)
+
+    val ndjson = py.dynamic("").join(chunks).asString
+    Response.complete(Status.Success, Mime.Ndjson, ndjson)
+
+  def handleStop(): Response receives request =
+    val body = request.json().getOrElse(py.dict())
+    val id   = body.get("session", "").asString
+
+    registryLock.acquire()
+    if registry.getOpt(id) is Some(session) then session.requestStop()
+    registryLock.release()
+
+    Response.json(py.dict("ok" ~ true))
+
+  def handleApproval(): Response receives request =
+    val body       = request.json().getOrElse(py.dict())
+    val sessionId  = Session.sanitizeName(body.get("session", "").asString)
+    val approvalId = body.get("id", "").asString
+    val decision   = body.get("decision", "").asString
+
+    val accepted =
+      match residentSession(sessionId)
+      case Some(session) => session.decideApproval(approvalId, decision)
+      case None          => false
+
+    Response.json(py.dict("ok" ~ accepted))
+
+  //[ Buffer events from an in-progress turn, returning them when the turn ends. //]
+  def handleSubscribe(): Response receives request =
+    match residentSession(request.query("session").getOrElse(""))
+    case Some(session) if session.state is Active(_) =>
+      val chunks = py.list()
+      val sink: Sink = (obj: py.Dict) =>
+        chunks.append(py.dynamic(json.dumps(obj) + "\n"))
+      val subId = session.addSink(sink)
+      val _ = session.idle.wait()
+      session.removeSink(subId)
+      val ndjson = py.dynamic("").join(chunks).asString
+      Response.complete(Status.Success, Mime.Ndjson, ndjson)
+    case _ =>
+      Response.complete(Status.Success, Mime.Ndjson, "")
+
+  // ── sessions listing / history ────────────────────────────────────────────
+
+  def handleSessions(user: UserAuth): Response receives appHome =
+    val arr = py.list()
+    for m in Session.list(user.userId) do
+      val dsArr = py.list()
+      for ds in m.datasources do dsArr.append(ds)
+      arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time, "datasources" ~ dsArr))
+    Response.json(py.dict("sessions" ~ arr))
+
+  def handleDeleteSession(user: UserAuth): Response receives request, appHome =
+    val body      = request.json().getOrElse(py.dict())
+    val requested = body.get("session", "").asString
+    val id        = Session.sanitizeName(requested)
+
+    if id == "" || id != requested then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"ok\":false,\"error\":\"invalid session\"}")
+
+    registryLock.acquire()
+    val resident = registry.getOpt(id)
+    val active =
+      if registry.getOpt(id) is Some(session) then session.state is Active(_)
+      else false
+    if !active then registry = registry.remove(id)
+    registryLock.release()
+
+    if active then
+      return Response.complete(Status.Conflict, Mime.Json, "{\"ok\":false,\"error\":\"stop the running turn first\"}")
+
+    if resident is Some(session) then session.close()
+    Session.removeStored(id, user.userId)
+    Response.json(py.dict("ok" ~ true))
+
+  def handleHistory(user: UserAuth): Response receives request, appHome =
+    val id      = request.query("session").getOrElse("")
+    val dataDir = Session.existingDataDir(id)
+
+    val arr = py.list()
+    for record in Session.loadRecords(id, user.userId) do
+      for row in py.iter(TurnView.rows(record, dataDir)) do arr.append(row)
+
+    Response.json: py.dict:
+      "messages" ~ arr
+      "state"    ~ stateToJson(residentState(id))
+
+  def handleFile(): Response receives request, appHome =
+    val name = Session.sanitizeName(request.query("name").getOrElse(""))
+    match Session.existingDataDir(request.query("session").getOrElse(""))
+    case None => Response.notFound()
+    case Some(dir) =>
+      val p = os.path.join(dir, name)
+      if name == "" || !os.path.isfile(p) || !Session.within(dir, p) then
+        Response.notFound()
+      else
+        Response.file(p)
+
+  // ── session lifecycle ─────────────────────────────────────────────────────
+
+  private def residentSession(id: String): Option[Session] =
+    registryLock.acquire()
+    val found = registry.getOpt(id)
+    registryLock.release()
+    found
+
+  private def residentState(id: String): SessionState =
+    match residentSession(id)
+    case Some(session) => session.state
+    case None          => Idle
+
+  //[ The toolset for one session, scoped to this user's SQL privileges. //]
+  private def tools(id: String, user: UserAuth): Toolset receives appHome =
+    val dataDir = os.path.abspath(Session.dataDir(id))
+    SkillTools.toolset(os.path.join(home, "skills"))
+      ++ runTool.toolset(guestEnv(dataDir, user))
+
+  //[ Environment variables handed to every guest program for this user. //]
+  private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
+    val dsArr = py.list()
+    for s in db.schemas(user.dsBlacklist) do
+      match config.datasources.find(d => d.id == s.id)
+      case None     => pass
+      case Some(ds) =>
+        dsArr.append(py.dict:
+          "id"            ~ ds.id
+          "kind"          ~ ds.kind
+          "dsn"           ~ ds.dsn
+          "host"          ~ ds.host
+          "port"          ~ ds.port
+          "user"          ~ ds.user
+          "password"      ~ ds.password
+          "database"      ~ ds.database
+          "schema"        ~ ds.schema
+          "warehouse"     ~ ds.warehouse
+          "http_path"     ~ ds.httpPath
+          "tables"        ~ s.tables.join(",")
+          "can_write"     ~ user.canWrite
+          "query_timeout" ~ ds.queryTimeout)
+    // Always inject the session-scoped uploads datasource. Empty tables list tells
+    // SqlGuard to skip the static whitelist; the sandbox discovers actual tables live.
+    dsArr.append(py.dict:
+      "id"            ~ "__uploads__"
+      "kind"          ~ "sqlite"
+      "dsn"           ~ ("sqlite:///" + os.path.join(dataDir, "uploads.db"))
+      "host"          ~ ""
+      "port"          ~ 0
+      "user"          ~ ""
+      "password"      ~ ""
+      "database"      ~ ""
+      "schema"        ~ ""
+      "warehouse"     ~ ""
+      "http_path"     ~ ""
+      "tables"        ~ ""
+      "can_write"     ~ false
+      "query_timeout" ~ 0)
+    Map(
+      "HARPE_DATA_DIR"    ~ dataDir,
+      "HARPE_DATASOURCES" ~ json.dumps(dsArr))
+
+  //[ Build a schema block injected once at the start of a session. //]
+  private def buildSchemaBlock(user: UserAuth, sessionId: String): String receives appHome =
+    val schemas       = db.schemas(user.dsBlacklist)
+    val uploadsDbPath = os.path.join(Session.dataDir(sessionId), "uploads.db")
+    val uploadedTbls  = UploadHandler.uploadedTables(uploadsDbPath)
+
+    if schemas.isEmpty && uploadedTbls.isEmpty then return ""
+
+    var sections = schemas.map(s => "Datasource: \{s.name} id: \{s.id}\nTables: " + s.tables.join(", "))
+    if !uploadedTbls.isEmpty then
+      sections = sections + ("Datasource: Uploaded data id: __uploads__\nTables: " + uploadedTbls.join(", "))
+    "<datasource-context>\n" + sections.join("\n") + "</datasource-context>"
+
+  private def createSession(user: UserAuth): Session receives appHome =
+    val id      = time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
+    val context = new WindowedContext:
+      baseSystem = File.read(os.path.join(home, "AGENT.md"))
+      initial    = []
+
+    val session = new Session(id, user.userId, adminDb, home, brain, tools(id, user), context)
+    registryLock.acquire()
+    registry = registry ++ Map(id ~ session)
+    registryLock.release()
+    session
+
+  private def openSession(id: String, user: UserAuth): Session receives appHome =
+    registryLock.acquire()
+    val resident = registry.getOpt(id)
+    registryLock.release()
+
+    match resident
+    case Some(session) => session
+    case None =>
+      val context = new WindowedContext:
+        baseSystem = File.read(os.path.join(home, "AGENT.md"))
+        initial    = Session.load(id, user.userId)
+
+      val session = new Session(id, user.userId, adminDb, home, brain, tools(id, user), context)
+
+      registryLock.acquire()
+      val winner =
+        if registry.getOpt(id) is Some(existing) then existing
+        else
+          registry = registry ++ Map(id ~ session)
+          session
+      registryLock.release()
+      winner
+
+  private def evictIdle(): Unit =
+    val cutoff = Clock.now() - 1800.0
+    registryLock.acquire()
+    var kept: Map[String, Session] = Map()
+    for k ~ v in registry do
+      if v.lastActive >= cutoff then kept = kept ++ Map(k ~ v)
+    registry = kept
+    registryLock.release()
+
+  // ── helpers ───────────────────────────────────────────────────────────────
+
+  private def stateToJson(state: SessionState): py.Dict =
+    match state
+    case Idle            => py.dict("active" ~ false)
+    case Active(request) =>
+      py.dict:
+        "active"   ~ true
+        "text"     ~ TurnView.requestText(request)
+        "received" ~ TurnView.requestFiles(request)
+
+  private def parseAttachments(items: py.List, dataDir: String): List[Attachment] =
+    var atts: List[Attachment] = []
+    for aDyn in items do
+      val a    = aDyn.cast[py.Dict]
+      val name = Session.sanitizeName(a.get("name", "").asString)
+      if name != "" then
+        val att = Attachment:
+          name
+          a.get("size", 0).asInt
+          a.get("mime", "").asString
+          path = os.path.join(os.path.abspath(dataDir), name)
+        atts = atts + att
+    atts
+
+  private def uploadedFiles(attachments: List[Attachment]): Value =
+    var out: List[Value] = []
+    for a in attachments do
+      out = out + Journal.payload("name" ~ a.name, "size" ~ a.size, "mime" ~ a.mime)
+    out
+
+end

@@ -1,17 +1,17 @@
 # DB Data Agent
 
-An LLM-powered SQL admin tool built on the [Harpe](https://harpe.dev) / [Jo](https://jo-lang.dev) framework. Connect it to one or more SQL databases and chat with your data — query, visualise, and update rows through a sandboxed AI agent that can only touch the tables you explicitly permit.
+An LLM-powered data agent tool built on the [Harpe](https://harpe.dev) / [Jo](https://jo-lang.dev) framework. Connect it to one or more data sources and chat with your data — query, visualise, and update rows through a sandboxed AI agent that can only touch the tables you explicitly permit.
 
 ## Features
 
 - **Natural-language SQL** — ask questions in plain English; the agent writes and runs the SQL
-- **Multi-database** — connect multiple SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift, SQL Server, ClickHouse, or Databricks sources; the agent receives a separate `SqlCap` per datasource and can query across all of them in one session
+- **Multi-database** — connect SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift, ClickHouse, or Databricks; the agent can query across all of them in one session
 - **Capability-based sandbox** — LLM-generated code is compiled against a narrow `SqlCap` interface; it cannot import database drivers, touch the filesystem, or bypass privilege checks
 - **Two-layer SQL enforcement** — compile-time (harpe) + runtime AST validation via [sqlglot](https://github.com/tobymao/sqlglot); DDL and cross-table access are blocked before execution
-- **Per-user privilege control** — admin panel to manage users, assign read/write access, and blacklist specific datasources per user
-- **Charts** — bar, line, and pie charts rendered in the data pane alongside query results
+- **Per-user privilege control** — admin panel to manage users, assign read/write access, and restrict datasource access per user
+- **Charts** — bar, line, and pie charts rendered alongside query results
 
-## Quick start
+## Quick Start
 
 ```bash
 # 1. Install dependencies
@@ -29,7 +29,7 @@ Open `http://localhost:8765` — log in with the admin credentials from `config.
 
 ## Configuration
 
-All configuration lives in **`config.yml`** (committed; safe to share). Only credential fields (`user`, `password`, `token`, `api_key`) use `${ENV_VAR}` placeholders resolved from **`.env`** at startup. Everything else — hosts, ports, database names, schemas — is written directly in `config.yml`.
+All configuration lives in **`config.yml`** (committed; safe to share). Only credential fields (`user`, `password`, `token`, `api_key`) use `${ENV_VAR}` placeholders resolved from **`.env`** at startup.
 
 ```yaml
 server:
@@ -79,11 +79,10 @@ POSTGRES_PASSWORD=mypassword
 | `bigquery` | `project`, `schema` (dataset); auth via `GOOGLE_APPLICATION_CREDENTIALS` or ADC |
 | `snowflake` | `host` (account), `database`, `warehouse`, `user`, `password`, `schema` |
 | `redshift` | `host`, `port` (5439), `database`, `user`, `password`, `schema` |
-| `mssql` | `host`, `port` (1433), `database`, `user`, `password`, `schema` |
 | `clickhouse` | `host`, `port` (8123), `database`, `user`, `password` |
 | `databricks` | `host`, `http_path`, `token`, `schema` |
 
-## Local development
+## Local Development
 
 ```bash
 make seed    # (re)apply data/seed.sql to data/local.db
@@ -91,23 +90,21 @@ make reset   # wipe local.db and re-seed from scratch
 make vendor  # re-download vendored JS assets (Chart.js, markdown-it)
 ```
 
-The seed file at `data/seed.sql` contains a sample product catalog schema and test data.
+## Why Harpe + Jo?
+
+The agent generates and executes arbitrary Jo programs (`Guest.jo`) at runtime. Safely sandboxing LLM-generated code in Python is notoriously hard — `RestrictedPython` is fragile, and `import os`, `exec()`, and attribute tricks offer many escape vectors. Real isolation typically requires Docker or subprocess overhead.
+
+In Jo/Harpe, sandboxing is a compile-time guarantee. If `sqlite3` isn't passed in as a capability, guest code won't compile — there is no import mechanism to abuse. The `SqlCap` interface is the only surface the LLM-generated code can see; the type system enforces it. Runtime AST validation via sqlglot then acts as a second enforcement layer on top.
+
+**When SQL-only would be simpler:** if the use case is straightforward retrieval from a single datasource, the LLM can produce a SQL string that `DB.validateQuery` validates and executes directly — no sandbox needed. The Jo/sandbox architecture pays off specifically when the LLM needs to run multi-step programs (loop, transform, cross-source join, chart) in a regulated or high-trust environment.
 
 ## Requirements
 
-- Python 3.12+ (3.12 required for `sqlite3.connect(autocommit=True)`)
+- Python 3.12+
 - Jo 0.14 + Harpe
 - `pip install -r requirements.txt`
-- For PostgreSQL: `psycopg2-binary`
-- For MySQL: `mysql-connector-python`
-- For BigQuery: `google-cloud-bigquery` + `GOOGLE_APPLICATION_CREDENTIALS` or ADC
-- For Snowflake: `snowflake-connector-python`
-- For Redshift: `redshift_connector`
-- For SQL Server: `pymssql`
-- For ClickHouse: `clickhouse-connect`
-- For Databricks: `databricks-sql-connector`
 
-All drivers are included in `requirements.txt`.
+All DB drivers are bundled in `requirements.txt` (`psycopg2-binary`, `mysql-connector-python`, `google-cloud-bigquery`, `snowflake-connector-python`, `redshift_connector`, `clickhouse-connect`, `databricks-sql-connector`).
 
 ## License
 

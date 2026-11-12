@@ -193,6 +193,17 @@ class SessionMeta(id: String, title: String, time: Float, datasources: List[Stri
 class SessionFile(name: String, size: Int, mime: String, modified: Float)
 
 section Session
+  //[ Strip path separators and reject traversal tokens; return "" for unsafe input. //]
+  def sanitizeName(raw: String): String =
+    val base = os.path.basename(raw.replace("\\", "/"))
+    if base == "" || base == "." || base == ".." then "" else base
+
+  //[ True when path `p` is inside `dir` (both resolved to real paths). //]
+  def within(dir: String, p: String): Bool =
+    val realDir = os.path.realpath(dir)
+    val realP   = os.path.realpath(p)
+    realP == realDir || realP.startsWith(realDir + "/")
+
   def sessionPath(id: String, userId: Int): String receives appHome =
     os.path.join(appHome, "logs/sessions", userId.toString, id + ".jsonl")
 

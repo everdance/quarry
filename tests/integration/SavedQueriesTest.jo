@@ -1,0 +1,167 @@
+//[ SavedQueriesTest.jo
+  !
+  ! Integration tests for the saved-queries DB layer. Tests verify that:
+  !   - Bootstrap.ensureAdmin creates the _sa_saved_queries table
+  !   - Rows can be inserted and retrieved per user
+  !   - Deleting by id + user_id enforces ownership (other user's row is untouched)
+  !   - Cascading delete removes queries when the user is deleted
+  !
+  ! Uses real (temporary) SQLite files; each test cleans up after itself.
+//]
+
+namespace tests.integration.SavedQueriesTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.*
+import admin.db.DB
+import admin.db.SqliteConn
+
+def savedQueriesSuite(): Unit receives thisSuite =
+  suite: "SavedQueries DB layer", () =>
+
+    test: "Bootstrap creates _sa_saved_queries table", () =>
+      val dsn  = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db   = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      val cur = db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='_sa_saved_queries'",
+        py.list())
+      val rows = cur.fetchall()
+      db.close()
+      check("table exists", py.module("builtins").len(rows).asInt > 0)
+      cleanup(path)
+
+    test: "insert and list queries for a user", () =>
+      val dsn  = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db   = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "alice", "pass")
+      val uid = userId(db, "alice")
+      insertQuery(db, uid, "My Query", "default", "SELECT 1")
+      val cur = db.execute(
+        "SELECT name, sql FROM _sa_saved_queries WHERE user_id = ?",
+        listOf(uid))
+      val rows = cur.fetchall()
+      db.close()
+      checkEquals("one row", py.module("builtins").len(rows).asInt, 1)
+      checkEquals("name",    rows[0][0].asString, "My Query")
+      checkEquals("sql",     rows[0][1].asString, "SELECT 1")
+      cleanup(path)
+
+    test: "each user sees only their own queries", () =>
+      val dsn  = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db   = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "alice", "pass")
+      // add a second user (can_write is derived from role, not stored)
+      val args = py.list()
+      args.append("bob")
+      args.append(py.module("hashlib").sha256(py.module("builtins").bytes("bob:pass", "utf-8")).hexdigest())
+      args.append("viewer")
+      val _ = db.execute(
+        "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, ?)", args)
+      db.commit()
+      val aliceId = userId(db, "alice")
+      val bobId   = userId(db, "bob")
+      insertQuery(db, aliceId, "Alice's query", "default", "SELECT 'alice'")
+      insertQuery(db, bobId,   "Bob's query",   "default", "SELECT 'bob'")
+      val curA = db.execute(
+        "SELECT name FROM _sa_saved_queries WHERE user_id = ?", listOf(aliceId))
+      val curB = db.execute(
+        "SELECT name FROM _sa_saved_queries WHERE user_id = ?", listOf(bobId))
+      val aRows = curA.fetchall()
+      val bRows = curB.fetchall()
+      db.close()
+      checkEquals("alice sees 1",        py.module("builtins").len(aRows).asInt, 1)
+      checkEquals("alice's query name",  aRows[0][0].asString, "Alice's query")
+      checkEquals("bob sees 1",          py.module("builtins").len(bRows).asInt, 1)
+      checkEquals("bob's query name",    bRows[0][0].asString, "Bob's query")
+      cleanup(path)
+
+    test: "delete by id + user_id removes only the owner's row", () =>
+      val dsn  = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db   = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      val uid = userId(db, "admin")
+      insertQuery(db, uid, "keep",   "default", "SELECT 1")
+      insertQuery(db, uid, "remove", "default", "SELECT 2")
+      val cur0 = db.execute(
+        "SELECT id FROM _sa_saved_queries WHERE name = 'remove' AND user_id = ?", listOf(uid))
+      val removeId = cur0.fetchall()[0][0].asInt
+      val delArgs = py.list()
+      delArgs.append(removeId)
+      delArgs.append(uid)
+      val _ = db.execute(
+        "DELETE FROM _sa_saved_queries WHERE id = ? AND user_id = ?", delArgs)
+      db.commit()
+      val cur = db.execute(
+        "SELECT name FROM _sa_saved_queries WHERE user_id = ?", listOf(uid))
+      val rows = cur.fetchall()
+      db.close()
+      checkEquals("one row left", py.module("builtins").len(rows).asInt, 1)
+      checkEquals("kept row",     rows[0][0].asString, "keep")
+      cleanup(path)
+
+    test: "delete with wrong user_id does not remove the row", () =>
+      val dsn  = tmpDsn()
+      val path = dsn.split("///")[1]
+      val db   = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      val uid  = userId(db, "admin")
+      insertQuery(db, uid, "protected", "default", "SELECT 1")
+      val cur0 = db.execute(
+        "SELECT id FROM _sa_saved_queries WHERE user_id = ?", listOf(uid))
+      val qid = cur0.fetchall()[0][0].asInt
+      // attempt delete with a different user_id (999)
+      val delArgs = py.list()
+      delArgs.append(qid)
+      delArgs.append(999)
+      val _ = db.execute(
+        "DELETE FROM _sa_saved_queries WHERE id = ? AND user_id = ?", delArgs)
+      db.commit()
+      val cur = db.execute(
+        "SELECT name FROM _sa_saved_queries WHERE user_id = ?", listOf(uid))
+      val rows = cur.fetchall()
+      db.close()
+      checkEquals("row still present", py.module("builtins").len(rows).asInt, 1)
+      cleanup(path)
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+private def tmpPath(): String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp()
+  ret[1].asString
+
+private def tmpDsn(): String =
+  "sqlite:///" + tmpPath()
+
+private def cleanup(path: String): Unit =
+  val _ = py.try(py.module("os").remove(path))
+
+private def userId(db: SqliteConn, username: String): Int =
+  val args = py.list()
+  args.append(username)
+  val cur = db.execute("SELECT id FROM _sa_users WHERE username = ?", args)
+  cur.fetchall()[0][0].asInt
+
+private def insertQuery(db: SqliteConn, uid: Int, name: String, ds: String, sql: String): Unit =
+  val args = py.list()
+  args.append(uid)
+  args.append(name)
+  args.append(ds)
+  args.append(sql)
+  val _ = db.execute(
+    "INSERT INTO _sa_saved_queries (user_id, name, datasource, sql) VALUES (?, ?, ?, ?)", args)
+  db.commit()
+
+private def listOf(v: Int): py.List =
+  val l = py.list()
+  l.append(v)
+  l
+

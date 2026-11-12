@@ -1,0 +1,82 @@
+//[ UploadHandlerTest.jo
+  !
+  ! Integration tests for UploadHandler.parse and UploadHandler.uploadedTables.
+  ! Uses real temporary files and SQLite databases via pandas + sqlite3.
+//]
+
+namespace tests.integration.UploadHandlerTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.UploadHandler
+
+def uploadHandlerSuite(): Unit receives thisSuite =
+  suite: "UploadHandler", () =>
+
+    test: "uploadedTables returns empty list when db file does not exist", () =>
+      val result = UploadHandler.uploadedTables("/tmp/_nonexistent_uploads_test.db")
+      checkEquals("empty", result, [])
+
+    test: "parse creates a table and returns columns and row count", () =>
+      val csvPath = writeTmpCsv("id,name,value\n1,Alice,10\n2,Bob,20\n3,Carol,30\n")
+      val dbPath  = tmpFilePath()
+      val cols ~ rowCount = UploadHandler.parse(csvPath, "data.csv", "data", dbPath)
+      check("rowCount is 3", rowCount == 3)
+      check("cols contains id",    cols.contains("id"))
+      check("cols contains name",  cols.contains("name"))
+      check("cols contains value", cols.contains("value"))
+      cleanup(csvPath)
+      cleanup(dbPath)
+
+    test: "uploadedTables returns table names after parse", () =>
+      val csvPath = writeTmpCsv("x,y\n1,2\n")
+      val dbPath  = tmpFilePath()
+      val _ ~ _ = UploadHandler.parse(csvPath, "points.csv", "points", dbPath)
+      val tables  = UploadHandler.uploadedTables(dbPath)
+      check("points present", tables.contains("points"))
+      cleanup(csvPath)
+      cleanup(dbPath)
+
+    test: "parse with replace overwrites existing table", () =>
+      val csv1 = writeTmpCsv("a\n1\n")
+      val csv2 = writeTmpCsv("a\n2\n3\n")
+      val dbPath = tmpFilePath()
+      val _ ~ _ = UploadHandler.parse(csv1, "f.csv", "tbl", dbPath)
+      val _ ~ rc2 = UploadHandler.parse(csv2, "f.csv", "tbl", dbPath)
+      checkEquals("row count after replace", rc2, 2)
+      cleanup(csv1)
+      cleanup(csv2)
+      cleanup(dbPath)
+
+    test: "multiple parses into the same db produce separate tables", () =>
+      val csv1 = writeTmpCsv("x\n1\n")
+      val csv2 = writeTmpCsv("y\n2\n")
+      val dbPath = tmpFilePath()
+      val _ ~ _ = UploadHandler.parse(csv1, "a.csv", "table_a", dbPath)
+      val _ ~ _ = UploadHandler.parse(csv2, "b.csv", "table_b", dbPath)
+      val tables = UploadHandler.uploadedTables(dbPath)
+      check("table_a present", tables.contains("table_a"))
+      check("table_b present", tables.contains("table_b"))
+      cleanup(csv1)
+      cleanup(csv2)
+      cleanup(dbPath)
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+private def tmpFilePath(): String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp()
+  ret[1].asString
+
+private def writeTmpCsv(content: String): String =
+  val path = tmpFilePath()
+  val f = py.module("builtins").open(path, "w")
+  val _ = f.write(content)
+  f.close()
+  path
+
+private def cleanup(path: String): Unit =
+  val _ = py.try(py.module("os").remove(path))
+

@@ -1,0 +1,93 @@
+//[ SavedQueries.jo
+  !
+  ! Handlers for the saved-queries endpoints. All routes require a valid auth
+  ! token (enforced by withAuth in Server.jo). Queries are scoped per user —
+  ! each user sees only their own saved queries.
+  !
+  !   GET    /api/saved-queries    list caller's saved queries (newest first)
+  !   POST   /api/saved-queries    save a query  { name, datasource, sql }
+  !   DELETE /api/saved-query      delete one    { id }
+//]
+
+namespace admin
+
+import harpe.server.Http.Status
+import harpe.server.Http.Mime
+import harpe.server.request
+import harpe.server.Response
+import admin.db.*
+
+class SavedQueries(dsn: String)
+
+  def list(user: UserAuth): Response receives request =
+    val conn = DB.openSqlite(dsn)
+    val args = py.list()
+    args.append(user.userId)
+    val cur = conn.execute(
+      "SELECT id, name, datasource, sql, created_at FROM _sa_saved_queries WHERE user_id = ? ORDER BY id DESC",
+      args)
+    val arr = py.list()
+    for row in py.iter(cur.fetchall()) do
+      arr.append(py.dict:
+        "id"         ~ row[0].asInt
+        "name"       ~ row[1].asString
+        "datasource" ~ row[2].asString
+        "sql"        ~ row[3].asString
+        "created_at" ~ row[4].asString)
+    conn.close()
+    Response.json(py.dict("queries" ~ arr))
+
+  def save(user: UserAuth): Response receives request =
+    val body       = request.json().getOrElse(py.dict())
+    val name       = body.get("name", "").asString.trim
+    val datasource = body.get("datasource", "").asString.trim
+    val sql        = body.get("sql", "").asString.trim
+    if name == "" then
+      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"name required\"}")
+    else if datasource == "" then
+      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"datasource required\"}")
+    else if sql == "" then
+      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"sql required\"}")
+    else
+      val conn = DB.openSqlite(dsn)
+      val args = py.list()
+      args.append(user.userId)
+      args.append(name)
+      args.append(datasource)
+      args.append(sql)
+      val cur = conn.execute(
+        "INSERT INTO _sa_saved_queries (user_id, name, datasource, sql) VALUES (?, ?, ?, ?)",
+        args)
+      val newId = cur.lastrowid
+      conn.commit()
+      // Fetch created_at that SQLite assigned
+      val args2 = py.list()
+      args2.append(newId)
+      val cur2 = conn.execute("SELECT created_at FROM _sa_saved_queries WHERE id = ?", args2)
+      val createdAt = cur2.fetchall()[0][0].asString
+      conn.close()
+      Response.json(py.dict:
+        "id"         ~ newId
+        "name"       ~ name
+        "datasource" ~ datasource
+        "sql"        ~ sql
+        "created_at" ~ createdAt)
+
+  def delete(user: UserAuth): Response receives request =
+    val body = request.json().getOrElse(py.dict())
+    val id   = body.get("id", 0).asInt
+    if id == 0 then
+      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
+    else
+      val conn = DB.openSqlite(dsn)
+      val args = py.list()
+      args.append(id)
+      args.append(user.userId)
+      // WHERE user_id ensures users can only delete their own queries
+      val _ = conn.execute(
+        "DELETE FROM _sa_saved_queries WHERE id = ? AND user_id = ?", args)
+      conn.commit()
+      conn.close()
+      Response.json(py.dict("ok" ~ true))
+
+end

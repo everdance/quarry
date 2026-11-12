@@ -1,0 +1,44 @@
+//[ RateLimiter.jo
+  !
+  ! Per-user sliding-window rate limiter. Tracks request timestamps in memory;
+  ! no background thread or external state required — windows self-prune on
+  ! each check() call.
+  !
+  ! check(userId) returns allowed ~ retryAfter:
+  !   allowed     — true when the request is within the limit
+  !   retryAfter  — seconds until the oldest in-window entry expires (0 when allowed)
+//]
+
+namespace admin
+
+import harpe.ffi.threading
+import harpe.util.Clock
+
+class RateLimiter(maxRequests: Int, windowSeconds: Float)
+  private var windows: Map[Int, List[Float]] = Map()
+  private val lock = threading.Lock()
+
+  //[ Check whether userId may proceed. Returns allowed ~ retryAfter seconds. //]
+  def check(userId: Int): Bool ~ Int =
+    val now    = Clock.now()
+    val cutoff = now - windowSeconds
+
+    lock.acquire()
+
+    val ts    = windows.getOrElse(userId, [])
+    val fresh = ts.select(t => t >= cutoff)
+
+    val allowed = fresh.size < maxRequests
+    val retryAfter =
+      if allowed then 0
+      else
+        match fresh
+        case [oldest, ..tail] =>
+          val wait = (oldest + windowSeconds - now).toInt
+          if wait < 1 then 1 else wait
+        case [] => 1
+
+    windows = windows ++ Map(userId ~ (if allowed then fresh + now else fresh))
+
+    lock.release()
+    allowed ~ retryAfter

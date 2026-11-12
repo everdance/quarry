@@ -11,7 +11,6 @@ window.AppComponents.AdminModal = {
     var newUsername = ref('');
     var newPassword = ref('');
     var newRole = ref('viewer');
-    var newCanWrite = ref(false);
     var addError = ref('');
     var expandedUserId = ref(null);
 
@@ -37,8 +36,8 @@ window.AppComponents.AdminModal = {
       return result;
     });
 
-    function setWrite(id, canWrite) {
-      AppStore.setUserCanWrite(id, canWrite);
+    function setRole(id, role) {
+      AppStore.setUserRole(id, role).then(function (data) { if (data.ok) refresh(); });
     }
 
     function addUser() {
@@ -46,7 +45,7 @@ window.AppComponents.AdminModal = {
       var u = newUsername.value.trim();
       var p = newPassword.value;
       if (!u || !p) { addError.value = 'Username and password are required.'; return; }
-      AppStore.addUser(u, p, newRole.value, newCanWrite.value)
+      AppStore.addUser(u, p, newRole.value)
         .then(function (data) {
           if (data.error) { addError.value = data.error; return; }
           newUsername.value = '';
@@ -87,11 +86,10 @@ window.AppComponents.AdminModal = {
       newUsername: newUsername,
       newPassword: newPassword,
       newRole: newRole,
-      newCanWrite: newCanWrite,
       addError: addError,
       expandedUserId: expandedUserId,
       allDatasources: allDatasources,
-      setWrite: setWrite,
+      setRole: setRole,
       addUser: addUser,
       deleteUser: deleteUser,
       toggleExpand: toggleExpand,
@@ -115,16 +113,21 @@ window.AppComponents.AdminModal = {
           <div v-if="!users.length" class="admin-empty">No users yet.</div>
           <table v-else class="admin-table">
             <thead>
-              <tr><th>Username</th><th>Role</th><th>Write</th><th>Restrict</th><th></th></tr>
+              <tr><th>Username</th><th>Role</th><th>Restrict</th><th></th></tr>
             </thead>
             <tbody>
               <template v-for="u in users" :key="u.id">
                 <tr :class="{ 'admin-row-expanded': expandedUserId === u.id }">
                   <td>{{ u.username }}</td>
-                  <td><span class="admin-role" :class="'admin-role-' + u.role">{{ u.role }}</span></td>
-                  <td class="admin-write-td">
-                    <input type="checkbox" :checked="!!u.can_write"
-                           @change="setWrite(u.id, $event.target.checked)">
+                  <td>
+                    <select v-if="u.username !== store.authUser"
+                            class="admin-role-select" :class="'admin-role-' + u.role"
+                            :value="u.role" @change="setRole(u.id, $event.target.value)">
+                      <option value="viewer">viewer</option>
+                      <option value="editor">editor</option>
+                      <option value="admin">admin</option>
+                    </select>
+                    <span v-else class="admin-role" :class="'admin-role-' + u.role">{{ u.role }}</span>
                   </td>
                   <td class="admin-restrict-td">
                     <button v-if="allDatasources.length > 0 && u.role !== 'admin' && u.username !== store.authUser"
@@ -153,7 +156,7 @@ window.AppComponents.AdminModal = {
                   </td>
                 </tr>
                 <tr v-if="expandedUserId === u.id && u.role !== 'admin' && u.username !== store.authUser" class="admin-blacklist-row">
-                  <td colspan="5">
+                  <td colspan="4">
                     <div class="admin-blacklist-panel">
                       <div class="admin-blacklist-label">Block datasource access for <strong>{{ u.username }}</strong>:</div>
                       <div class="admin-blacklist-list">
@@ -181,9 +184,6 @@ window.AppComponents.AdminModal = {
             <option value="editor">Editor</option>
             <option value="admin">Admin</option>
           </select>
-          <label class="admin-write-label">
-            <input type="checkbox" v-model="newCanWrite"> Can write
-          </label>
           <button id="add-user-btn" @click="addUser()">Add</button>
         </div>
         <div v-if="addError" class="admin-err">{{ addError }}</div>

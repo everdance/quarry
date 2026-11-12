@@ -1,0 +1,57 @@
+jo = "0.14"
+
+# api and runtime are re-declared here so sandbox-integration can depend on them
+# without coupling the test project to the parent's pre-built SAST.
+
+[module.api]
+kind = "lib"
+platform = "python"
+src = ["../API.jo"]
+depth = 1
+
+[module.runtime]
+kind = "lib"
+platform = "python"
+enable-ffi = true
+src = ["../runtime/"]
+depth = 2
+
+modules = ["api"]
+packages = [
+  { name = "harpe", version = "0.14" },
+]
+
+# sandbox-tests: unit tests for SqlGuard and related pure logic.
+[module.sandbox-tests]
+kind = "app"
+platform = "python"
+enable-ffi = true
+depth = 2
+src = ["../runtime/SqlGuard.jo", "unit/"]
+
+packages = [
+  { name = "jtest-python", version = "0.2" },
+]
+
+links = [
+  { from = "jo.main", to = "sandbox.tests.unit.main" },
+]
+
+# sandbox-integration: full-stack tests using real database connections.
+[module.sandbox-integration]
+kind = "app"
+platform = "python"
+enable-ffi = true
+depth = 3
+src = ["integration/"]
+
+modules = ["api", "runtime"]
+packages = [
+  { name = "harpe", version = "0.14" },
+  { name = "jtest-python", version = "0.2" },
+]
+
+links = [
+  { from = "jo.main",              to = "sandbox.tests.integration.main" },
+  { from = "sandbox.api.runTask",  to = "sandbox.tests.integration.runTask" },
+]
