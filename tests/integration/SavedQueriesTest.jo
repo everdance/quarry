@@ -58,14 +58,13 @@ def savedQueriesSuite(): Unit receives thisSuite =
       val path = dsn.split("///")[1]
       val db   = DB.openSqlite(dsn)
       Bootstrap.ensureAdmin(db, "alice", "pass")
-      // add a second user
+      // add a second user (can_write is derived from role, not stored)
       val args = py.list()
       args.append("bob")
       args.append(py.module("hashlib").sha256(py.module("builtins").bytes("bob:pass", "utf-8")).hexdigest())
       args.append("viewer")
-      args.append(true)
       val _ = db.execute(
-        "INSERT INTO _sa_users (username, password_hash, role, can_write) VALUES (?, ?, ?, ?)", args)
+        "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, ?)", args)
       db.commit()
       val aliceId = userId(db, "alice")
       val bobId   = userId(db, "bob")
