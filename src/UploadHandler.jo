@@ -13,6 +13,13 @@
 namespace admin
 
 import harpe.ffi.os
+import harpe.ffi.time
+import harpe.ffi.secrets
+import harpe.util.File
+import harpe.server.Http.Status
+import harpe.server.Http.Mime
+import harpe.server.request
+import harpe.server.Response
 
 section UploadHandler
 
@@ -52,6 +59,50 @@ section UploadHandler
     val trimmed = py.dynamic(dedup).strip("_").asString
     if trimmed == "" then "uploaded_data"
     else py.dynamic(trimmed).lower().asString
+
+  //[ POST /api/upload — parse a CSV or Excel file into the session's uploads.db.
+    !
+    ! Expects multipart/form-data with a `file` part (CSV or Excel).
+    ! The session ID is taken from the `?session=` query parameter. When absent a new
+    ! session dir is minted and its ID is returned so the client can adopt it.
+    !
+    ! Returns { ok, session, table, columns, rowCount } on success.
+  //]
+  def handleUpload(user: UserAuth): Response receives request, appHome =
+    val rawSid    = request.query("session").getOrElse("")
+    val sessionId = if rawSid != "" then Session.sanitizeName(rawSid) else ""
+
+    if sessionId != "" && !File.exists(Session.sessionPath(sessionId, user.userId)) then
+      return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"session not found\"}")
+
+    val id = if sessionId != "" then sessionId else mintSessionId()
+
+    val form = request.form(Session.dataDir(id)) rescue None =>
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"expected multipart/form-data with a file\"}")
+
+    match form.files("file")
+    case [] =>
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"no file uploaded\"}")
+    case [upload, .._] =>
+      val tableName = UploadHandler.tableNameFrom(upload.filename)
+      val dbPath    = os.path.join(os.path.abspath(Session.dataDir(id)), "uploads.db")
+
+      match py.try(UploadHandler.parse(upload.path, upload.filename, tableName, dbPath))
+      case Err(e) =>
+        Response.json(py.dict("ok" ~ false, "error" ~ "Parse error: \{e.message}"))
+      case Ok(cols ~ rowCount) =>
+        val _ = py.try(os.unlink(upload.path))  // temp file is in SQLite now; clean up
+        val colArr = py.list()
+        for c in cols do colArr.append(c)
+        Response.json: py.dict:
+          "ok"       ~ true
+          "session"  ~ id
+          "table"    ~ tableName
+          "columns"  ~ colArr
+          "rowCount" ~ rowCount
+
+  private def mintSessionId(): String =
+    time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
 
   //[ Return the table names in an existing uploads.db, or [] if the file doesn't exist. //]
   def uploadedTables(dbPath: String): List[String] =

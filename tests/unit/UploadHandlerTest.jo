@@ -1,0 +1,51 @@
+//[ UploadHandlerTest.jo
+  !
+  ! Unit tests for UploadHandler.tableNameFrom — the pure function that derives
+  ! a safe SQLite table name from a client filename.
+  ! No I/O: all tests are deterministic and in-process.
+//]
+
+namespace tests.unit.UploadHandlerTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.checkEquals
+import admin.UploadHandler
+
+def uploadHandlerUnitSuite(): Unit receives thisSuite =
+  suite: "UploadHandler.tableNameFrom", () =>
+
+    test: "strips .csv extension", () =>
+      checkEquals("csv", UploadHandler.tableNameFrom("sales.csv"), "sales")
+
+    test: "strips .xlsx extension", () =>
+      checkEquals("xlsx", UploadHandler.tableNameFrom("report.xlsx"), "report")
+
+    test: "strips .xls extension", () =>
+      checkEquals("xls", UploadHandler.tableNameFrom("data.xls"), "data")
+
+    test: "lowercases the result", () =>
+      checkEquals("lower", UploadHandler.tableNameFrom("SALES_2024.csv"), "sales_2024")
+
+    test: "replaces spaces with underscores", () =>
+      checkEquals("spaces", UploadHandler.tableNameFrom("my data.csv"), "my_data")
+
+    test: "replaces hyphens with underscores", () =>
+      checkEquals("hyphens", UploadHandler.tableNameFrom("q1-report.csv"), "q1_report")
+
+    test: "collapses consecutive underscores", () =>
+      checkEquals("dedup", UploadHandler.tableNameFrom("a--b  c.csv"), "a_b_c")
+
+    test: "strips leading and trailing underscores", () =>
+      checkEquals("trim", UploadHandler.tableNameFrom("_leading_trailing_.csv"), "leading_trailing")
+
+    test: "returns uploaded_data for a name that reduces to empty", () =>
+      checkEquals("empty", UploadHandler.tableNameFrom("---.csv"), "uploaded_data")
+
+    test: "handles filename with no extension", () =>
+      checkEquals("no ext", UploadHandler.tableNameFrom("rawfile"), "rawfile")
+
+    test: "preserves digits", () =>
+      checkEquals("digits", UploadHandler.tableNameFrom("data2024.csv"), "data2024")
+

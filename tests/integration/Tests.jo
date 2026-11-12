@@ -21,6 +21,8 @@ import jtest.suite
 import jtest.thisSuite
 import tests.integration.AuthTest
 import tests.integration.DbAdapterTest
+import tests.integration.SavedQueriesTest
+import tests.integration.UploadHandlerTest
 
 def main(): Unit receives stdout, args =
   val root = Testing.define("data-agent integration", () => suites())
@@ -30,3 +32,5 @@ private def suites(): Unit receives thisSuite =
   suite: "integration", () =>
     AuthTest.authSuite()
     DbAdapterTest.dbAdapterSuite()
+    SavedQueriesTest.savedQueriesSuite()
+    UploadHandlerTest.uploadHandlerSuite()

@@ -1,0 +1,69 @@
+//[ RateLimiterTest.jo
+  !
+  ! Unit tests for RateLimiter — the per-user sliding-window request limiter.
+  ! Uses large windows (60 s) so the tests run in well under a millisecond
+  ! and never depend on real time passing.
+//]
+
+namespace tests.unit.RateLimiterTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.RateLimiter
+
+def rateLimiterSuite(): Unit receives thisSuite =
+  suite: "RateLimiter", () =>
+
+    test: "first request is always allowed", () =>
+      val rl = new RateLimiter(3, 60.0)
+      val allowed ~ _ = rl.check(1)
+      check("allowed", allowed)
+
+    test: "all requests up to maxRequests are allowed", () =>
+      val rl = new RateLimiter(3, 60.0)
+      val a1 ~ _ = rl.check(1)
+      val a2 ~ _ = rl.check(1)
+      val a3 ~ _ = rl.check(1)
+      check("first",  a1)
+      check("second", a2)
+      check("third",  a3)
+
+    test: "request beyond maxRequests is blocked", () =>
+      val rl = new RateLimiter(2, 60.0)
+      val _ ~ _ = rl.check(1)
+      val _ ~ _ = rl.check(1)
+      val allowed ~ _ = rl.check(1)
+      check("third is blocked", !allowed)
+
+    test: "blocked request returns retryAfter > 0", () =>
+      val rl = new RateLimiter(1, 60.0)
+      val _ ~ _ = rl.check(1)
+      val allowed ~ retryAfter = rl.check(1)
+      check("blocked", !allowed)
+      check("retryAfter > 0", retryAfter > 0)
+
+    test: "blocked request is not recorded — window stays full, not over", () =>
+      val rl = new RateLimiter(2, 60.0)
+      val _ ~ _ = rl.check(1)
+      val _ ~ _ = rl.check(1)
+      // Three blocked calls must not inflate the window count
+      val _ ~ _ = rl.check(1)
+      val _ ~ _ = rl.check(1)
+      val _ ~ _ = rl.check(1)
+      val still ~ _ = rl.check(1)
+      check("still blocked", !still)
+
+    test: "different users have independent windows", () =>
+      val rl = new RateLimiter(1, 60.0)
+      val _ ~ _ = rl.check(1)       // user 1 exhausts quota
+      val a2 ~ _ = rl.check(2)
+      check("user 2 unaffected", a2)
+
+    test: "zero maxRequests blocks every request", () =>
+      val rl = new RateLimiter(0, 60.0)
+      val allowed ~ retryAfter = rl.check(1)
+      check("blocked", !allowed)
+      check("retryAfter >= 1", retryAfter >= 1)

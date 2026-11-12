@@ -1,169 +1,152 @@
 //[ Server.jo
   !
-  ! The Data Agent chat server. Extends the harpe web template with:
+  ! The Data Agent chat server. Thin router — delegates to focused handler modules:
   !
-  !   Authentication
-  !     GET  /login              the login page
-  !     GET  /api/auth           returns {authenticated, username, role, can_write}
-  !     POST /api/login          validates credentials, sets HttpOnly cookie `token`
-  !     POST /api/logout         clears the token cookie
+  !   AuthRoutes          — handleAuth, handleLogin, handleLogout
+  !   DataSourceHandlers  — handleSourceStatus, handleTablesInfo, handleDirectQuery
+  !   UploadHandler       — handleUpload
+  !   SessionHandlers     — handleMessage, handleStop, handleSubscribe, handleSessions …
+  !   SavedQueries        — list, save, delete
+  !   AdminApi            — listUsers, createUser, deleteUser, setRole …
   !
-  !   Admin routes (role = 'admin' required):
+  ! Auth middleware (withAuth, withRateLimit, withAdmin) stays here because it
+  ! closes over auth/rateLimiter and wraps every guarded route.
+  !
+  !   Public endpoints (no token required):
+  !     GET  /login
+  !     GET  /api/auth
+  !     POST /api/login
+  !     POST /api/logout
+  !
+  !   Admin endpoints (role = 'admin'):
   !     GET    /admin/users
   !     POST   /admin/users
   !     POST   /admin/users/delete
   !     POST   /admin/users/role
+  !     POST   /admin/users/blacklist
+  !     GET    /admin/audit
   !
-  !   All other /api/* routes require a valid `token` cookie.
-  !   Unknown or missing tokens get a 401.
-  !
-  !   Saved queries (per-user):
-  !     GET    /api/saved-queries  list caller's saved queries
-  !     POST   /api/saved-queries  save a query { name, datasource, sql }
-  !     DELETE /api/saved-query    delete a query { id }
-  !
-  !   User uploads:
-  !     POST /api/upload         parse CSV/Excel → session-scoped SQLite uploads.db
-  !
-  !   SQL privilege scoping
-  !     Each session's runCode tool receives a HARPE_DATASOURCES JSON env var
-  !     describing all configured datasources with their table lists. All data
-  !     tables are readable by every user; write access is controlled by the
-  !     user's can_write flag.
-  !
-  !   Standard routes (unchanged from template):
-  !     GET  /                   chat page
-  !     GET  /c/<id>             chat page for existing session
-  !     GET  /api/info           agent name
-  !     GET  /api/sessions       persisted sessions
-  !     DELETE /api/session      remove idle session
-  !     GET  /api/history        one session's messages
-  !     GET  /api/subscribe      live turn events (buffered — arrives when turn ends)
-  !     POST /api/message        run one turn (buffered NDJSON)
-  !     POST /api/stop           cancel a turn
-  !
-  !   Note on streaming: the harpe 0.13 server returns typed `Response` values and
-  !   does not expose a streaming write handle. /api/message and /api/subscribe
-  !   buffer all NDJSON events and return them in one response when the turn ends.
-  !
+  !   Protected endpoints (valid token):
+  !     GET    /api/info
+  !     GET    /api/tables
+  !     GET    /api/datasources/status
+  !     GET    /api/sessions
+  !     GET    /api/history
+  !     GET    /api/subscribe
+  !     GET    /api/file
+  !     GET    /api/saved-queries
+  !     POST   /api/saved-queries
+  !     DELETE /api/saved-query
+  !     POST   /api/upload          (rate-limited)
+  !     POST   /api/query           (rate-limited)
+  !     POST   /api/message         (rate-limited)
+  !     POST   /api/stop
+  !     POST   /api/approval
+  !     DELETE /api/session
 //]
 
 namespace admin
 
-import jo.IO.stdout
-import harpe.ffi.secrets
-import harpe.util.Clock
-import harpe.ffi.time
-import harpe.ffi.json
-import harpe.ffi.os
 import harpe.util.File
-import harpe.ffi.threading
-import harpe.ffi.builtins
-
 import harpe.util.Process
-import harpe.Agent
-import admin.db.*
-import harpe.Interact
-import harpe.logging.logger
-import harpe.Model
-import harpe.Model.Assistant
-import harpe.Model.Message
-import harpe.Model.UserInput
-import harpe.Model.Attachment
-import harpe.Model.ToolResults
-import harpe.tools.*
-import harpe.context.WindowedContext
-import harpe.Tool
-import harpe.Handler
-import harpe.Toolset
-import harpe.Tool.ToolInput
+import harpe.ffi.os
 import harpe.server.Http
 import harpe.server.Http.Status
 import harpe.server.Http.Mime
 import harpe.server.request
 import harpe.server.Request
 import harpe.server.Response
-import harpe.transcript.Journal
-import harpe.turns.TurnData
-import harpe.logging.Value
+import harpe.Model
+import harpe.tools.*
+import admin.db.*
 
-// ── ChatServer ────────────────────────────────────────────────────────────────
-
-class DsStatus(id: String, name: String, available: Bool, error: String, lastChecked: Float)
+import jo.IO.stdout
 
 class ChatServer(brain: Model, name: String, home: String, adminDb: String, config: AppConfig)
-  private var registry      : Map[String, Session]   = Map()
-  private val registryLock   = threading.Lock()
-  private var sourceStatus  : Map[String, DsStatus]  = Map()
-  private val admin         = new AdminApi(adminDb)
-  private val savedQueries  = new SavedQueries(adminDb)
-  private val auth          = new Auth(adminDb)
-  private val db          = new DbPool(config.datasources)
-  private val rateLimiter = new RateLimiter(20, 60.0)
+  private val auth            = new Auth(adminDb)
+  private val admin           = new AdminApi(adminDb)
+  private val rateLimiter     = new RateLimiter(20, 60.0)
+  private val savedQueries    = new SavedQueries(adminDb)
+  private val db              = new DbPool(config.datasources)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
+
+  private val authRoutes      = new AuthRoutes(auth)
+  private val dsHandlers      = new DataSourceHandlers(config, db, adminDb)
+  private val sessionHandlers = new SessionHandlers(brain, home, adminDb, config, db, runTool)
+  private val csp = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'"
 
   def route(): Response receives request =
     with appHome = home in dispatch()
 
   private def dispatch(): Response receives request, appHome =
     match request
-    // Public pages — no auth required (JS checks auth on load)
-    case Request.Get("/")                              => page()
-    case Request.Get(path) if path.startsWith("/c/")  => page()
-    case Request.Get("/login")                         => page()
-    case Request.Get(path) if path.startsWith("/assets/") => staticAsset(path)
+    // Public pages — no auth required
+    case Request.Get("/")                                   => page()
+    case Request.Get(path) if path.startsWith("/c/")        => page()
+    case Request.Get("/login")                              => page()
+    case Request.Get(path) if path.startsWith("/assets/")  => staticAsset(path)
 
     // Auth endpoints — no token required
-    case Request.Get("/api/auth")                      => handleAuth()
-    case Request.Post("/api/login")                    => handleLogin()
-    case Request.Post("/api/logout")                   => handleLogout()
+    case Request.Get("/api/auth")                           => authRoutes.handleAuth()
+    case Request.Post("/api/login")                         => authRoutes.handleLogin()
+    case Request.Post("/api/logout")                        => authRoutes.handleLogout()
 
     // Admin endpoints — require role = 'admin'
-    case Request.Get("/admin/users")                   => withAdmin(u => admin.listUsers())
-    case Request.Post("/admin/users")                  => withAdmin(u => admin.createUser())
-    case Request.Post("/admin/users/delete")           => withAdmin(u => admin.deleteUser())
-    case Request.Post("/admin/users/role")             => withAdmin(u => admin.setRole())
-    case Request.Post("/admin/users/blacklist")        => withAdmin(u => admin.setDsBlacklist())
-    case Request.Get("/admin/audit")                   => withAdmin(u => admin.listAuditLog())
+    case Request.Get("/admin/users")                        => withAdmin(u => admin.listUsers())
+    case Request.Post("/admin/users")                       => withAdmin(u => admin.createUser())
+    case Request.Post("/admin/users/delete")                => withAdmin(u => admin.deleteUser())
+    case Request.Post("/admin/users/role")                  => withAdmin(u => admin.setRole())
+    case Request.Post("/admin/users/blacklist")             => withAdmin(u => admin.setDsBlacklist())
+    case Request.Get("/admin/audit")                        => withAdmin(u => admin.listAuditLog())
 
     // Protected endpoints — require valid token
-    case Request.Get("/api/info")                      => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
-    case Request.Get("/api/tables")                    => withAuth(u => handleTablesInfo(u))
-    case Request.Get("/api/datasources/status")        => withAuth(u => handlesourceStatus())
-    case Request.Get("/api/sessions")                  => withAuth(u => handleSessions(u))
-    case Request.Get("/api/history")                   => withAuth(u => handleHistory(u))
-    case Request.Get("/api/subscribe")                 => withAuth(u => handleSubscribe())
-    case Request.Get("/api/file")                      => withAuth(u => handleFile())
+    case Request.Get("/api/info")                           => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
+    case Request.Get("/api/tables")                         => withAuth(u => dsHandlers.handleTablesInfo(u))
+    case Request.Get("/api/datasources/status")             => withAuth(u => dsHandlers.handleSourceStatus())
+    case Request.Get("/api/sessions")                       => withAuth(u => sessionHandlers.handleSessions(u))
+    case Request.Get("/api/history")                        => withAuth(u => sessionHandlers.handleHistory(u))
+    case Request.Get("/api/subscribe")                      => withAuth(u => sessionHandlers.handleSubscribe())
+    case Request.Get("/api/file")                           => withAuth(u => sessionHandlers.handleFile())
 
-    case Request.Get("/api/saved-queries")             => withAuth(u => savedQueries.list(u))
-    case Request.Post("/api/saved-queries")            => withAuth(u => savedQueries.save(u))
-    case Request.Delete("/api/saved-query")            => withAuth(u => savedQueries.delete(u))
+    case Request.Get("/api/saved-queries")                  => withAuth(u => savedQueries.list(u))
+    case Request.Post("/api/saved-queries")                 => withAuth(u => savedQueries.save(u))
+    case Request.Delete("/api/saved-query")                 => withAuth(u => savedQueries.delete(u))
 
-    case Request.Post("/api/upload")                   => withRateLimit(u => handleUpload(u))
-    case Request.Post("/api/query")                    => withRateLimit(u => handleDirectQuery(u))
-    case Request.Post("/api/message")                  => withRateLimit(u => handleMessage(u))
-    case Request.Post("/api/stop")                     => withAuth(u => handleStop())
-    case Request.Post("/api/approval")                 => withAuth(u => handleApproval())
-
-    case Request.Delete("/api/session")                => withAuth(u => handleDeleteSession(u))
-
+    case Request.Post("/api/upload")                        => withRateLimit(u => UploadHandler.handleUpload(u))
+    case Request.Post("/api/query")                         => withRateLimit(u => dsHandlers.handleDirectQuery(u))
+    case Request.Post("/api/message")                       => withRateLimit(u => sessionHandlers.handleMessage(u))
+    case Request.Post("/api/stop")                          => withAuth(u => sessionHandlers.handleStop())
+    case Request.Post("/api/approval")                      => withAuth(u => sessionHandlers.handleApproval())
+    case Request.Delete("/api/session")                     => withAuth(u => sessionHandlers.handleDeleteSession(u))
     case _ => Response.notFound()
 
-  // ── auth helpers ──────────────────────────────────────────────────────────
 
-  //[ Read the auth token from the `token` HttpOnly cookie. //]
+  // ── startup ───────────────────────────────────────────────────────────────
+
+  def init(): Unit receives stdout =
+    dsHandlers.warmUp()
+    //[ Start a single background daemon that pings all datasources and purges
+      ! expired auth tokens every 10 seconds.
+    //]
+    Process.daemon(() => heartbeat()).start()
+
+  private def heartbeat(): Unit receives stdout =
+    while true do
+      dsHandlers.pingAll()
+      auth.purgeExpired()
+      py.module("time").sleep(10.0)
+
+  // ── auth middleware ───────────────────────────────────────────────────────
   private def tokenFromCookie(): String =
     request.cookie("token").getOrElse("")
 
-  //[ Wrap a GET handler: validate token or respond 401. //]
   private def withAuth(handler: UserAuth => Response): Response receives request, appHome =
     val token = tokenFromCookie()
     match auth.verify(token)
     case None       => Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"not authenticated\"}")
     case Some(user) => handler(user)
 
-  //[ Wrap a handler: validate token, then enforce per-user rate limit. //]
   private def withRateLimit(handler: UserAuth => Response): Response receives request, appHome =
     withAuth:
       user =>
@@ -174,7 +157,6 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
             [Http.Header("Retry-After", retryAfter.toString)])
         else handler(user)
 
-  //[ Wrap a GET handler: require role = 'admin'. //]
   private def withAdmin(handler: UserAuth => Response): Response receives request, appHome =
     withAuth:
       user =>
@@ -182,581 +164,14 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
           Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"admin access required\"}")
         else handler(user)
 
-
-  // ── data source heartbeat ──────────────────────────────────────────────────
-
-  //[ Populate the schema cache for all datasources. For pooled drivers (Snowflake,
-    ! Databricks) this also warms up the connection pool as a side effect.
-  //]
-  def warmUp(): Unit receives stdout =
-    for ds in config.datasources do
-      match db.refreshSchema(ds.id)
-      case Err(msg) => println "  Warning: schema warm-up failed for \{ds.name}: \{msg}"
-      case Ok(_)    => pass
-
-  //[ Start a background daemon thread that pings each non-SQLite datasource
-    ! every 20 seconds and caches the result in sourceStatus.
-  //]
-  def startHeartbeat(): Unit receives stdout =
-    Process.daemon(() => heartbeat()).start()
-
-  private def heartbeat(): Unit receives stdout =
-    while true do
-      pingSources()
-      auth.purgeExpired()
-      py.module("time").sleep(10.0)
-
-  private def pingSources(): Unit receives stdout =
-    for ds in config.datasources do
-      val ok ~ err = db.ping(ds.id)
-      if !ok then
-        println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
-      sourceStatus = sourceStatus ++ Map(ds.id ~ new DsStatus(ds.id, ds.name, ok, if ok then "" else err, Clock.now()))
-
-  //[ GET /api/datasources/status — cached liveness for each datasource. //]
-  private def handlesourceStatus(): Response =
-    val arr = py.list()
-    for _ ~ s in sourceStatus do
-      arr.append(py.dict:
-        "id"           ~ s.id
-        "name"         ~ s.name
-        "available"    ~ s.available
-        "error"        ~ s.error
-        "last_checked" ~ s.lastChecked)
-    Response.json(py.dict("datasources" ~ arr))
-
-  //[ GET /api/tables — all data tables across all datasources with structured column info.
-    ! can_write reflects the user's global write flag.
-    ! Unreachable datasources are reported in datasource_errors; tables from reachable
-    ! datasources are still included.
-  //]
-  private def handleTablesInfo(user: UserAuth): Response receives request, appHome =
-    val arr = py.list()
-    for s in db.schemas(user.dsBlacklist) do
-      for tbl in s.tables do
-        val colArr = py.list()
-        for col in s.columns.getOpt(tbl).getOrElse([]) do
-          colArr.append(py.dict:
-            "name"     ~ col.name
-            "type"     ~ col.colType
-            "nullable" ~ col.nullable
-            "pk"       ~ col.pk)
-        arr.append(py.dict:
-          "datasource"      ~ s.id
-          "datasource_name" ~ s.name
-          "name"            ~ tbl
-          "can_read"        ~ true
-          "can_write"       ~ user.canWrite
-          "columns"         ~ colArr)
-    Response.json(py.dict("tables" ~ arr))
-
-  //[ POST /api/query — execute a user-supplied SELECT directly against one datasource.
-    !
-    ! Bypasses the LLM agent loop. Runs the same SqlGuard-equivalent checks inline:
-    !   1. Must be a SELECT (no DDL, no INSERT/UPDATE)
-    !   2. No _sa_* internal table references
-    !   3. All referenced tables must be in the datasource's accessible set
-    !
-    ! Returns up to 100 rows. Never writes to the session transcript.
-    ! Body: { datasource: String, sql: String }
-  //]
-  private def handleDirectQuery(user: UserAuth): Response receives request, appHome =
-    val body  = request.json().getOrElse(py.dict())
-    val dsId  = body.get("datasource", "").asString
-    val sql   = body.get("sql", "").asString.trim
-
-    if dsId == "" || sql == "" then
-      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"datasource and sql required\"}")
-
-    if user.dsBlacklist.contains(dsId) then
-      return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
-
-    val tables = db.schema(dsId).map(s => s.tables).getOrElse([])
-    if DB.validateQuery(sql, tables) is Some(err) then
-      return Response.json(py.dict("type" ~ "error", "message" ~ err))
-
-    val conn = db.open(dsId) rescue Err(msg) =>
-      return Response.json(py.dict("type" ~ "error", "message" ~ "Connection failed: \{msg}"))
-
-    val result = conn.query(sql, py.list()) rescue Err(msg) =>
-      conn.close()
-      AuditLog.logQuery(adminDb, user.userId, "", sql, 0, false, "Query error: \{msg}")
-      return Response.json(py.dict("type" ~ "error", "message" ~ "Query error: \{msg}"))
-
-    conn.close()
-    val colArr = py.list()
-    for c in result.columns do colArr.append(c)
-    val allRows  = result.rows
-    val total    = py.module("builtins").len(allRows).asInt
-    AuditLog.logQuery(adminDb, user.userId, "", sql, total, true, "")
-    val rowArr   = py.list()
-    var rowsSeen = 0
-
-    for pyRow in py.iter(allRows) do
-      if rowsSeen < 100 then
-        val cells = py.list()
-        for cell in py.iter(pyRow) do
-          match py.try(json.dumps(cell))
-          case Ok(_) => cells.append(cell)
-          case Err(_) => cells.append(py.dynamic(cell.asString))
-        rowArr.append(cells)
-      rowsSeen = rowsSeen + 1
-    val obj = py.dict:
-      "type"       ~ "table"
-      "sql"        ~ sql
-      "datasource" ~ dsId
-      "columns"    ~ colArr
-      "rows"       ~ rowArr
-      "rowCount"   ~ total
-    if total > 100 then obj.set("truncated", true)
-    Response.json(obj)
-
-  private def handleAuth(): Response receives request, appHome =
-    val token = tokenFromCookie()
-    match auth.verify(token)
-    case None =>
-      Response.json(py.dict("authenticated" ~ false))
-    case Some(user) =>
-      Response.json: py.dict:
-        "authenticated" ~ true
-        "username"      ~ user.username
-        "role"          ~ user.role
-        "can_write"     ~ user.canWrite
-
-  private def handleLogin(): Response receives request, appHome =
-    val body     = request.json().getOrElse(py.dict())
-    val username = body.get("username", "").asString.trim
-    val password = body.get("password", "").asString
-
-    if username == "" || password == "" then
-      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"username and password required\"}")
-    val token = auth.login(username, password) rescue None =>
-      return Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"invalid credentials\"}")
-    val user = auth.verify(token) rescue None =>
-      return Response.complete(Status.ServerError, Mime.Json, "{\"error\":\"auth error\"}")
-
-    val tokenCookie = Response.cookie("token", token, 86400, false)
-    Response.json(
-      py.dict("ok" ~ true, "username" ~ user.username, "role" ~ user.role, "can_write" ~ user.canWrite),
-      headers = [tokenCookie])
-
-  private def handleLogout(): Response receives request, appHome =
-    val token = tokenFromCookie()
-    auth.logout(token)
-    Response.json(py.dict("ok" ~ true), headers = [Response.cookie("token", "", 0, false)])
-
-  //[ POST /api/upload — parse a CSV or Excel file into the session's uploads.db.
-    !
-    ! Expects multipart/form-data with a `file` part (CSV or Excel).
-    ! The session ID is taken from the `?session=` query parameter, not the body,
-    ! so the directory is known before harpe writes the upload. When absent a new
-    ! session dir is minted and its ID is returned so the client can adopt it.
-    !
-    ! Returns { ok, session, table, columns, rowCount } on success.
-  //]
-  private def handleUpload(user: UserAuth): Response receives request, appHome =
-    val rawSid    = request.query("session").getOrElse("")
-    val sessionId = if rawSid != "" then sanitizeName(rawSid) else ""
-
-    if sessionId != "" && !File.exists(Session.sessionPath(sessionId, user.userId)) then
-      return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"session not found\"}")
-
-    val id = if sessionId != "" then sessionId else mintSessionId()
-
-    // request.form(dir) writes each uploaded file into dir under a generated name.
-    // The file part's Upload.path is where harpe stored it; Upload.filename is the
-    // client-supplied original name (used only for format detection and table naming).
-    val form = request.form(Session.dataDir(id)) rescue None =>
-      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"expected multipart/form-data with a file\"}")
-
-
-    match form.files("file")
-    case [] =>
-      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"no file uploaded\"}")
-    case [upload, .._] =>
-      val tableName = UploadHandler.tableNameFrom(upload.filename)
-      val dbPath    = os.path.join(os.path.abspath(Session.dataDir(id)), "uploads.db")
-
-      match py.try(UploadHandler.parse(upload.path, upload.filename, tableName, dbPath))
-      case Err(e) =>
-        Response.json(py.dict("ok" ~ false, "error" ~ "Parse error: \{e.message}"))
-      case Ok(cols ~ rowCount) =>
-        val _ = py.try(os.unlink(upload.path))  // temp file is in SQLite now; clean up
-        val colArr = py.list()
-        for c in cols do colArr.append(c)
-        Response.json: py.dict:
-          "ok"       ~ true
-          "session"  ~ id
-          "table"    ~ tableName
-          "columns"  ~ colArr
-          "rowCount" ~ rowCount
-
-  //[ Mint a new session ID. The data directory is created on first access
-    ! (Session.dataDir calls File.ensureDir), so nothing needs to happen here.
-  //]
-  private def mintSessionId(): String =
-    time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
-
-  // ── page & static assets ─────────────────────────────────────────────────
-
-  private def indexPath(): String receives appHome =
-    os.path.join(appHome, "assets/index.html")
-
-  private val csp = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'"
+  // ── page & static assets ──────────────────────────────────────────────────
 
   private def page(): Response receives request, appHome =
     val headers = [Http.Header("Content-Security-Policy", csp)]
-    Response.html(File.read(indexPath()), headers)
+    Response.html(File.read(os.path.join(appHome, "assets/index.html")), headers)
 
-  // path is the full request path, e.g. "/assets/components/App.js"
   private def staticAsset(path: String): Response receives request, appHome =
-    val assetsDir = os.path.join(appHome, "assets")
-    val headers   = [Http.Header("Content-Security-Policy", csp)]
-    val asset     = path.replace("/assets/", "")
-    Response.static(assetsDir, asset, headers)
+    val headers = [Http.Header("Content-Security-Policy", csp)]
+    Response.static(os.path.join(appHome, "assets"), path.replace("/assets/", ""), headers)
 
-  // ── message / turn ───────────────────────────────────────────────────────
-
-  //[ Buffer all NDJSON events for one turn, then return them as one response.
-    !
-    ! harpe 0.13's Response is a complete value — no streaming write handle.
-    ! The client receives the full NDJSON body when the turn finishes.
-  //]
-  private def handleMessage(user: UserAuth): Response receives request, appHome =
-    val body            = request.json().getOrElse(py.dict())
-    val text            = body.get("text", "").asString
-    val reqId           = body.get("session", "").asString
-    val sanitizedId     = sanitizeName(reqId)
-    val attachmentItems = body.get("attachments", py.list()).cast[py.List]
-
-    val chunks = py.list()
-    val sink: Sink = (obj: py.Dict) =>
-      chunks.append(py.dynamic(json.dumps(obj) + "\n"))
-
-    if reqId != "" && sanitizedId != reqId then
-      sink(py.dict("type" ~ "error", "detail" ~ "invalid session"))
-    else if text.trim == "" && attachmentItems.size == 0 then
-      sink(py.dict("type" ~ "error", "detail" ~ "empty message"))
-    else
-      evictIdle()
-      val minted  = reqId == ""
-      val session = if minted then createSession(user) else openSession(sanitizedId, user)
-
-      if minted then sink(py.dict("type" ~ "session", "id" ~ session.id))
-
-      val attachments = parseAttachments(attachmentItems, Session.dataDir(session.id))
-      val turnReq     = Journal.payload("text" ~ text, "files" ~ uploadedFiles(attachments))
-      val basePrompt  = Model.userContent(text, attachments)
-
-      // Inject the full schema block on the first turn of a session. Using
-      // Session.load rather than `minted` covers upload-minted sessions: a session
-      // created by /api/upload has an empty transcript, so the schema block is still
-      // injected when the user sends their first chat message.
-      val isFirstTurn = minted || Session.load(session.id, user.userId).isEmpty
-      val schemaBlock = if isFirstTurn then buildSchemaBlock(user, session.id) else ""
-
-      // For turns after the first, remind the LLM of any uploaded tables. The user
-      // can upload a file at any point mid-session, after the initial schema block
-      // was already sent.
-      val uploadsNote =
-        if !isFirstTurn then
-          val tbls = UploadHandler.uploadedTables(os.path.join(Session.dataDir(session.id), "uploads.db"))
-          if tbls.isEmpty then ""
-          else "[Uploaded tables in __uploads__: " + tbls.join(", ") + "]\n\n"
-        else ""
-
-      val fullPrompt =
-        if schemaBlock != "" then schemaBlock + "\n\n" + uploadsNote + basePrompt
-        else if uploadsNote != "" then uploadsNote + basePrompt
-        else basePrompt
-      session.runTurn(turnReq, fullPrompt, sink)
-
-    val ndjson = py.dynamic("").join(chunks).asString
-    Response.complete(Status.Success, Mime.Ndjson, ndjson)
-
-  //[ Build a schema block for all datasources accessible to this user, injected
-    ! once at the start of a session. Datasources in the user's blacklist are
-    ! excluded. Uploaded tables from uploads.db are appended when present.
-  //]
-  private def buildSchemaBlock(user: UserAuth, sessionId: String): String receives appHome =
-    val schemas       = db.schemas(user.dsBlacklist)
-    val uploadsDbPath = os.path.join(Session.dataDir(sessionId), "uploads.db")
-    val uploadedTbls  = UploadHandler.uploadedTables(uploadsDbPath)
-
-    if schemas.isEmpty && uploadedTbls.isEmpty then return ""
-
-    var sections = schemas.map(s => "Datasource: \{s.name} id: \{s.id}\nTables: " + s.tables.join(", "))
-    if !uploadedTbls.isEmpty then
-      sections = sections + ("Datasource: Uploaded data id: __uploads__\nTables: " + uploadedTbls.join(", "))
-    "<datasource-context>\n" + sections.join("\n") + "</datasource-context>"
-
-  private def handleStop(): Response receives request =
-    val body = request.json().getOrElse(py.dict())
-    val id   = body.get("session", "").asString
-
-    registryLock.acquire()
-    if registry.getOpt(id) is Some(session) then session.requestStop()
-    registryLock.release()
-
-    Response.json(py.dict("ok" ~ true))
-
-  private def handleApproval(): Response receives request =
-    val body       = request.json().getOrElse(py.dict())
-    val sessionId  = sanitizeName(body.get("session", "").asString)
-    val approvalId = body.get("id", "").asString
-    val decision   = body.get("decision", "").asString
-
-    val accepted =
-      match residentSession(sessionId)
-      case Some(session) => session.decideApproval(approvalId, decision)
-      case None          => false
-
-    Response.json(py.dict("ok" ~ accepted))
-
-  //[ Buffer events from an in-progress turn, returning them when the turn ends.
-    !
-    ! Waits for the session's idle event, then returns everything the sink
-    ! collected. An empty body means the session was not active.
-  //]
-  private def handleSubscribe(): Response receives request =
-    match residentSession(request.query("session").getOrElse(""))
-    case Some(session) if session.state is Active(_) =>
-      val chunks = py.list()
-      val sink: Sink = (obj: py.Dict) =>
-        chunks.append(py.dynamic(json.dumps(obj) + "\n"))
-      val subId = session.addSink(sink)
-      val _ = session.idle.wait()
-      session.removeSink(subId)
-      val ndjson = py.dynamic("").join(chunks).asString
-      Response.complete(Status.Success, Mime.Ndjson, ndjson)
-    case _ =>
-      Response.complete(Status.Success, Mime.Ndjson, "")
-
-  // ── sessions ─────────────────────────────────────────────────────────────
-
-  private def residentSession(id: String): Option[Session] =
-    registryLock.acquire()
-    val found = registry.getOpt(id)
-    registryLock.release()
-    found
-
-  private def residentState(id: String): SessionState =
-    match residentSession(id)
-    case Some(session) => session.state
-    case None          => Idle
-
-  //[ The toolset for one session, scoped to this user's SQL privileges.
-    !
-    ! Skills (read-only docs) and runCode are always granted. The runCode tool
-    ! receives the user's SQL privilege env vars (HARPE_SQL_READ / HARPE_SQL_WRITE),
-    ! which the sandbox runtime reads to construct the per-request SqlCapImpl.
-  //]
-  private def tools(id: String, user: UserAuth): Toolset receives appHome =
-    val dataDir = os.path.abspath(Session.dataDir(id))
-    SkillTools.toolset(os.path.join(home, "skills"))
-      ++ runTool.toolset(guestEnv(dataDir, user))
-
-  //[ Environment variables handed to every guest program for this user.
-    !
-    ! HARPE_DATASOURCES — JSON array of datasource descriptors, each with:
-    !                       id, kind, host, port, user, password, database, schema,
-    !                       warehouse, http_path, dsn (SQLite only),
-    !                       tables (comma-separated), can_write (bool),
-    !                       query_timeout (int, seconds; 0 = no timeout)
-    !
-    ! The sandbox runtime reads this and constructs one SqlCapImpl per datasource,
-    ! exposed to guest code as dbs["<id>"]. The guest code cannot see or override them.
-  //]
-  private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
-    val dsArr = py.list()
-    for s in db.schemas(user.dsBlacklist) do
-      match config.datasources.find(d => d.id == s.id)
-      case None     => pass
-      case Some(ds) =>
-        dsArr.append(py.dict:
-          "id"        ~ ds.id
-          "kind"      ~ ds.kind
-          "dsn"       ~ ds.dsn
-          "host"      ~ ds.host
-          "port"      ~ ds.port
-          "user"      ~ ds.user
-          "password"  ~ ds.password
-          "database"  ~ ds.database
-          "schema"    ~ ds.schema
-          "warehouse" ~ ds.warehouse
-          "http_path" ~ ds.httpPath
-          "tables"        ~ s.tables.join(",")
-          "can_write"     ~ user.canWrite
-          "query_timeout" ~ ds.queryTimeout)
-  // Always inject the session-scoped uploads datasource. Empty tables list tells
-  // SqlGuard to skip the static whitelist; the sandbox discovers actual tables live.
-    dsArr.append(py.dict:
-      "id"           ~ "__uploads__"
-      "kind"         ~ "sqlite"
-      "dsn"          ~ ("sqlite:///" + os.path.join(dataDir, "uploads.db"))
-      "host"         ~ ""
-      "port"         ~ 0
-      "user"         ~ ""
-      "password"     ~ ""
-      "database"     ~ ""
-      "schema"       ~ ""
-      "warehouse"    ~ ""
-      "http_path"    ~ ""
-      "tables"       ~ ""
-      "can_write"    ~ false
-      "query_timeout" ~ 0)
-    Map(
-      "HARPE_DATA_DIR"    ~ dataDir,
-      "HARPE_DATASOURCES" ~ json.dumps(dsArr))
-
-  private def createSession(user: UserAuth): Session receives appHome =
-    val id      = time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
-    val context = new WindowedContext:
-      baseSystem = File.read(os.path.join(home, "AGENT.md"))
-      initial    = []
-
-    val session = new Session(id, user.userId, adminDb, appHome, brain, tools(id, user), context)
-    registryLock.acquire()
-    registry = registry ++ Map(id ~ session)
-    registryLock.release()
-
-    session
-
-  private def openSession(id: String, user: UserAuth): Session receives appHome =
-    registryLock.acquire()
-    val resident = registry.getOpt(id)
-    registryLock.release()
-
-    match resident
-    case Some(session) => session
-    case None =>
-      val context = new WindowedContext:
-        baseSystem = File.read(os.path.join(home, "AGENT.md"))
-        initial    = Session.load(id, user.userId)
-
-      val session = new Session(id, user.userId, adminDb, appHome, brain, tools(id, user), context)
-
-      registryLock.acquire()
-      val winner =
-        if registry.getOpt(id) is Some(existing) then existing
-        else
-          registry = registry ++ Map(id ~ session)
-          session
-      registryLock.release()
-
-      winner
-
-  private def evictIdle(): Unit =
-    val cutoff = Clock.now() - 1800.0
-    registryLock.acquire()
-    var kept: Map[String, Session] = Map()
-    for k ~ v in registry do
-      if v.lastActive >= cutoff then kept = kept ++ Map(k ~ v)
-    registry = kept
-    registryLock.release()
-
-  // ── history & sessions listing ────────────────────────────────────────────
-
-  private def handleSessions(user: UserAuth): Response receives request, appHome =
-    val arr = py.list()
-    for m in Session.list(user.userId) do
-      val dsArr = py.list()
-      for ds in m.datasources do dsArr.append(ds)
-      arr.append(py.dict("id" ~ m.id, "title" ~ m.title, "time" ~ m.time, "datasources" ~ dsArr))
-    Response.json(py.dict("sessions" ~ arr))
-
-  private def handleDeleteSession(user: UserAuth): Response receives request, appHome =
-    val body      = request.json().getOrElse(py.dict())
-    val requested = body.get("session", "").asString
-    val id        = sanitizeName(requested)
-
-    if id == "" || id != requested then
-      return Response.complete(Status.BadRequest, Mime.Json, "{\"ok\":false,\"error\":\"invalid session\"}")
-
-    registryLock.acquire()
-    val resident = registry.getOpt(id)
-    val active =
-      if registry.getOpt(id) is Some(session) then session.state is Active(_)
-      else false
-    if !active then registry = registry.remove(id)
-    registryLock.release()
-
-    if active then
-      return Response.complete(Status.Conflict, Mime.Json, "{\"ok\":false,\"error\":\"stop the running turn first\"}")
-
-    if resident is Some(session) then session.close()
-    Session.removeStored(id, user.userId)
-    Response.json(py.dict("ok" ~ true))
-
-  private def handleHistory(user: UserAuth): Response receives request, appHome =
-    val id      = request.query("session").getOrElse("")
-    val dataDir = existingDataDir(id)
-
-    val arr = py.list()
-    for record in Session.loadRecords(id, user.userId) do
-      for row in py.iter(TurnView.rows(record, dataDir)) do arr.append(row)
-
-    Response.json: py.dict:
-      "messages" ~ arr
-      "state"    ~ stateToJson(residentState(id))
-
-  private def stateToJson(state: SessionState): py.Dict =
-    match state
-    case Idle            => py.dict("active" ~ false)
-    case Active(request) =>
-      py.dict:
-        "active"   ~ true
-        "text"     ~ TurnView.requestText(request)
-        "received" ~ TurnView.requestFiles(request)
-
-  // ── file serving ──────────────────────────────────────────────────────────
-
-  private def handleFile(): Response receives request, appHome =
-    val name = sanitizeName(request.query("name").getOrElse(""))
-    match existingDataDir(request.query("session").getOrElse(""))
-    case None => Response.notFound()
-    case Some(dir) =>
-      val p = os.path.join(dir, name)
-      if name == "" || !os.path.isfile(p) || !within(dir, p) then
-        Response.notFound()
-      else
-        Response.file(p)
-
-  // ── helpers ───────────────────────────────────────────────────────────────
-
-  private def sanitizeName(raw: String): String =
-    val base = os.path.basename(raw.replace("\\", "/"))
-    if base == "" || base == "." || base == ".." then "" else base
-
-  private def within(dir: String, p: String): Bool =
-    val realDir = os.path.realpath(dir)
-    val realP   = os.path.realpath(p)
-    realP == realDir || realP.startsWith(realDir + "/")
-
-  private def existingDataDir(id: String): Option[String] receives appHome =
-    val safe = sanitizeName(id)
-    if safe == "" then None
-    else
-      val dir = os.path.join(appHome, "data", safe)
-      if os.path.isdir(dir) then Some(dir) else None
-
-  private def parseAttachments(items: py.List, dataDir: String): List[Attachment] =
-    var atts: List[Attachment] = []
-    for aDyn in items do
-      val a    = aDyn.cast[py.Dict]
-      val name = sanitizeName(a.get("name", "").asString)
-      if name != "" then
-        val att = Attachment:
-          name
-          a.get("size", 0).asInt
-          a.get("mime", "").asString
-          path = os.path.join(os.path.abspath(dataDir), name)
-        atts = atts + att
-    atts
-
-  private def uploadedFiles(attachments: List[Attachment]): Value =
-    var out: List[Value] = []
-    for a in attachments do
-      out = out + Journal.payload("name" ~ a.name, "size" ~ a.size, "mime" ~ a.mime)
-    out
 end
