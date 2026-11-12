@@ -18,6 +18,7 @@ import jtest.check
 import jtest.checkEquals
 import admin.*
 import admin.db.DB
+import admin.db.SqliteConn
 
 def savedQueriesSuite(): Unit receives thisSuite =
   suite: "SavedQueries DB layer", () =>
@@ -144,13 +145,13 @@ private def tmpDsn(): String =
 private def cleanup(path: String): Unit =
   val _ = py.try(py.module("os").remove(path))
 
-private def userId(db: py.Dynamic, username: String): Int =
+private def userId(db: SqliteConn, username: String): Int =
   val args = py.list()
   args.append(username)
   val cur = db.execute("SELECT id FROM _sa_users WHERE username = ?", args)
   cur.fetchall()[0][0].asInt
 
-private def insertQuery(db: py.Dynamic, uid: Int, name: String, ds: String, sql: String): Unit =
+private def insertQuery(db: SqliteConn, uid: Int, name: String, ds: String, sql: String): Unit =
   val args = py.list()
   args.append(uid)
   args.append(name)
@@ -160,7 +161,7 @@ private def insertQuery(db: py.Dynamic, uid: Int, name: String, ds: String, sql:
     "INSERT INTO _sa_saved_queries (user_id, name, datasource, sql) VALUES (?, ?, ?, ?)", args)
   db.commit()
 
-private def listOf(v: Int): py.Dynamic =
+private def listOf(v: Int): py.List =
   val l = py.list()
   l.append(v)
   l
