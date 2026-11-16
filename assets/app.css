@@ -253,6 +253,29 @@ main { flex: 1; overflow-y: auto; padding: 20px 0; }
 .loading { max-width: 680px; margin: 16vh auto 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); }
 .empty { max-width: 680px; margin: 16vh auto 0; padding: 0 20px; text-align: center; color: var(--muted); }
 @keyframes pulse { 0%,100% { opacity: .3; } 50% { opacity: 1; } }
+@keyframes stream-sweep { 0% { transform: translateX(-100%); } 100% { transform: translateX(200%); } }
+@keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
+
+/* In-progress turn indicators */
+.stream-thinking {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 2px; font-size: 13px; color: var(--muted);
+}
+.stream-thinking .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0; animation: pulse 1s infinite ease-in-out; }
+.stream-bubble { position: relative; overflow: hidden; }
+.stream-progress {
+  position: absolute; top: 0; left: 0; right: 0; height: 2px;
+  background: var(--accent); opacity: 0.35;
+  transform: translateX(-100%);
+  animation: stream-sweep 1.4s ease-in-out infinite;
+}
+.stream-step {
+  margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line);
+  display: flex; align-items: center; gap: 7px;
+  font-size: 12px; color: var(--muted);
+}
+.stream-step .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; animation: pulse 1s infinite ease-in-out; }
+
 textarea:disabled { opacity: .5; }
 
 /* composer */

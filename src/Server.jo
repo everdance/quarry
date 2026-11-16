@@ -32,6 +32,7 @@
   !     GET    /api/datasources/status
   !     GET    /api/sessions
   !     GET    /api/history
+  !     GET    /api/events
   !     GET    /api/subscribe
   !     GET    /api/file
   !     GET    /api/saved-queries
@@ -106,6 +107,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/api/datasources/status")             => withAuth(u => dsHandlers.handleSourceStatus())
     case Request.Get("/api/sessions")                       => withAuth(u => sessionHandlers.handleSessions(u))
     case Request.Get("/api/history")                        => withAuth(u => sessionHandlers.handleHistory(u))
+    case Request.Get("/api/events")                         => withAuth(u => sessionHandlers.handleEvents())
     case Request.Get("/api/subscribe")                      => withAuth(u => sessionHandlers.handleSubscribe())
     case Request.Get("/api/file")                           => withAuth(u => sessionHandlers.handleFile())
 

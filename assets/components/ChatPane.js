@@ -262,17 +262,25 @@ window.AppComponents.ChatPane = {
         <div id="messages">
           <message-bubble v-for="(msg, i) in store.messages" :key="i" :msg="msg" :msg-index="i" />
 
-          <!-- Live status bubble (during thinking / tool calls) -->
+          <!-- Thinking / tool-call status (no bubble chrome — visually distinct from committed messages) -->
           <div class="msg agent" v-if="store.streamPhase === 'status'">
             <div class="row">
-              <div class="bubble notice">{{ store.streamStatus }}</div>
+              <div class="stream-thinking">
+                <span class="dot"></span>{{ store.streamStatus }}
+              </div>
             </div>
           </div>
 
-          <!-- Live agent streaming text -->
+          <!-- Live agent streaming text with progress bar; shows active tool step below text -->
           <div class="msg agent" v-if="store.streamPhase === 'agent'">
             <div class="row">
-              <div class="bubble" v-html="renderMarkdown(store.streamAgentText) || store.streamAgentText"></div>
+              <div class="bubble stream-bubble">
+                <div class="stream-progress"></div>
+                <span v-html="renderMarkdown(store.streamAgentText) || store.streamAgentText"></span>
+                <div v-if="store.streamStatus" class="stream-step">
+                  <span class="dot"></span>{{ store.streamStatus }}
+                </div>
+              </div>
             </div>
           </div>
 

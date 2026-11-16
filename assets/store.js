@@ -236,8 +236,116 @@
         store.activeMessageIndex = null;
         clearDataPane();
         patchSessionDatasources(id);
+        // Reconnect to an in-progress turn if the session is still active
+        if (data.state && data.state.active && !store.busy) {
+          store.busy = true;
+          store.streamPhase = 'status';
+          store.streamStatus = 'thinking\u2026';
+          store.streamAgentText = '';
+          turnTextBuf = '';
+          turnRafPending = false;
+          pollTurn(id, 0);
+        }
       })
       .catch(function () { store.historyLoading = false; });
+  }
+
+  // ── Turn event streaming (poll-based) ────────────────────────────────────────
+
+  // Per-turn text buffer for RAF-batched streaming output (reset each turn).
+  var turnTextBuf = '';
+  var turnRafPending = false;
+
+  function flushTurnText() {
+    store.streamAgentText += turnTextBuf;
+    turnTextBuf = '';
+    turnRafPending = false;
+  }
+
+  // Handle one event from the /api/events poll stream.
+  // TurnView.rows always starts with the user row; we skip it here because
+  // the user message is already in store.messages (placeholder or history).
+  function handleStreamEvent(ev) {
+    if (ev.type === 'status') {
+      store.streamPhase = 'status';
+      store.streamStatus = ev.label || '';
+      return;
+    }
+    if (ev.type === 'assistant-chunk') {
+      store.streamPhase = 'agent';
+      turnTextBuf += ev.text || '';
+      if (!turnRafPending) { turnRafPending = true; requestAnimationFrame(flushTurnText); }
+      return;
+    }
+    if (ev.type === 'tool') {
+      store.streamStatus = ev.summary || ev.name || '';
+      return;
+    }
+    if (ev.type === 'turnFinish') {
+      if (turnTextBuf) { store.streamAgentText += turnTextBuf; turnTextBuf = ''; }
+      store.streamPhase = 'idle';
+      var allRows = (ev.rows || []).map(normalizeRow);
+      // Skip the leading user row — it is already present in store.messages
+      var agentRows = (allRows.length > 0 && allRows[0].role === 'user') ? allRows.slice(1) : allRows;
+      if (ev.durationMs != null) {
+        for (var d = agentRows.length - 1; d >= 0; d--) {
+          if (agentRows[d].role === 'agent') { agentRows[d].duration = ev.durationMs; break; }
+        }
+      }
+      var baseIndex = store.messages.length;
+      agentRows.forEach(function (row) { store.messages.push(row); });
+      for (var i = agentRows.length - 1; i >= 0; i--) {
+        if (agentRows[i].role === 'agent' && agentRows[i].result) {
+          store.activeMessageIndex = baseIndex + i;
+          renderDataPaneResult(agentRows[i].result);
+          break;
+        }
+      }
+      loadSessions();
+      endTurn();
+      return;
+    }
+    if (ev.type === 'interrupted' || ev.type === 'failed') {
+      store.streamStatus = ev.type === 'interrupted' ? 'Cancelled.' : (ev.detail || 'Failed.');
+      store.streamPhase = 'error';
+      endTurn();
+      return;
+    }
+    if (ev.type === 'error') {
+      store.streamStatus = ev.detail || 'Error';
+      store.streamPhase = 'error';
+      endTurn();
+      return;
+    }
+  }
+
+  // Poll /api/events until the turn ends (active = false) or a terminal event fires.
+  function pollTurn(sessionId, cursor) {
+    fetch('/api/events?session=' + encodeURIComponent(sessionId) + '&seen=' + cursor, {
+      credentials: 'same-origin'
+    })
+      .then(function (r) {
+        if (!r.ok) {
+          store.streamStatus = 'Server error (' + r.status + ')';
+          store.streamPhase = 'error';
+          endTurn();
+          return null;
+        }
+        return r.json();
+      })
+      .then(function (data) {
+        if (!data) return;
+        (data.events || []).forEach(handleStreamEvent);
+        // Continue polling only while turn is active AND no terminal event ended it
+        if (data.active && store.busy) {
+          setTimeout(function () { pollTurn(sessionId, data.next || cursor); }, 2000);
+        }
+      })
+      .catch(function () {
+        store.streamStatus = 'Connection error';
+        store.streamPhase = 'error';
+        endTurn();
+      });
   }
 
   // ── Send / stream ─────────────────────────────────────────────────────────────
@@ -251,6 +359,8 @@
     store.streamPhase = 'status';
     store.streamStatus = 'thinking\u2026';
     store.streamAgentText = '';
+    turnTextBuf = '';
+    turnRafPending = false;
 
     store.messages.push({ role: 'user', text: text, steps: [] });
 
@@ -265,104 +375,24 @@
           store.streamStatus = 'Server error (' + r.status + ')';
           store.streamPhase = 'error';
           endTurn();
+          return null;
+        }
+        return r.json();
+      })
+      .then(function (data) {
+        if (!data) return;
+        if (data.error) {
+          store.streamStatus = data.error;
+          store.streamPhase = 'error';
+          endTurn();
           return;
         }
-
-        var reader = r.body.getReader();
-        var decoder = new TextDecoder();
-        var buf = '';
-        var textBuf = '';
-        var rafPending = false;
-
-        function flushText() {
-          store.streamAgentText += textBuf;
-          textBuf = '';
-          rafPending = false;
+        var sid = data.session || store.currentSession;
+        if (data.session && data.session !== store.currentSession) {
+          store.currentSession = data.session;
+          history.pushState({}, '', '/c/' + data.session);
         }
-
-        function handleEvent(ev) {
-          if (ev.type === 'session') {
-            store.currentSession = ev.id;
-            history.pushState({}, '', '/c/' + ev.id);
-            return;
-          }
-          if (ev.type === 'status') {
-            store.streamPhase = 'status';
-            store.streamStatus = ev.label || '';
-            return;
-          }
-          if (ev.type === 'assistant-chunk') {
-            store.streamPhase = 'agent';
-            textBuf += ev.text || '';
-            if (!rafPending) { rafPending = true; requestAnimationFrame(flushText); }
-            return;
-          }
-          if (ev.type === 'tool') {
-            store.streamStatus = ev.summary || ev.name || '';
-            return;
-          }
-          if (ev.type === 'turnFinish') {
-            if (textBuf) { store.streamAgentText += textBuf; textBuf = ''; }
-            store.streamPhase = 'idle';
-            var finishedRows = (ev.rows || []).map(normalizeRow);
-            if (ev.durationMs != null) {
-              for (var d = finishedRows.length - 1; d >= 0; d--) {
-                if (finishedRows[d].role === 'agent') { finishedRows[d].duration = ev.durationMs; break; }
-              }
-            }
-            var baseIndex = store.messages.length;
-            finishedRows.forEach(function (row) { store.messages.push(row); });
-            // Auto-select the last agent message that has a result
-            for (var i = finishedRows.length - 1; i >= 0; i--) {
-              if (finishedRows[i].role === 'agent' && finishedRows[i].result) {
-                store.activeMessageIndex = baseIndex + i;
-                renderDataPaneResult(finishedRows[i].result);
-                break;
-              }
-            }
-            loadSessions();
-            endTurn();
-            return;
-          }
-          if (ev.type === 'interrupted' || ev.type === 'failed') {
-            store.streamStatus = ev.type === 'interrupted' ? 'Cancelled.' : (ev.detail || 'Failed.');
-            store.streamPhase = 'error';
-            endTurn();
-            return;
-          }
-          if (ev.type === 'error') {
-            store.streamStatus = ev.detail || 'Error';
-            store.streamPhase = 'error';
-            endTurn();
-            return;
-          }
-        }
-
-        function pump() {
-          reader.read().then(function (chunk) {
-            if (chunk.done) {
-              store.streamPhase = 'idle';
-              endTurn();
-              return;
-            }
-            buf += decoder.decode(chunk.value, { stream: true });
-            var lines = buf.split('\n');
-            buf = lines.pop();
-            lines.forEach(function (line) {
-              if (!line.trim()) return;
-              var ev;
-              try { ev = JSON.parse(line); } catch (e) { return; }
-              handleEvent(ev);
-            });
-            pump();
-          }).catch(function () {
-            store.streamStatus = 'Connection lost';
-            store.streamPhase = 'error';
-            endTurn();
-          });
-        }
-
-        pump();
+        pollTurn(sid, 0);
       })
       .catch(function () {
         store.streamStatus = 'Connection error';
@@ -458,7 +488,7 @@
     dp.hasChart = numericYs.length > 0;
     dp.numericCols = numericYs;
     dp.yCols = numericYs.length > 0 ? [numericYs[0]] : [];
-    dp.viewMode = numericYs.length > 0 ? 'chart' : 'table';
+    dp.viewMode = 'table';
     dp.chartType = 'bar';
   }
 
