@@ -45,7 +45,10 @@ window.AppComponents.Sidebar = {
   template: `
     <aside id="sidebar">
       <div class="brand">
-        <span class="agent-name" title="New chat" @click="newChat()">Data Agent</span>
+        <div class="brand-mark" title="New chat" @click="newChat()">
+            <span class="brand-company">Data Agent</span>
+            <span class="brand-product">typescope</span>
+          </div>
         <button class="icon-btn" aria-label="Collapse" title="Collapse"
                 @click="store.sidebarCollapsed = true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -90,7 +93,12 @@ window.AppComponents.Sidebar = {
         </div>
         <!-- Saved queries -->
         <template v-if="store.savedQueries.length">
-          <div class="panel-section">Saved queries</div>
+          <div class="panel-section panel-section-sq">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+            </svg>
+            Saved queries
+          </div>
           <div class="saved-queries">
             <div v-for="q in store.savedQueries" :key="q.id" class="saved-query-item">
               <template v-if="deletingQueryId === q.id">

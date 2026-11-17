@@ -29,6 +29,7 @@ window.AppComponents.LoginOverlay = {
   template: `
     <div class="login-overlay">
       <div class="login-box">
+        <div class="login-eyebrow">typescope</div>
         <div class="login-brand">Data Agent</div>
         <div class="login-sub">Ask questions about your data</div>
         <form id="login-form" autocomplete="on" @submit.prevent="onSubmit()">

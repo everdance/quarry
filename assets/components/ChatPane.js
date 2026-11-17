@@ -153,6 +153,7 @@ window.AppComponents.ChatPane = {
       onFileSelected: onFileSelected,
       uploadStatus: uploadStatus,
       uploadLabel: uploadLabel,
+      retryBackend: AppStore.retryBackend,
     };
   },
   template: `
@@ -311,6 +312,21 @@ window.AppComponents.ChatPane = {
         </svg>
       </button>
 
+      <!-- Offline banner -->
+      <div v-if="!store.backendOnline" class="offline-banner">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="1" y1="1" x2="23" y2="23"></line>
+          <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path>
+          <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path>
+          <path d="M10.71 5.05A16 16 0 0 1 22.56 9"></path>
+          <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path>
+          <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+          <line x1="12" y1="20" x2="12.01" y2="20"></line>
+        </svg>
+        <span>Connection lost &mdash; server is unreachable</span>
+        <button class="offline-retry" @click="retryBackend()">Retry</button>
+      </div>
+
       <footer>
         <div class="pending" style="display:none"></div>
         <div v-if="uploadStatus !== 'idle'" class="upload-status" :class="'upload-' + uploadStatus">
@@ -330,13 +346,13 @@ window.AppComponents.ChatPane = {
           <textarea
             ref="textareaEl"
             rows="1"
-            placeholder="Ask about your data\u2026"
+            :placeholder="store.backendOnline ? 'Ask about your data\u2026' : 'Reconnecting\u2026'"
             v-model="store.inputText"
-            :disabled="store.busy"
+            :disabled="store.busy || !store.backendOnline"
             @keydown="onKeyDown"
             @input="onInput"
           ></textarea>
-          <button id="send" :class="{ stop: store.busy }" aria-label="Send" @click="onSend()">
+          <button id="send" :class="{ stop: store.busy }" aria-label="Send" @click="onSend()" :disabled="!store.backendOnline && !store.busy">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="19" x2="12" y2="5"></line>
               <polyline points="5 12 12 5 19 12"></polyline>

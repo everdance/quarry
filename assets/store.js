@@ -31,6 +31,7 @@
     historyLoading: false,
     busy: false,
     stopSent: false,
+    backendOnline: true,   // false when the server is unreachable
 
     // ── Streaming (ephemeral per-turn) ────────────────────────────────────────
     streamPhase: 'idle',   // 'idle' | 'status' | 'agent' | 'error'
@@ -76,6 +77,15 @@
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
 
+  // Wrapper around fetch that auto-logs out on 401. Used for all API calls
+  // except /api/login itself (which legitimately returns 401 for bad creds).
+  function apiFetch(url, opts) {
+    return fetch(url, opts).then(function (r) {
+      if (r.status === 401) { doLogout(); throw new Error('401'); }
+      return r;
+    });
+  }
+
   function normalizeRow(row) {
     var steps = row.steps || [];
     var fileRef = null;
@@ -99,7 +109,7 @@
   // ── Auth ──────────────────────────────────────────────────────────────────────
 
   function checkAuth() {
-    fetch('/api/auth', { credentials: 'same-origin' })
+    apiFetch('/api/auth', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         if (data.authenticated) {
@@ -145,8 +155,7 @@
       });
   }
 
-  function logout() {
-    fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(function () {});
+  function doLogout() {
     store.authUser = '';
     store.authRole = '';
     store.authenticated = false;
@@ -154,13 +163,20 @@
     store.currentSession = null;
     store.messages = [];
     store.savedQueries = [];
+    store.busy = false;
+    store.streamPhase = 'idle';
     clearDataPane();
+  }
+
+  function logout() {
+    fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(function () {});
+    doLogout();
   }
 
   // ── Sessions ──────────────────────────────────────────────────────────────────
 
   function loadSessions() {
-    fetch('/api/sessions', { credentials: 'same-origin' })
+    apiFetch('/api/sessions', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         store.sessionList = data.sessions || [];
@@ -189,7 +205,7 @@
   }
 
   function deleteSession(id) {
-    fetch('/api/session', {
+    apiFetch('/api/session', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -228,7 +244,7 @@
     store.streamPhase = 'idle';
     store.historyLoading = true;
 
-    fetch('/api/history?session=' + encodeURIComponent(id), { credentials: 'same-origin' })
+    apiFetch('/api/history?session=' + encodeURIComponent(id), { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         store.historyLoading = false;
@@ -321,7 +337,7 @@
 
   // Poll /api/events until the turn ends (active = false) or a terminal event fires.
   function pollTurn(sessionId, cursor) {
-    fetch('/api/events?session=' + encodeURIComponent(sessionId) + '&seen=' + cursor, {
+    apiFetch('/api/events?session=' + encodeURIComponent(sessionId) + '&seen=' + cursor, {
       credentials: 'same-origin'
     })
       .then(function (r) {
@@ -364,7 +380,7 @@
 
     store.messages.push({ role: 'user', text: text, steps: [] });
 
-    fetch('/api/message', {
+    apiFetch('/api/message', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -404,7 +420,7 @@
   function cancelTurn() {
     if (store.stopSent || !store.currentSession) return;
     store.stopSent = true;
-    fetch('/api/stop', {
+    apiFetch('/api/stop', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -532,7 +548,7 @@
     var dp = store.dataPane;
     dp.directLoading = true;
     dp.directError = '';
-    fetch('/api/query', {
+    apiFetch('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -569,7 +585,7 @@
 
   function loadTableList() {
     store.tableListLoading = true;
-    fetch('/api/tables', { credentials: 'same-origin' })
+    apiFetch('/api/tables', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         store.tableList = data.tables || [];
@@ -579,9 +595,10 @@
   }
 
   function checkDsStatus() {
-    fetch('/api/datasources/status', { credentials: 'same-origin' })
+    apiFetch('/api/datasources/status', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
+        store.backendOnline = true;
         var changed = false;
         var errors = [];
         (data.datasources || []).forEach(function (ds) {
@@ -593,7 +610,7 @@
         store.dsErrors = errors;
         if (changed) loadTableList();
       })
-      .catch(function () {});
+      .catch(function () { store.backendOnline = false; });
   }
 
   var dsHeartbeatInterval = null;
@@ -602,6 +619,9 @@
     if (dsHeartbeatInterval) return;
     checkDsStatus();
     dsHeartbeatInterval = setInterval(checkDsStatus, 20000);
+    // Instant offline detection via browser network events
+    window.addEventListener('offline', function () { store.backendOnline = false; });
+    window.addEventListener('online', function () { checkDsStatus(); });
   }
 
   function stopDsHeartbeat() {
@@ -622,21 +642,21 @@
     if (params.success !== '') qs.push('success=' + encodeURIComponent(params.success));
     if (params.limit) qs.push('limit=' + encodeURIComponent(params.limit));
     var path = '/admin/audit' + (qs.length ? '?' + qs.join('&') : '');
-    return fetch(path, { credentials: 'same-origin' })
+    return apiFetch(path, { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) { return data.entries || []; })
       .catch(function () { return []; });
   }
 
   function loadAdminUsers() {
-    return fetch('/admin/users', { credentials: 'same-origin' })
+    return apiFetch('/admin/users', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) { return data.users || []; })
       .catch(function () { return []; });
   }
 
   function setUserRole(id, role) {
-    return fetch('/admin/users/role', {
+    return apiFetch('/admin/users/role', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -645,7 +665,7 @@
   }
 
   function addUser(username, password, role) {
-    return fetch('/admin/users', {
+    return apiFetch('/admin/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -654,7 +674,7 @@
   }
 
   function deleteAdminUser(id) {
-    return fetch('/admin/users/delete', {
+    return apiFetch('/admin/users/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -663,7 +683,7 @@
   }
 
   function setUserDsBlacklist(id, blacklist) {
-    return fetch('/admin/users/blacklist', {
+    return apiFetch('/admin/users/blacklist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -691,14 +711,14 @@
   // ── Saved queries ─────────────────────────────────────────────────────────────
 
   function loadSavedQueries() {
-    fetch('/api/saved-queries', { credentials: 'same-origin' })
+    apiFetch('/api/saved-queries', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) { store.savedQueries = data.queries || []; })
       .catch(function () {});
   }
 
   function saveQuery(name, datasource, sql) {
-    return fetch('/api/saved-queries', {
+    return apiFetch('/api/saved-queries', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -713,7 +733,7 @@
 
   function deleteSavedQuery(id) {
     store.savedQueries = store.savedQueries.filter(function (q) { return q.id !== id; });
-    fetch('/api/saved-query', {
+    apiFetch('/api/saved-query', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -729,7 +749,7 @@
     var url = store.currentSession
       ? '/api/upload?session=' + encodeURIComponent(store.currentSession)
       : '/api/upload';
-    return fetch(url, {
+    return apiFetch(url, {
       method: 'POST',
       credentials: 'same-origin',
       body: fd
@@ -750,6 +770,7 @@
     store: store,
     TABLE_ACTIONS: TABLE_ACTIONS,
     checkAuth: checkAuth,
+    retryBackend: checkDsStatus,
     login: login,
     logout: logout,
     loadSessions: loadSessions,
