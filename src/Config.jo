@@ -39,14 +39,16 @@ class DataSource(
 
 //[ Full application configuration loaded from config.yml. //]
 class AppConfig(
-  host:          String,
-  port:          Int,
-  model:         String,
-  provider:      String,
-  apiKey:        String,
-  adminUser:     String,
-  adminPass:     String,
-  datasources:   List[DataSource])
+  host:            String,
+  port:            Int,
+  model:           String,
+  provider:        String,
+  apiKey:          String,
+  adminUser:       String,
+  adminPass:       String,
+  datasources:     List[DataSource],
+  maxDisplayRows:  Int,     // max rows shown in the UI table (default: 200)
+  maxExportRows:   Int)     // max rows written to CSV export; 0 = unlimited
 
 section Config
   //[ Load configuration from config.yml in appHome.
@@ -132,7 +134,14 @@ section Config
         poolSize     = poolSize,
         queryTimeout = queryTimeout)
 
-    new AppConfig(host, port, model, provider, apiKey, adminUser, adminPass, sources)
+    val maxDisplayRows = match py.try(cfg["max_display_rows"])
+      case Ok(v)  => v.asInt
+      case Err(_) => 200
+    val maxExportRows = match py.try(cfg["max_export_rows"])
+      case Ok(v)  => v.asInt
+      case Err(_) => 0
+
+    new AppConfig(host, port, model, provider, apiKey, adminUser, adminPass, sources, maxDisplayRows, maxExportRows)
 
   //[ Substitute ${VAR} placeholders in a credential string with values from
     ! the process environment. Only called on user, password, token, api_key,

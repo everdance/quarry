@@ -27,9 +27,13 @@ class SnowflakeAdapter(ds: DataSource)
   private val database = ds.database
   private val schema   = ds.schema
   private val conn     =
-    py.module("snowflake.connector").connect(user=ds.user, password=ds.password, account=ds.host,
-                                             database=ds.database, schema=ds.schema,
-                                             warehouse=ds.warehouse)
+    val c = py.module("snowflake.connector").connect(user=ds.user, password=ds.password, account=ds.host,
+                                                     database=ds.database, schema=ds.schema,
+                                                     warehouse=ds.warehouse)
+    if ds.queryTimeout > 0 then
+      val cur = c.cursor()
+      cur.execute("ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = " + ds.queryTimeout.toString)
+    c
 
   view DbAdapter
 

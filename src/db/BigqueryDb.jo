@@ -32,7 +32,12 @@ class BigqueryAdapter(ds: DataSource)
   private val project = ds.host
   private val dataset = ds.schema
   private val bq      = py.module("google.cloud.bigquery")
-  private val jobCfg  = bq.QueryJobConfig(default_dataset=project + "." + dataset)
+  private val jobCfg  =
+    if ds.queryTimeout > 0 then
+      bq.QueryJobConfig(default_dataset=project + "." + dataset,
+                        job_timeout_ms=ds.queryTimeout * 1000)
+    else
+      bq.QueryJobConfig(default_dataset=project + "." + dataset)
   private val client  = py.module("google.cloud.bigquery").Client(project=project)
 
   view DbAdapter
@@ -41,7 +46,9 @@ class BigqueryAdapter(ds: DataSource)
     if py.len(params) > 0 then
       return Err("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
 
-    match py.try(client.query(sql, job_config=jobCfg).result())
+    val job = client.query(sql, job_config=jobCfg)
+    val iter0 = if ds.queryTimeout > 0 then job.result(timeout=ds.queryTimeout) else job.result()
+    match py.try(iter0)
     case Err(e) => Err(e.message)
     case Ok(iter) =>
       var cols: List[String] = []
@@ -56,7 +63,9 @@ class BigqueryAdapter(ds: DataSource)
     if py.len(params) > 0 then
       return Err("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
 
-    match py.try(client.query(sql, job_config=jobCfg).result())
+    val job = client.query(sql, job_config=jobCfg)
+    val execResult0 = if ds.queryTimeout > 0 then job.result(timeout=ds.queryTimeout) else job.result()
+    match py.try(execResult0)
     case Err(e)    => Err(e.message)
     case Ok(result) =>
       match py.try(result.num_dml_affected_rows.asInt)

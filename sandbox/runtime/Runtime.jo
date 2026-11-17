@@ -54,6 +54,13 @@ private def run(): Unit receives stdout =
     case Err(e) => abort("sandbox: failed to parse HARPE_DATASOURCES: " + e.message)
     case Ok(v)  => v
 
+  val maxDisplayRows = match py.try(py.module("builtins").int(os.getenv("HARPE_MAX_DISPLAY_ROWS", "200")))
+    case Ok(v)  => v.asInt
+    case Err(_) => 200
+  val maxExportRows = match py.try(py.module("builtins").int(os.getenv("HARPE_MAX_EXPORT_ROWS", "0")))
+    case Ok(v)  => v.asInt
+    case Err(_) => 0
+
   var capsMap: Map[String, SqlCap] = Map()
   for item in py.iter(dsArr) do
     val id       = item["id"].asString
@@ -81,7 +88,7 @@ private def run(): Unit receives stdout =
       case "clickhouse" => new ClickhouseDriver(host, port, user, password, database, timeoutSecs)
       case "databricks" => new DatabricksDriver(host, httpPath, password, schema, timeoutSecs)
       case _            => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
-    val cap: SqlCap = new SqlCapImpl(id, driver, tables, canWrite)
+    val cap: SqlCap = new SqlCapImpl(id, driver, tables, canWrite, maxDisplayRows, maxExportRows)
     capsMap = capsMap ++ Map(id ~ cap)
 
   with api.dbs = capsMap in sandbox.api.runTask()
@@ -92,7 +99,9 @@ private class SqlCapImpl(
     id: String,
     driver: Driver,
     tables: List[String],
-    canWrite: Bool)
+    canWrite: Bool,
+    maxDisplayRows: Int,
+    maxExportRows: Int)
   view SqlCap
 
   def allowedTables(): List[String] =
@@ -117,13 +126,14 @@ private class SqlCapImpl(
     val json = py.module("json")
     match result
     case SqlOk(columns, rows, rowCount) =>
-      val truncated = rows.length > 100
+      val displayCap = if maxDisplayRows > 0 then maxDisplayRows else 200
+      val truncated = rows.length > displayCap
       var displayRows = rows
       if truncated then
         var cnt = 0
         var acc: List[List[SqlValue]] = []
         for row in rows do
-          if cnt < 100 then acc = acc + row
+          if cnt < displayCap then acc = acc + row
           cnt = cnt + 1
         displayRows = acc
       val colArr = py.list()
@@ -138,7 +148,16 @@ private class SqlCapImpl(
         "rowCount"   ~ rowCount)
       if truncated then
         // CSV only needed when rows are truncated — gives user access to the full dataset
-        val fileRef = autoExportCsv(columns, rows, stmt)
+        val exportRows = if maxExportRows > 0 && rows.length > maxExportRows then
+          var cnt = 0
+          var acc: List[List[SqlValue]] = []
+          for row in rows do
+            if cnt < maxExportRows then acc = acc + row
+            cnt = cnt + 1
+          acc
+        else
+          rows
+        val fileRef = autoExportCsv(columns, exportRows, stmt)
         if fileRef != "" then obj.set("fileRef", fileRef)
         obj.set("truncated", true)
         obj.set("totalRows", rowCount)
@@ -240,35 +259,35 @@ end
 section Cap
   //[ Construct a SqlCap backed by a SQLite file at dbPath. //]
   def sqlite(id: String, dbPath: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new SqliteDriver(dbPath, 0), tables, canWrite)
+    new SqlCapImpl(id, new SqliteDriver(dbPath, 0), tables, canWrite, 200, 0)
 
   //[ Construct a SqlCap backed by a PostgreSQL connection. //]
   def postgres(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new PostgresDriver(host, port, user, password, database, schema, 0), tables, canWrite)
+    new SqlCapImpl(id, new PostgresDriver(host, port, user, password, database, schema, 0), tables, canWrite, 200, 0)
 
   //[ Construct a SqlCap backed by a MySQL connection. //]
   def mysql(id: String, host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new MySqlDriver(host, port, user, password, database, 0), tables, canWrite)
+    new SqlCapImpl(id, new MySqlDriver(host, port, user, password, database, 0), tables, canWrite, 200, 0)
 
   //[ Construct a SqlCap backed by a BigQuery project/dataset. //]
   def bigquery(id: String, project: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new BigqueryDriver(project, dataset, 0), tables, canWrite)
+    new SqlCapImpl(id, new BigqueryDriver(project, dataset, 0), tables, canWrite, 200, 0)
 
   //[ Construct a SqlCap backed by a Snowflake connection. //]
   def snowflake(id: String, account: String, user: String, password: String, database: String, warehouse: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new SnowflakeDriver(account, user, password, database, warehouse, schema, 0), tables, canWrite)
+    new SqlCapImpl(id, new SnowflakeDriver(account, user, password, database, warehouse, schema, 0), tables, canWrite, 200, 0)
 
   //[ Construct a SqlCap backed by an Amazon Redshift connection. //]
   def redshift(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new RedshiftDriver(host, port, user, password, database, schema, 0), tables, canWrite)
+    new SqlCapImpl(id, new RedshiftDriver(host, port, user, password, database, schema, 0), tables, canWrite, 200, 0)
 
   //[ Construct a SqlCap backed by a ClickHouse connection. //]
   def clickhouse(id: String, host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new ClickhouseDriver(host, port, user, password, database, 0), tables, canWrite)
+    new SqlCapImpl(id, new ClickhouseDriver(host, port, user, password, database, 0), tables, canWrite, 200, 0)
 
   //[ Construct a SqlCap backed by a Databricks SQL Warehouse connection. //]
   def databricks(id: String, host: String, httpPath: String, token: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new DatabricksDriver(host, httpPath, token, schema, 0), tables, canWrite)
+    new SqlCapImpl(id, new DatabricksDriver(host, httpPath, token, schema, 0), tables, canWrite, 200, 0)
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────

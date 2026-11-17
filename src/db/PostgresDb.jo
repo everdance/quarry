@@ -20,6 +20,8 @@ class PostgresAdapter(ds: DataSource)
                                           dbname=ds.database, port=port)
     val cur = c.cursor()
     cur.execute("SET search_path TO " + schema)
+    if ds.queryTimeout > 0 then
+      cur.execute("SET statement_timeout = " + (ds.queryTimeout * 1000).toString)
     c.commit()
     c
 

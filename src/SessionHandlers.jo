@@ -265,8 +265,10 @@ class SessionHandlers(
       "can_write"     ~ false
       "query_timeout" ~ 0)
     Map(
-      "HARPE_DATA_DIR"    ~ dataDir,
-      "HARPE_DATASOURCES" ~ json.dumps(dsArr))
+      "HARPE_DATA_DIR"         ~ dataDir,
+      "HARPE_DATASOURCES"      ~ json.dumps(dsArr),
+      "HARPE_MAX_DISPLAY_ROWS" ~ config.maxDisplayRows.toString,
+      "HARPE_MAX_EXPORT_ROWS"  ~ config.maxExportRows.toString)
 
   //[ Build a schema block injected once at the start of a session. //]
   private def buildSchemaBlock(user: UserAuth, sessionId: String): String receives appHome =

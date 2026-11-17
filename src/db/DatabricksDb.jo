@@ -13,6 +13,10 @@
   !
   ! Transaction model: Databricks SQL supports transactions for Delta tables.
   ! exec() does not auto-commit — call commit() when ready. script() commits.
+  !
+  ! Query timeout: not enforced at the driver level. Configure statement timeout
+  ! directly on the SQL Warehouse in the Databricks UI (Compute → SQL Warehouses
+  ! → Edit → Advanced → Statement timeout).
 //]
 
 namespace admin.db

@@ -31,21 +31,24 @@ Allow users to name and save generated SQL for one-click re-runs, bypassing the 
 - DataPane: save button (floppy icon) next to Edit for SELECT results; inline name input with auto-derived default; "Saved!" flash on success.
 - Sidebar: "Saved queries" section; click runs query directly in data pane; inline delete confirmation.
 
-### 4. Long Query Optimization & Async Execution
-Long-running queries block the SSE stream, hold the HTTP worker thread, and produce no feedback to the user. Queries that exceed ~5s should run asynchronously.
+### 4. Async Turn Execution ✓ (timeout enforcement pending)
+Long-running queries block the HTTP worker thread and produce no feedback to the user.
 
-- Run the LLM-generated SQL in a background thread; stream incremental status events (`query_started`, `query_progress`, `query_done`) over SSE.
-- Enforce a per-datasource `query_timeout` from `config.yml` at the driver level (already plumbed into `DataSource.queryTimeout` but not yet applied in adapters).
-- Apply `queryTimeout` in each adapter's `query()` and `exec()` via driver-native timeout parameters.
-- Files: `src/Session.jo`, `src/db/*Db.jo`, `src/Config.jo`
+- **Done**: `Session.startTurn` runs every turn on a background daemon thread; `POST /api/message` returns `{session}` immediately.
+- **Done**: `GET /api/events?session=X&seen=N` — cursor-based poll endpoint; delivers events progressively at 2s intervals so users see tool calls and streaming text as they happen.
+- **Done**: `Session.since(cursor)` — lock-free per-turn event buffer; safe for concurrent HTTP poll threads.
+- **Done**: Frontend `pollTurn` replaces the streaming body reader; `loadHistory` reconnects automatically to in-progress turns on page reload/navigation.
+- **Done**: UI — animated progress bar on the streaming bubble; pulsing-dot thinking indicator; active tool step label shown mid-stream.
+- **Pending**: Enforce `queryTimeout` from `config.yml` in each DB adapter's `query()` and `exec()` via driver-native timeout parameters (`src/db/*Db.jo`).
 
-### 5. Pagination & Large Result Performance
-Results are hard-capped at 100 rows for display; the full set is written to a CSV file. Browsing >100-row results requires downloading a file. There is no server-side pagination on the query or export endpoint.
+### 5. Pagination & Large Result Performance ✓ (partial)
+Results were hard-capped at 100 rows for display; the full set is written to a CSV file.
 
-- Add `limit`/`offset` parameters to the `POST /api/run` and `GET /api/file` endpoints.
-- Stream large result sets row-by-row from the driver instead of buffering the full `fetchall()` in memory.
-- Replace the flat 100-row cap with a configurable `max_display_rows` (default: 200) and a separate `max_export_rows` (default: unlimited).
-- Files: `src/Server.jo`, `src/db/DbAdapter.jo`, each `src/db/*Db.jo`
+- **Done**: Replaced the flat 100-row cap with configurable `max_display_rows` (default: 200) in `config.yml`; `sandbox/runtime/Runtime.jo` reads `HARPE_MAX_DISPLAY_ROWS` from env.
+- **Done**: Added configurable `max_export_rows` (default: 0 = unlimited) for CSV export cap; `sandbox/runtime/Runtime.jo` reads `HARPE_MAX_EXPORT_ROWS` from env.
+- **Done**: `src/Config.jo` and `src/SessionHandlers.jo` wire the config values into the sandbox environment.
+- **Pending**: Add `limit`/`offset` parameters to `GET /api/file` for server-side pagination of the CSV download.
+- **Pending**: Stream large result sets row-by-row from the driver instead of buffering the full `fetchall()` in memory.
 
 ---
 
@@ -91,11 +94,12 @@ User personas:
 
 ## Summary
 
-| # | Feature | Impact | Effort |
-|---|---------|--------|--------|
+| # | Feature | Impact | Effort | Status |
+|---|---------|--------|--------|--------|
 | 1 | Rate limiting | High | Low | ✓ |
 | 2 | User-uploaded tabular data | High | Medium | ✓ |
 | 3 | Saved queries | Medium | Medium | ✓ |
-| 4 | Long query async + timeouts | High | Medium |
-| 5 | Pagination & large result perf | High | Medium |
-| UX | See Milestone 2 | Medium–High | Low–Medium |
+| 4 | Async turn execution | High | Medium | ✓ partial |
+| 4b | Query timeout enforcement | High | Low | ✓ |
+| 5 | Pagination & large result perf | High | Medium | ✓ partial |
+| UX | See Milestone 2 | Medium–High | Low–Medium | pending |
