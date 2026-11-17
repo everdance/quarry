@@ -86,11 +86,35 @@ window.AppComponents.DataPane = {
       AppStore.runDirectQuery(dp.editDatasource, dp.editSql.trim());
     }
 
+    var sortedRows = computed(function () {
+      if (!dp.sortCol) return dp.rows;
+      var ci = dp.columns.indexOf(dp.sortCol);
+      if (ci < 0) return dp.rows;
+      var dir = dp.sortDir === 'asc' ? 1 : -1;
+      return dp.rows.slice().sort(function (a, b) {
+        var av = a[ci], bv = b[ci];
+        var an = parseFloat(av), bn = parseFloat(bv);
+        if (!isNaN(an) && !isNaN(bn)) return (an - bn) * dir;
+        return String(av == null ? '' : av).localeCompare(String(bv == null ? '' : bv)) * dir;
+      });
+    });
+
+    function sortBy(col) {
+      if (dp.sortCol === col) {
+        dp.sortDir = dp.sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        dp.sortCol = col;
+        dp.sortDir = 'asc';
+      }
+    }
+
     var metaText = computed(function () {
       var count = dp.rowCount;
-      var base = (dp.truncated ? ('Showing 100 of ' + count) : count) +
+      var base = (dp.truncated ? ('Showing ' + dp.rows.length + ' of ' + count) : count) +
         ' row' + (count === 1 ? '' : 's');
-      return dp.columns.length ? base + ' \u00b7 ' + dp.columns.length + ' col' + (dp.columns.length === 1 ? '' : 's') : base;
+      var colPart = dp.columns.length ? ' \u00b7 ' + dp.columns.length + ' col' + (dp.columns.length === 1 ? '' : 's') : '';
+      var dsPart = dp.datasource ? ' \u00b7 ' + AppStore.dsDisplayName(dp.datasource) : '';
+      return base + colPart + dsPart;
     });
 
     function downloadUrl() {
@@ -140,6 +164,8 @@ window.AppComponents.DataPane = {
       enterSaveMode: enterSaveMode,
       cancelSaveMode: cancelSaveMode,
       confirmSave: confirmSave,
+      sortedRows: sortedRows,
+      sortBy: sortBy,
     };
   },
   template: `
@@ -277,10 +303,16 @@ window.AppComponents.DataPane = {
             <div v-else class="data-table-wrap">
               <table class="data-table">
                 <thead>
-                  <tr><th v-for="col in dp.columns" :key="col">{{ col }}</th></tr>
+                  <tr>
+                    <th v-for="col in dp.columns" :key="col"
+                        class="sortable-th" :class="{ 'sort-active': dp.sortCol === col }"
+                        @click="sortBy(col)">
+                      {{ col }}<span class="sort-icon">{{ dp.sortCol === col ? (dp.sortDir === 'asc' ? '\u2191' : '\u2193') : '\u21c5' }}</span>
+                    </th>
+                  </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(row, ri) in dp.rows" :key="ri">
+                  <tr v-for="(row, ri) in sortedRows" :key="ri">
                     <td v-for="(cell, ci) in row" :key="ci" :title="String(cell)">{{ cell }}</td>
                   </tr>
                 </tbody>

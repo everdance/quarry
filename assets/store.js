@@ -57,6 +57,8 @@
       numericCols: [],    // all numeric columns in the result (Y axis candidates)
       yCols: [],
       hasChart: false,    // true when the result has at least one numeric column
+      sortCol: '',        // column name currently sorted, '' = unsorted
+      sortDir: 'asc',     // 'asc' | 'desc'
       // Direct query edit mode
       editMode: false,
       editSql: '',
@@ -73,6 +75,7 @@
 
     // ── Composer ──────────────────────────────────────────────────────────────
     inputText: '',
+    queuedMessage: '',  // typed while busy; auto-sent on turnFinish
   });
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -165,6 +168,7 @@
     store.savedQueries = [];
     store.busy = false;
     store.streamPhase = 'idle';
+    store.queuedMessage = '';
     clearDataPane();
   }
 
@@ -318,18 +322,20 @@
         }
       }
       loadSessions();
-      endTurn();
+      endTurn(true);
       return;
     }
     if (ev.type === 'interrupted' || ev.type === 'failed') {
       store.streamStatus = ev.type === 'interrupted' ? 'Cancelled.' : (ev.detail || 'Failed.');
       store.streamPhase = 'error';
+      store.queuedMessage = '';
       endTurn();
       return;
     }
     if (ev.type === 'error') {
       store.streamStatus = ev.detail || 'Error';
       store.streamPhase = 'error';
+      store.queuedMessage = '';
       endTurn();
       return;
     }
@@ -428,8 +434,14 @@
     }).catch(function () {});
   }
 
-  function endTurn() {
+  function endTurn(autoSend) {
     store.busy = false;
+    if (autoSend && store.queuedMessage) {
+      var queued = store.queuedMessage;
+      store.queuedMessage = '';
+      store.inputText = queued;
+      sendMessage();
+    }
   }
 
   // ── Data pane ─────────────────────────────────────────────────────────────────
@@ -495,6 +507,8 @@
 
     if (result.type === 'error' || (columns.length === 0 && rows.length === 0)) {
       dp.viewMode = 'table';
+      dp.sortCol = '';
+      dp.sortDir = 'asc';
       return;
     }
 
@@ -506,6 +520,8 @@
     dp.yCols = numericYs.length > 0 ? [numericYs[0]] : [];
     dp.viewMode = 'table';
     dp.chartType = 'bar';
+    dp.sortCol = '';
+    dp.sortDir = 'asc';
   }
 
   function selectMessage(index) {
@@ -533,6 +549,8 @@
     dp.errorMessage = '';
     dp.viewMode = 'table';
     dp.chartType = 'bar';
+    dp.sortCol = '';
+    dp.sortDir = 'asc';
     dp.xCol = '';
     dp.numericCols = [];
     dp.yCols = [];

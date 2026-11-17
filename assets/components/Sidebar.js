@@ -1,5 +1,17 @@
 // Sidebar — session list + footer
 window.AppComponents = window.AppComponents || {};
+
+function relativeTime(ts) {
+  if (!ts) return '';
+  var diff = (Date.now() / 1000) - ts;
+  if (diff < 60)     return 'just now';
+  if (diff < 3600)   return Math.floor(diff / 60) + 'm ago';
+  if (diff < 86400)  return Math.floor(diff / 3600) + 'h ago';
+  if (diff < 604800) return Math.floor(diff / 86400) + 'd ago';
+  var d = new Date(ts * 1000);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 window.AppComponents.Sidebar = {
   setup: function () {
     var store = AppStore.store;
@@ -8,7 +20,21 @@ window.AppComponents.Sidebar = {
       return AppStore.dsDisplayName(dsId);
     }
 
+    var deletingSessionId = Vue.ref(null);
     var deletingQueryId = Vue.ref(null);
+
+    function confirmDeleteSession(id) {
+      deletingSessionId.value = deletingSessionId.value === id ? null : id;
+    }
+
+    function cancelDeleteSession() {
+      deletingSessionId.value = null;
+    }
+
+    function doDeleteSession(id) {
+      AppStore.deleteSession(id);
+      deletingSessionId.value = null;
+    }
 
     function runSavedQuery(q) {
       AppStore.store.dataPane.visible = true;
@@ -16,7 +42,7 @@ window.AppComponents.Sidebar = {
     }
 
     function confirmDeleteQuery(id) {
-      deletingQueryId.value = id;
+      deletingQueryId.value = deletingQueryId.value === id ? null : id;
     }
 
     function cancelDeleteQuery() {
@@ -32,9 +58,13 @@ window.AppComponents.Sidebar = {
       store: store,
       dsNameFor: dsNameFor,
       openSession: AppStore.openSession,
-      deleteSession: AppStore.deleteSession,
       newChat: AppStore.newChat,
       logout: AppStore.logout,
+      deletingSessionId: deletingSessionId,
+      confirmDeleteSession: confirmDeleteSession,
+      cancelDeleteSession: cancelDeleteSession,
+      doDeleteSession: doDeleteSession,
+      relativeTime: relativeTime,
       runSavedQuery: runSavedQuery,
       deletingQueryId: deletingQueryId,
       confirmDeleteQuery: confirmDeleteQuery,
@@ -76,7 +106,7 @@ window.AppComponents.Sidebar = {
             <div class="session-item-row">
               <span class="session-title">{{ s.title || 'New chat' }}</span>
               <button class="session-delete" title="Delete"
-                      @click.stop="deleteSession(s.id)">
+                      @click.stop="confirmDeleteSession(s.id)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="3 6 5 6 21 6"></polyline>
                   <path d="M19 6l-1 14H6L5 6"></path>
@@ -84,10 +114,15 @@ window.AppComponents.Sidebar = {
                 </svg>
               </button>
             </div>
+            <div v-if="s.time" class="session-time">{{ relativeTime(s.time) }}</div>
             <div class="session-ds-chips" v-if="s.datasources && s.datasources.length">
               <span v-for="dsId in s.datasources" :key="dsId" class="session-ds-chip">
                 {{ dsNameFor(dsId) }}
               </span>
+            </div>
+            <div v-if="deletingSessionId === s.id" class="session-confirm-row">
+              <button class="saved-query-confirm-yes" @click.stop="doDeleteSession(s.id)">Delete</button>
+              <button class="saved-query-confirm-no" @click.stop="cancelDeleteSession()">Cancel</button>
             </div>
           </div>
         </div>
@@ -101,24 +136,21 @@ window.AppComponents.Sidebar = {
           </div>
           <div class="saved-queries">
             <div v-for="q in store.savedQueries" :key="q.id" class="saved-query-item">
-              <template v-if="deletingQueryId === q.id">
-                <span class="saved-query-confirm-text">Delete "{{ q.name }}"?</span>
+              <div class="saved-query-main" @click="runSavedQuery(q)">
+                <span class="saved-query-name">{{ q.name }}</span>
+                <span class="saved-query-ds">{{ dsNameFor(q.datasource) }}</span>
+              </div>
+              <button class="session-delete" title="Delete" @click.stop="confirmDeleteQuery(q.id)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6l-1 14H6L5 6"></path>
+                  <path d="M10 11v6"></path><path d="M14 11v6"></path>
+                </svg>
+              </button>
+              <div v-if="deletingQueryId === q.id" class="session-confirm-row" @click.stop>
                 <button class="saved-query-confirm-yes" @click="doDeleteQuery(q.id)">Delete</button>
                 <button class="saved-query-confirm-no" @click="cancelDeleteQuery()">Cancel</button>
-              </template>
-              <template v-else>
-                <div class="saved-query-main" @click="runSavedQuery(q)">
-                  <span class="saved-query-name">{{ q.name }}</span>
-                  <span class="saved-query-ds">{{ dsNameFor(q.datasource) }}</span>
-                </div>
-                <button class="session-delete" title="Delete" @click.stop="confirmDeleteQuery(q.id)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path d="M19 6l-1 14H6L5 6"></path>
-                    <path d="M10 11v6"></path><path d="M14 11v6"></path>
-                  </svg>
-                </button>
-              </template>
+              </div>
             </div>
           </div>
         </template>

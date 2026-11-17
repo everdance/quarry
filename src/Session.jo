@@ -290,6 +290,17 @@ section Session
           metas = metas + readMeta(os.path.join(dir, name), name.substring(0, name.size - 6))
     metas.sortBy(m => m.id).reverse
 
+  private def titleFromText(text: String): String =
+    val words = text.trim.split(" ").select(w => w.trim != "")
+    if words.length <= 6 then text.trim
+    else
+      var taken: List[String] = []
+      var i = 0
+      for w in words do
+        if i < 6 then taken = taken + w
+        i = i + 1
+      taken.join(" ") + "\u2026"
+
   private def readMeta(path: String, id: String): SessionMeta =
     var title       = ""
     var startTime   = 0.0
@@ -304,7 +315,7 @@ section Session
           sawFirst  = true
         if d.get("event", "").asString == Journal.requestEvent then
           val data = d.get("fields", py.dict()).get("data", py.dict())
-          if title == "" then title = TurnView.requestText(Value.fromJson(data))
+          if title == "" then title = titleFromText(TurnView.requestText(Value.fromJson(data)))
 
     new SessionMeta(id, if title == "" then "New chat" else title, startTime, [])
 

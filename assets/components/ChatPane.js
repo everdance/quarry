@@ -88,7 +88,19 @@ window.AppComponents.ChatPane = {
     });
 
     function onKeyDown(e) {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        if (store.busy) {
+          var text = store.inputText.trim();
+          if (text) { store.queuedMessage = text; store.inputText = ''; }
+        } else {
+          onSend();
+        }
+      }
+    }
+
+    function clearQueue() {
+      store.queuedMessage = '';
     }
 
     function onInput(e) {
@@ -154,6 +166,7 @@ window.AppComponents.ChatPane = {
       uploadStatus: uploadStatus,
       uploadLabel: uploadLabel,
       retryBackend: AppStore.retryBackend,
+      clearQueue: clearQueue,
     };
   },
   template: `
@@ -328,6 +341,11 @@ window.AppComponents.ChatPane = {
       </div>
 
       <footer>
+        <div v-if="store.queuedMessage" class="queued-banner">
+          <span class="queued-label">Queued:</span>
+          <span class="queued-text">{{ store.queuedMessage }}</span>
+          <button class="queued-dismiss icon-btn" @click="clearQueue()" title="Cancel queued message">&times;</button>
+        </div>
         <div class="pending" style="display:none"></div>
         <div v-if="uploadStatus !== 'idle'" class="upload-status" :class="'upload-' + uploadStatus">
           <span v-if="uploadStatus === 'uploading'">Uploading {{ uploadLabel }}\u2026</span>
@@ -346,9 +364,9 @@ window.AppComponents.ChatPane = {
           <textarea
             ref="textareaEl"
             rows="1"
-            :placeholder="store.backendOnline ? 'Ask about your data\u2026' : 'Reconnecting\u2026'"
+            :placeholder="!store.backendOnline ? 'Reconnecting\u2026' : store.busy ? 'Type to queue next message\u2026' : 'Ask about your data\u2026'"
             v-model="store.inputText"
-            :disabled="store.busy || !store.backendOnline"
+            :disabled="!store.backendOnline"
             @keydown="onKeyDown"
             @input="onInput"
           ></textarea>
@@ -359,7 +377,14 @@ window.AppComponents.ChatPane = {
             </svg>
           </button>
         </div>
-        <div class="hint">Enter to send \u00b7 Shift+Enter for new line</div>
+        <div class="hint">
+          <span>Enter to send \u00b7 Shift+Enter for new line</span>
+          <span v-if="dsGroups.length" class="hint-ds-chips">
+            <span v-for="ds in dsGroups" :key="ds.id" class="hint-ds-chip">
+              <span class="ds-status-dot" :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"></span>{{ ds.name }}
+            </span>
+          </span>
+        </div>
       </footer>
     </div>
   `

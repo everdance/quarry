@@ -64,27 +64,27 @@ User personas:
 
 ### Daily Friction
 
-**Auto-title sessions** — The session list shows "New chat" for every entry. After a few days, users cannot find yesterday's analysis. On `turnFinish`, derive a 5–7 word title from the first user message and write it back to the session record. *(Low effort, backend write on turnFinish)*
+**Auto-title sessions ✓** — On `turnFinish`, derive a 6-word title from the first user message (`titleFromText` in `src/Session.jo`). The session list now shows meaningful titles.
+
+**Sortable result table ✓** — `sortCol`/`sortDir` state in data pane; `sortedRows` computed with numeric-first comparison; column headers clickable with ↑↓⇅ icons.
+
+**Delete confirmation ✓** — Inline confirmation row expands below session/saved-query item on trash icon click; click again to dismiss; "Delete" / "Cancel" buttons.
+
+**Timestamps + datasource label ✓** — `relativeTime()` helper renders "just now / Xm / Xh / Xd / Mon D" below each session title in the sidebar. `metaText` in DataPane now includes the datasource display name.
 
 **Suggested starter questions** — The empty state is hardcoded and unhelpful on any non-demo deployment. Render 3–5 starter questions derived from the live schema at load time. One click inserts and sends. *(Medium effort, schema → LLM suggestions)*
 
 **Follow-up suggestions** — After each response, surface 2–3 relevant follow-up questions as clickable chips below the agent response. Include a `suggestions` array in the `turnFinish` event payload. *(Medium effort)*
 
-**Sortable result table** — Track `sortCol`/`sortDir` state; sort rows client-side on column header click. *(No backend, Low effort)*
-
 ### Weekly Friction
 
 **Multi-result navigation** — When the agent runs multiple queries in one turn, only the last result shows. Collect all `exportResult` events into an ordered list; add a "Result 2 of 3 ◀ ▶" navigator to the data pane. *(Medium effort)*
 
-**Timestamps + datasource label** — Add `created_at` to session records and render relative timestamps in the sidebar. Add `datasource_name` to `exportResult` events and display it in the data pane header. *(Low effort)*
-
-**Delete confirmation** — `deleteSession()` fires immediately on trash icon click with no recovery. Show a brief inline confirmation or a 5-second undo toast. *(No backend, Low effort)*
-
 ### Occasional Pain
 
-**Queue input while agent is thinking** — Allow typing during a turn; disable only the send button. Auto-submit the queued message on `turnFinish`. *(No backend, Low effort)*
+**Queue input while agent is thinking ✓** — Textarea stays enabled during a turn with "Type to queue next message…" placeholder. Enter queues the text; a dismissable banner previews it. Auto-sent on `turnFinish`; cleared on interrupted/failed.
 
-**Datasource hint near input** — Show a "Querying: [Name]" label near the composer on multi-datasource deployments. *(No backend, Low effort)*
+**Datasource hint near input ✓** — Datasource chips (name + green/red status dot) rendered on the right of the hint line below the composer, using existing `dsGroups` and `dsStatusCache`.
 
 **Copy result as Markdown** — Add a "Copy as Markdown table" button to small results. Paste directly into Slack, Notion, email. *(No backend, Low effort)*
 
@@ -102,4 +102,14 @@ User personas:
 | 4 | Async turn execution | High | Medium | ✓ partial |
 | 4b | Query timeout enforcement | High | Low | ✓ |
 | 5 | Pagination & large result perf | High | Medium | ✓ partial |
-| UX | See Milestone 2 | Medium–High | Low–Medium | pending |
+| UX | Auto-title sessions | Medium | Low | ✓ |
+| UX | Sortable result table | Medium | Low | ✓ |
+| UX | Delete confirmation | Low | Low | ✓ |
+| UX | Timestamps + datasource label | Low | Low | ✓ |
+| UX | Queue input while busy | Medium | Low | ✓ |
+| UX | Datasource hint near input | Low | Low | ✓ |
+| UX | Copy result as Markdown | Medium | Low | pending |
+| UX | Chart titles + scatter plot | Medium | Low | pending |
+| UX | Follow-up suggestions | High | Medium | pending |
+| UX | Suggested starter questions | Medium | Medium | pending |
+| UX | Multi-result navigation | Medium | Medium | pending |
