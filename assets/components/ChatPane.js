@@ -326,7 +326,7 @@ window.AppComponents.ChatPane = {
       </button>
 
       <!-- Offline banner -->
-      <div v-if="!store.backendOnline" class="offline-banner">
+      <div v-if="store.backendOnline === false" class="offline-banner">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="1" y1="1" x2="23" y2="23"></line>
           <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path>
@@ -364,13 +364,13 @@ window.AppComponents.ChatPane = {
           <textarea
             ref="textareaEl"
             rows="1"
-            :placeholder="!store.backendOnline ? 'Reconnecting\u2026' : store.busy ? 'Type to queue next message\u2026' : 'Ask about your data\u2026'"
+            :placeholder="store.backendOnline === false ? 'Reconnecting\u2026' : store.busy ? 'Type to queue next message\u2026' : 'Ask about your data\u2026'"
             v-model="store.inputText"
-            :disabled="!store.backendOnline"
+            :disabled="store.backendOnline === false"
             @keydown="onKeyDown"
             @input="onInput"
           ></textarea>
-          <button id="send" :class="{ stop: store.busy }" aria-label="Send" @click="onSend()" :disabled="!store.backendOnline && !store.busy">
+          <button id="send" :class="{ stop: store.busy }" aria-label="Send" @click="onSend()" :disabled="store.backendOnline === false && !store.busy">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="19" x2="12" y2="5"></line>
               <polyline points="5 12 12 5 19 12"></polyline>

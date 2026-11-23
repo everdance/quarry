@@ -72,13 +72,17 @@ User personas:
 
 **Timestamps + datasource label ✓** — `relativeTime()` helper renders "just now / Xm / Xh / Xd / Mon D" below each session title in the sidebar. `metaText` in DataPane now includes the datasource display name.
 
-**Suggested starter questions** — The empty state is hardcoded and unhelpful on any non-demo deployment. Render 3–5 starter questions derived from the live schema at load time. One click inserts and sends. *(Medium effort, schema → LLM suggestions)*
-
-**Follow-up suggestions** — After each response, surface 2–3 relevant follow-up questions as clickable chips below the agent response. Include a `suggestions` array in the `turnFinish` event payload. *(Medium effort)*
+**Suggested starter questions** — The empty state is hardcoded and unhelpful on any non-demo deployment. Render 3–5 starter questions derived from the live schema at load time. One click inserts and sends.
+- **Backend**: new `GET /api/starter-questions` endpoint in `src/SessionHandlers.jo`; calls the LLM with the schema block (same `buildSchemaBlock` output) and a tight prompt to generate 3–5 concrete questions. Returns `{ questions: [...] }`. Results are cached in memory per datasource fingerprint so repeated page loads don't re-call the LLM.
+- **Frontend store** (`assets/store.js`): add `starterQuestions: []`; fetch on `checkAuth` after `loadTableList` resolves.
+- **Frontend UI** (`assets/components/ChatPane.js`): in the empty-chat state, render question chips in place of the current placeholder text. Click calls `AppStore.insertTemplate(text, true)`. Hide once the first message is sent.
 
 ### Weekly Friction
 
-**Multi-result navigation** — When the agent runs multiple queries in one turn, only the last result shows. Collect all `exportResult` events into an ordered list; add a "Result 2 of 3 ◀ ▶" navigator to the data pane. *(Medium effort)*
+**Multi-result navigation** — When the agent runs multiple queries in one turn, only the last result shows. Collect all results into an ordered list; add a "Result 2 of 3 ◀ ▶" navigator to the data pane.
+- **Frontend store** (`assets/store.js`): change `normalizeRow` to collect ALL step results into `msg.results = [...]` (currently it picks only the last one via reverse scan). Keep `msg.result` as `msg.results[0]` for backward compat. Add `store.dataPane.resultIndex` to track which result within a message is active.
+- **`selectMessage`**: initialize `dp.resultIndex = 0` and call `renderDataPaneResult(msg.results[0])`.
+- **`DataPane.js`**: when `activeMsg.results.length > 1`, show a "Result N of M ◀ ▶" navigator in the data pane header. Prev/next buttons update `dp.resultIndex` and call `renderDataPaneResult` with the new result. No backend changes.
 
 ### Occasional Pain
 
@@ -86,9 +90,64 @@ User personas:
 
 **Datasource hint near input ✓** — Datasource chips (name + green/red status dot) rendered on the right of the hint line below the composer, using existing `dsGroups` and `dsStatusCache`.
 
-**Copy result as Markdown** — Add a "Copy as Markdown table" button to small results. Paste directly into Slack, Notion, email. *(No backend, Low effort)*
+**Copy result as Markdown** — Add a "Copy as Markdown table" button to small results. Paste directly into Slack, Notion, email.
+- `DataPane.js`: add `copyFlash` ref (mirrors `saveFlash`); `copyMarkdown()` builds a GFM table from `dp.columns` + `sortedRows` and calls `navigator.clipboard.writeText()`.
+- Button appears next to "Download CSV" only when `dp.columns.length > 0 && dp.viewMode === 'table'`; flashes "Copied!" for 1.5s.
+- No backend changes.
 
-**Chart titles + scatter plot** — Derive a chart title from the last user message; expose a title input in the chart options panel. Add scatter as a fourth chart type. *(No backend, Low effort)*
+
+---
+
+## Milestone 3 — Agent Intelligence
+
+**Goal:** Be reliably correct on any schema you throw at it. This is the core differentiator for a local-first, open-source tool — users adopt based on trust in the answers, not the feature list.
+
+### 1. Test Database Suite (internal quality gate)
+Build a benchmark suite of realistic SQLite databases (e-commerce, HR, finance, etc.) with known ground-truth questions and expected results. Used internally to measure and prevent regressions in answer quality before shipping any intelligence change. No user-facing surface.
+
+### 2. Table Metadata in Schema Context
+Inject row counts, null rates, and value distributions for key columns into the schema block the LLM receives. Helps the agent reason correctly about data shape (e.g., avoid suggesting a GROUP BY on a column that is always unique; notice a table is empty).
+
+- `GET /api/schema` enriched with per-table stats collected lazily on first connection and cached.
+- Stats refresh on explicit datasource reload.
+
+### 3. LLM Data Feeding Strategy
+Define a clear policy for when query results are passed back to the LLM and in what form:
+
+- Small results (≤ N rows): pass full result set.
+- Large results: pass row count + column stats + a sample (first/random N rows).
+- Huge results already exported to CSV: pass metadata only; LLM can re-query with aggregation.
+
+Currently implicit and inconsistent; make it explicit and configurable in `config.yml`.
+
+### 4. Schema Scoping for Large Sources
+When a datasource has hundreds of tables, the full schema context blows the token budget and degrades answer quality.
+
+- Backend: relevance-ranked table selection based on the user's question (embedding similarity or keyword match against table/column names).
+- Frontend: table browser in the sidebar with search/filter; user can pin tables to always include in context.
+
+### 5. Reasoning Steps & Evidence
+For high-level questions ("which product line is declining?", "why did revenue drop last month?"), a single SQL result is not enough — users need to trust the chain of reasoning, not just the conclusion.
+
+- **Backend**: emit structured `reasoning` events during a turn — each step records the hypothesis, the query run to test it, and the intermediate finding. Included in the `turnFinish` payload as an ordered evidence chain.
+- **Frontend**: collapsible "Reasoning" section below the agent's answer; each step shows the plain-English hypothesis, the SQL used, and the key result. Collapsed by default; one click expands for analysts who want to audit.
+- Distinct from the existing tool-step indicator (which shows what's happening *during* the turn) — this is a persistent, structured record of *why* the agent reached its conclusion.
+
+### 7. Drag & Drop Data Ingestion
+Lower the friction for the most common individual-user workflow: "I have a file, I want to ask questions about it."
+
+- Drag a CSV/Excel/JSON file anywhere onto the app to upload (not just the paperclip button).
+- Paste a file path or connection string into a new "Add source" input to register a local SQLite or Postgres DB without editing config files.
+
+---
+
+## Milestone 4 — Data Ingestion & Source Management
+
+### 1. Dynamic Datasource Add / Remove
+Add and remove datasources at runtime via the UI without restarting the server. Persist source definitions to `config.yml` or a sidecar file. Covers the common case of a user wanting to switch between projects.
+
+### 2. Admin DB as PostgreSQL (optional)
+Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres instead of SQLite. Low priority — SQLite is fine for individual use; this matters only if someone deploys for a small team.
 
 ---
 
@@ -108,8 +167,26 @@ User personas:
 | UX | Timestamps + datasource label | Low | Low | ✓ |
 | UX | Queue input while busy | Medium | Low | ✓ |
 | UX | Datasource hint near input | Low | Low | ✓ |
-| UX | Copy result as Markdown | Medium | Low | pending |
-| UX | Chart titles + scatter plot | Medium | Low | pending |
-| UX | Follow-up suggestions | High | Medium | pending |
+| UX | Copy result as Markdown | Medium | Low | ✓ |
 | UX | Suggested starter questions | Medium | Medium | pending |
 | UX | Multi-result navigation | Medium | Medium | pending |
+| M3.1 | Test database suite | High | Medium | pending |
+| M3.2 | Table metadata in schema context | High | Medium | pending |
+| M3.3 | LLM data feeding strategy | High | Low | pending |
+| M3.4 | Schema scoping for large sources | High | High | pending |
+| M3.5 | Reasoning steps & evidence | High | Medium | pending |
+| M3.6 | Drag & drop data ingestion | Medium | Low | pending |
+| M4.1 | Dynamic datasource add/remove | Medium | Medium | pending |
+| M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
+
+---
+
+## Out of Scope (for individual open-source use case)
+
+The following ideas were considered but deprioritized — they target team/enterprise workflows rather than individual data users:
+
+- **Workspace / task / job / automation** — meaningful only with multiple users or scheduled pipelines
+- **User-scoped datasources** — single-user deployment has no access control requirement
+- **External connectors (Slack, email)** — adds infrastructure complexity with no solo-user benefit
+- **Data migration tooling** — different tool category; out of focus
+- **History summarization** — worth revisiting if context limits become a practical problem; defer until then

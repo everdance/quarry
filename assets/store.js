@@ -31,7 +31,7 @@
     historyLoading: false,
     busy: false,
     stopSent: false,
-    backendOnline: true,   // false when the server is unreachable
+    backendOnline: null,   // null = not yet checked; true = ok; false = unreachable
 
     // ── Streaming (ephemeral per-turn) ────────────────────────────────────────
     streamPhase: 'idle',   // 'idle' | 'status' | 'agent' | 'error'
@@ -563,6 +563,7 @@
   }
 
   function runDirectQuery(dsId, sql) {
+    store.activeMessageIndex = null;
     var dp = store.dataPane;
     dp.directLoading = true;
     dp.directError = '';

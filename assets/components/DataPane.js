@@ -14,10 +14,21 @@ window.AppComponents.DataPane = {
     var sqlInspectorEl = ref(null);
     var editTextareaEl = ref(null);
     var saveNameEl = ref(null);
-    var dpWidth = ref(360);
     var saveMode = ref(false);
     var saveName = ref('');
     var saveFlash = ref(false);
+    var copyFlash = ref(false);
+
+    function calcDefaultWidth() {
+      return Math.min(800, Math.max(360, Math.round(window.innerWidth * 0.38)));
+    }
+    var dpWidth = ref(calcDefaultWidth());
+    var userAdjustedWidth = false;
+
+    function onWindowResize() {
+      if (!userAdjustedWidth) dpWidth.value = calcDefaultWidth();
+    }
+    window.addEventListener('resize', onWindowResize);
 
     function startResize(e) {
       var startX = e.clientX;
@@ -29,6 +40,7 @@ window.AppComponents.DataPane = {
         dpWidth.value = Math.min(800, Math.max(240, startWidth + delta));
       }
       function onUp() {
+        userAdjustedWidth = true;
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
         document.removeEventListener('mousemove', onMove);
@@ -117,6 +129,22 @@ window.AppComponents.DataPane = {
       return base + colPart + dsPart;
     });
 
+    function copyMarkdown() {
+      if (!dp.columns.length) return;
+      var rows = sortedRows.value;
+      function escapeCell(v) { return String(v == null ? '' : v).replace(/\|/g, '\\|'); }
+      var header = '| ' + dp.columns.map(escapeCell).join(' | ') + ' |';
+      var sep    = '| ' + dp.columns.map(function () { return '---'; }).join(' | ') + ' |';
+      var body   = rows.map(function (row) {
+        return '| ' + row.map(escapeCell).join(' | ') + ' |';
+      });
+      var md = [header, sep].concat(body).join('\n');
+      navigator.clipboard.writeText(md).then(function () {
+        copyFlash.value = true;
+        setTimeout(function () { copyFlash.value = false; }, 1500);
+      });
+    }
+
     function downloadUrl() {
       if (!dp.fileRef || !store.currentSession) return '';
       return AppStore.apiFileUrl(store.currentSession, dp.fileRef);
@@ -166,6 +194,8 @@ window.AppComponents.DataPane = {
       confirmSave: confirmSave,
       sortedRows: sortedRows,
       sortBy: sortBy,
+      copyMarkdown: copyMarkdown,
+      copyFlash: copyFlash,
     };
   },
   template: `
@@ -266,6 +296,12 @@ window.AppComponents.DataPane = {
                   class="data-download-btn"
                   @click="downloadClientCsv()">
             Download CSV
+          </button>
+          <button v-if="dp.columns.length > 0 && dp.viewMode === 'table'"
+                  class="data-download-btn"
+                  :class="{ 'copy-flash': copyFlash }"
+                  @click="copyMarkdown()">
+            {{ copyFlash ? 'Copied!' : 'Copy as Markdown' }}
           </button>
 
           <!-- View controls -->

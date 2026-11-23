@@ -262,7 +262,7 @@ class SessionHandlers(
       "warehouse"     ~ ""
       "http_path"     ~ ""
       "tables"        ~ ""
-      "can_write"     ~ false
+      "can_write"     ~ true
       "query_timeout" ~ 0)
     Map(
       "HARPE_DATA_DIR"         ~ dataDir,
