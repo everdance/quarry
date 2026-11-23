@@ -299,7 +299,7 @@ section Session
       for w in words do
         if i < 6 then taken = taken + w
         i = i + 1
-      taken.join(" ") + "\u2026"
+      taken.join(" ") + "\u{2026}"
 
   private def readMeta(path: String, id: String): SessionMeta =
     var title       = ""
