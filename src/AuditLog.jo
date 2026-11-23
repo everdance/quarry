@@ -65,7 +65,7 @@ section AuditLog
   // ── private ──────────────────────────────────────────────────────────────
 
   private def opType(sql: String): String =
-    val first = sql.trim.split(" ")[0].toLower
+    val first = sql.trim.split(" ")[0].trim.toLower
     if first == "select" then "select" else "dml"
 
   private def extractTables(sql: String): String =

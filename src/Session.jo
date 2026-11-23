@@ -13,6 +13,7 @@ import harpe.ffi.time
 import harpe.ffi.json
 import harpe.ffi.threading
 
+import harpe.util.Process
 import harpe.Agent
 import harpe.Approvals
 import harpe.Toolset
@@ -55,7 +56,8 @@ class Session(
 
   var lastActive : Float        = Clock.now()
   var state      : SessionState = Idle
-  val idle = threading.Event()
+  val idle   = threading.Event()
+  val chunks : py.List = py.list()   // per-turn event buffer; polled via /api/events
 
   private val sinksLock = threading.Lock()
   private var subs: List[Subscriber] = []
@@ -84,6 +86,7 @@ class Session(
     sinksLock.release()
 
   def broadcast(obj: py.Dict): Unit =
+    chunks.append(obj)                    // persist for /api/events polling
     sinksLock.acquire()
     val current = subs
     sinksLock.release()
@@ -134,7 +137,29 @@ class Session(
     approvalLock.release()
     accepted
 
-  def runTurn(request: Value, prompt: String, initiatorSink: Sink): Unit =
+  //[ Return events since `cursor` and whether the turn is still active.
+    ! Safe to call from any thread — CPython GIL makes list reads atomic.
+  //]
+  def since(cursor: Int): py.Dict =
+    val size = chunks.size
+    val arr  = py.list()
+    var i    = if cursor < 0 then 0 else cursor
+    while i < size do
+      arr.append(py.dynamic(chunks)[i])
+      i = i + 1
+    py.dict("events" ~ arr, "next" ~ size, "active" ~ (state is Active(_)))
+
+  //[ Start a new turn on a background daemon thread and return immediately.
+    ! Sets state=Active and clears the chunk buffer before spawning so that
+    ! the first /api/events poll sees `active:true` right away.
+  //]
+  def startTurn(request: Value, prompt: String): Unit =
+    py.dynamic(chunks).clear()
+    state  = Active(request)
+    idle.clear()
+    val _ = Process.daemon(() => runTurn(request, prompt)).start()
+
+  def runTurn(request: Value, prompt: String): Unit =
     transcript.request(request)
     val startTime = Clock.now()
     lastActive = startTime
@@ -142,7 +167,7 @@ class Session(
     this.lock.acquire()
     state = Active(request)
     idle.clear()
-    val subId = addSink(initiatorSink)
+    py.dynamic(chunks).clear()         // reset for this turn
 
     val emit: Sink = obj => this.broadcast(obj)
     val channel = new WebInteract(emit, this.stop, (id, title, detail) => requestApproval(id, title, detail))
@@ -174,7 +199,6 @@ class Session(
     case TurnResult.Failed(detail) =>
       broadcast(py.dict("type" ~ "failed", "detail" ~ detail))
 
-    removeSink(subId)
     state = Idle
     stop.clear()
     idle.set()
@@ -266,6 +290,17 @@ section Session
           metas = metas + readMeta(os.path.join(dir, name), name.substring(0, name.size - 6))
     metas.sortBy(m => m.id).reverse
 
+  private def titleFromText(text: String): String =
+    val words = text.trim.split(" ").select(w => w.trim != "")
+    if words.length <= 6 then text.trim
+    else
+      var taken: List[String] = []
+      var i = 0
+      for w in words do
+        if i < 6 then taken = taken + w
+        i = i + 1
+      taken.join(" ") + "\u{2026}"
+
   private def readMeta(path: String, id: String): SessionMeta =
     var title       = ""
     var startTime   = 0.0
@@ -280,7 +315,7 @@ section Session
           sawFirst  = true
         if d.get("event", "").asString == Journal.requestEvent then
           val data = d.get("fields", py.dict()).get("data", py.dict())
-          if title == "" then title = TurnView.requestText(Value.fromJson(data))
+          if title == "" then title = titleFromText(TurnView.requestText(Value.fromJson(data)))
 
     new SessionMeta(id, if title == "" then "New chat" else title, startTime, [])
 

@@ -23,8 +23,13 @@ class RedshiftAdapter(ds: DataSource)
   private val schema = if ds.schema != "" then ds.schema else "public"
   private val conn   =
     val port = if ds.port != 0 then ds.port else 5439
-    py.module("redshift_connector").connect(host=ds.host, database=ds.database, user=ds.user,
-                                           password=ds.password, port=port)
+    val c = py.module("redshift_connector").connect(host=ds.host, database=ds.database, user=ds.user,
+                                                    password=ds.password, port=port)
+    if ds.queryTimeout > 0 then
+      val cur = c.cursor()
+      cur.execute("SET statement_timeout = " + (ds.queryTimeout * 1000).toString)
+      c.commit()
+    c
 
   view DbAdapter
 

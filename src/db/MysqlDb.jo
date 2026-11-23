@@ -16,8 +16,12 @@ class MysqlAdapter(ds: DataSource)
   private val database = ds.database
   private val conn     =
     val port = if ds.port != 0 then ds.port else 3306
-    py.module("mysql.connector").connect(host=ds.host, user=ds.user, password=ds.password,
-                                        database=ds.database, port=port)
+    val c = py.module("mysql.connector").connect(host=ds.host, user=ds.user, password=ds.password,
+                                                 database=ds.database, port=port)
+    if ds.queryTimeout > 0 then
+      val cur = c.cursor()
+      cur.execute("SET SESSION max_execution_time = " + (ds.queryTimeout * 1000).toString)
+    c
 
   view DbAdapter
 

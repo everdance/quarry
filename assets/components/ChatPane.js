@@ -88,7 +88,19 @@ window.AppComponents.ChatPane = {
     });
 
     function onKeyDown(e) {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        if (store.busy) {
+          var text = store.inputText.trim();
+          if (text) { store.queuedMessage = text; store.inputText = ''; }
+        } else {
+          onSend();
+        }
+      }
+    }
+
+    function clearQueue() {
+      store.queuedMessage = '';
     }
 
     function onInput(e) {
@@ -153,6 +165,8 @@ window.AppComponents.ChatPane = {
       onFileSelected: onFileSelected,
       uploadStatus: uploadStatus,
       uploadLabel: uploadLabel,
+      retryBackend: AppStore.retryBackend,
+      clearQueue: clearQueue,
     };
   },
   template: `
@@ -262,17 +276,25 @@ window.AppComponents.ChatPane = {
         <div id="messages">
           <message-bubble v-for="(msg, i) in store.messages" :key="i" :msg="msg" :msg-index="i" />
 
-          <!-- Live status bubble (during thinking / tool calls) -->
+          <!-- Thinking / tool-call status (no bubble chrome — visually distinct from committed messages) -->
           <div class="msg agent" v-if="store.streamPhase === 'status'">
             <div class="row">
-              <div class="bubble notice">{{ store.streamStatus }}</div>
+              <div class="stream-thinking">
+                <span class="dot"></span>{{ store.streamStatus }}
+              </div>
             </div>
           </div>
 
-          <!-- Live agent streaming text -->
+          <!-- Live agent streaming text with progress bar; shows active tool step below text -->
           <div class="msg agent" v-if="store.streamPhase === 'agent'">
             <div class="row">
-              <div class="bubble" v-html="renderMarkdown(store.streamAgentText) || store.streamAgentText"></div>
+              <div class="bubble stream-bubble">
+                <div class="stream-progress"></div>
+                <span v-html="renderMarkdown(store.streamAgentText) || store.streamAgentText"></span>
+                <div v-if="store.streamStatus" class="stream-step">
+                  <span class="dot"></span>{{ store.streamStatus }}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -303,7 +325,27 @@ window.AppComponents.ChatPane = {
         </svg>
       </button>
 
+      <!-- Offline banner -->
+      <div v-if="store.backendOnline === false" class="offline-banner">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="1" y1="1" x2="23" y2="23"></line>
+          <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path>
+          <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path>
+          <path d="M10.71 5.05A16 16 0 0 1 22.56 9"></path>
+          <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path>
+          <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+          <line x1="12" y1="20" x2="12.01" y2="20"></line>
+        </svg>
+        <span>Connection lost &mdash; server is unreachable</span>
+        <button class="offline-retry" @click="retryBackend()">Retry</button>
+      </div>
+
       <footer>
+        <div v-if="store.queuedMessage" class="queued-banner">
+          <span class="queued-label">Queued:</span>
+          <span class="queued-text">{{ store.queuedMessage }}</span>
+          <button class="queued-dismiss icon-btn" @click="clearQueue()" title="Cancel queued message">&times;</button>
+        </div>
         <div class="pending" style="display:none"></div>
         <div v-if="uploadStatus !== 'idle'" class="upload-status" :class="'upload-' + uploadStatus">
           <span v-if="uploadStatus === 'uploading'">Uploading {{ uploadLabel }}\u2026</span>
@@ -322,20 +364,27 @@ window.AppComponents.ChatPane = {
           <textarea
             ref="textareaEl"
             rows="1"
-            placeholder="Ask about your data\u2026"
+            :placeholder="store.backendOnline === false ? 'Reconnecting\u2026' : store.busy ? 'Type to queue next message\u2026' : 'Ask about your data\u2026'"
             v-model="store.inputText"
-            :disabled="store.busy"
+            :disabled="store.backendOnline === false"
             @keydown="onKeyDown"
             @input="onInput"
           ></textarea>
-          <button id="send" :class="{ stop: store.busy }" aria-label="Send" @click="onSend()">
+          <button id="send" :class="{ stop: store.busy }" aria-label="Send" @click="onSend()" :disabled="store.backendOnline === false && !store.busy">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="19" x2="12" y2="5"></line>
               <polyline points="5 12 12 5 19 12"></polyline>
             </svg>
           </button>
         </div>
-        <div class="hint">Enter to send \u00b7 Shift+Enter for new line</div>
+        <div class="hint">
+          <span>Enter to send \u00b7 Shift+Enter for new line</span>
+          <span v-if="dsGroups.length" class="hint-ds-chips">
+            <span v-for="ds in dsGroups" :key="ds.id" class="hint-ds-chip">
+              <span class="ds-status-dot" :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"></span>{{ ds.name }}
+            </span>
+          </span>
+        </div>
       </footer>
     </div>
   `

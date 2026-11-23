@@ -31,6 +31,7 @@
     historyLoading: false,
     busy: false,
     stopSent: false,
+    backendOnline: null,   // null = not yet checked; true = ok; false = unreachable
 
     // ── Streaming (ephemeral per-turn) ────────────────────────────────────────
     streamPhase: 'idle',   // 'idle' | 'status' | 'agent' | 'error'
@@ -56,6 +57,8 @@
       numericCols: [],    // all numeric columns in the result (Y axis candidates)
       yCols: [],
       hasChart: false,    // true when the result has at least one numeric column
+      sortCol: '',        // column name currently sorted, '' = unsorted
+      sortDir: 'asc',     // 'asc' | 'desc'
       // Direct query edit mode
       editMode: false,
       editSql: '',
@@ -72,9 +75,19 @@
 
     // ── Composer ──────────────────────────────────────────────────────────────
     inputText: '',
+    queuedMessage: '',  // typed while busy; auto-sent on turnFinish
   });
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
+
+  // Wrapper around fetch that auto-logs out on 401. Used for all API calls
+  // except /api/login itself (which legitimately returns 401 for bad creds).
+  function apiFetch(url, opts) {
+    return fetch(url, opts).then(function (r) {
+      if (r.status === 401) { doLogout(); throw new Error('401'); }
+      return r;
+    });
+  }
 
   function normalizeRow(row) {
     var steps = row.steps || [];
@@ -99,7 +112,7 @@
   // ── Auth ──────────────────────────────────────────────────────────────────────
 
   function checkAuth() {
-    fetch('/api/auth', { credentials: 'same-origin' })
+    apiFetch('/api/auth', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         if (data.authenticated) {
@@ -145,8 +158,7 @@
       });
   }
 
-  function logout() {
-    fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(function () {});
+  function doLogout() {
     store.authUser = '';
     store.authRole = '';
     store.authenticated = false;
@@ -154,13 +166,21 @@
     store.currentSession = null;
     store.messages = [];
     store.savedQueries = [];
+    store.busy = false;
+    store.streamPhase = 'idle';
+    store.queuedMessage = '';
     clearDataPane();
+  }
+
+  function logout() {
+    fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(function () {});
+    doLogout();
   }
 
   // ── Sessions ──────────────────────────────────────────────────────────────────
 
   function loadSessions() {
-    fetch('/api/sessions', { credentials: 'same-origin' })
+    apiFetch('/api/sessions', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         store.sessionList = data.sessions || [];
@@ -189,7 +209,7 @@
   }
 
   function deleteSession(id) {
-    fetch('/api/session', {
+    apiFetch('/api/session', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -228,7 +248,7 @@
     store.streamPhase = 'idle';
     store.historyLoading = true;
 
-    fetch('/api/history?session=' + encodeURIComponent(id), { credentials: 'same-origin' })
+    apiFetch('/api/history?session=' + encodeURIComponent(id), { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         store.historyLoading = false;
@@ -236,8 +256,118 @@
         store.activeMessageIndex = null;
         clearDataPane();
         patchSessionDatasources(id);
+        // Reconnect to an in-progress turn if the session is still active
+        if (data.state && data.state.active && !store.busy) {
+          store.busy = true;
+          store.streamPhase = 'status';
+          store.streamStatus = 'thinking\u2026';
+          store.streamAgentText = '';
+          turnTextBuf = '';
+          turnRafPending = false;
+          pollTurn(id, 0);
+        }
       })
       .catch(function () { store.historyLoading = false; });
+  }
+
+  // ── Turn event streaming (poll-based) ────────────────────────────────────────
+
+  // Per-turn text buffer for RAF-batched streaming output (reset each turn).
+  var turnTextBuf = '';
+  var turnRafPending = false;
+
+  function flushTurnText() {
+    store.streamAgentText += turnTextBuf;
+    turnTextBuf = '';
+    turnRafPending = false;
+  }
+
+  // Handle one event from the /api/events poll stream.
+  // TurnView.rows always starts with the user row; we skip it here because
+  // the user message is already in store.messages (placeholder or history).
+  function handleStreamEvent(ev) {
+    if (ev.type === 'status') {
+      store.streamPhase = 'status';
+      store.streamStatus = ev.label || '';
+      return;
+    }
+    if (ev.type === 'assistant-chunk') {
+      store.streamPhase = 'agent';
+      turnTextBuf += ev.text || '';
+      if (!turnRafPending) { turnRafPending = true; requestAnimationFrame(flushTurnText); }
+      return;
+    }
+    if (ev.type === 'tool') {
+      store.streamStatus = ev.summary || ev.name || '';
+      return;
+    }
+    if (ev.type === 'turnFinish') {
+      if (turnTextBuf) { store.streamAgentText += turnTextBuf; turnTextBuf = ''; }
+      store.streamPhase = 'idle';
+      var allRows = (ev.rows || []).map(normalizeRow);
+      // Skip the leading user row — it is already present in store.messages
+      var agentRows = (allRows.length > 0 && allRows[0].role === 'user') ? allRows.slice(1) : allRows;
+      if (ev.durationMs != null) {
+        for (var d = agentRows.length - 1; d >= 0; d--) {
+          if (agentRows[d].role === 'agent') { agentRows[d].duration = ev.durationMs; break; }
+        }
+      }
+      var baseIndex = store.messages.length;
+      agentRows.forEach(function (row) { store.messages.push(row); });
+      for (var i = agentRows.length - 1; i >= 0; i--) {
+        if (agentRows[i].role === 'agent' && agentRows[i].result) {
+          store.activeMessageIndex = baseIndex + i;
+          renderDataPaneResult(agentRows[i].result);
+          break;
+        }
+      }
+      loadSessions();
+      endTurn(true);
+      return;
+    }
+    if (ev.type === 'interrupted' || ev.type === 'failed') {
+      store.streamStatus = ev.type === 'interrupted' ? 'Cancelled.' : (ev.detail || 'Failed.');
+      store.streamPhase = 'error';
+      store.queuedMessage = '';
+      endTurn();
+      return;
+    }
+    if (ev.type === 'error') {
+      store.streamStatus = ev.detail || 'Error';
+      store.streamPhase = 'error';
+      store.queuedMessage = '';
+      endTurn();
+      return;
+    }
+  }
+
+  // Poll /api/events until the turn ends (active = false) or a terminal event fires.
+  function pollTurn(sessionId, cursor) {
+    apiFetch('/api/events?session=' + encodeURIComponent(sessionId) + '&seen=' + cursor, {
+      credentials: 'same-origin'
+    })
+      .then(function (r) {
+        if (!r.ok) {
+          store.streamStatus = 'Server error (' + r.status + ')';
+          store.streamPhase = 'error';
+          endTurn();
+          return null;
+        }
+        return r.json();
+      })
+      .then(function (data) {
+        if (!data) return;
+        (data.events || []).forEach(handleStreamEvent);
+        // Continue polling only while turn is active AND no terminal event ended it
+        if (data.active && store.busy) {
+          setTimeout(function () { pollTurn(sessionId, data.next || cursor); }, 2000);
+        }
+      })
+      .catch(function () {
+        store.streamStatus = 'Connection error';
+        store.streamPhase = 'error';
+        endTurn();
+      });
   }
 
   // ── Send / stream ─────────────────────────────────────────────────────────────
@@ -251,10 +381,12 @@
     store.streamPhase = 'status';
     store.streamStatus = 'thinking\u2026';
     store.streamAgentText = '';
+    turnTextBuf = '';
+    turnRafPending = false;
 
     store.messages.push({ role: 'user', text: text, steps: [] });
 
-    fetch('/api/message', {
+    apiFetch('/api/message', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -265,104 +397,24 @@
           store.streamStatus = 'Server error (' + r.status + ')';
           store.streamPhase = 'error';
           endTurn();
+          return null;
+        }
+        return r.json();
+      })
+      .then(function (data) {
+        if (!data) return;
+        if (data.error) {
+          store.streamStatus = data.error;
+          store.streamPhase = 'error';
+          endTurn();
           return;
         }
-
-        var reader = r.body.getReader();
-        var decoder = new TextDecoder();
-        var buf = '';
-        var textBuf = '';
-        var rafPending = false;
-
-        function flushText() {
-          store.streamAgentText += textBuf;
-          textBuf = '';
-          rafPending = false;
+        var sid = data.session || store.currentSession;
+        if (data.session && data.session !== store.currentSession) {
+          store.currentSession = data.session;
+          history.pushState({}, '', '/c/' + data.session);
         }
-
-        function handleEvent(ev) {
-          if (ev.type === 'session') {
-            store.currentSession = ev.id;
-            history.pushState({}, '', '/c/' + ev.id);
-            return;
-          }
-          if (ev.type === 'status') {
-            store.streamPhase = 'status';
-            store.streamStatus = ev.label || '';
-            return;
-          }
-          if (ev.type === 'assistant-chunk') {
-            store.streamPhase = 'agent';
-            textBuf += ev.text || '';
-            if (!rafPending) { rafPending = true; requestAnimationFrame(flushText); }
-            return;
-          }
-          if (ev.type === 'tool') {
-            store.streamStatus = ev.summary || ev.name || '';
-            return;
-          }
-          if (ev.type === 'turnFinish') {
-            if (textBuf) { store.streamAgentText += textBuf; textBuf = ''; }
-            store.streamPhase = 'idle';
-            var finishedRows = (ev.rows || []).map(normalizeRow);
-            if (ev.durationMs != null) {
-              for (var d = finishedRows.length - 1; d >= 0; d--) {
-                if (finishedRows[d].role === 'agent') { finishedRows[d].duration = ev.durationMs; break; }
-              }
-            }
-            var baseIndex = store.messages.length;
-            finishedRows.forEach(function (row) { store.messages.push(row); });
-            // Auto-select the last agent message that has a result
-            for (var i = finishedRows.length - 1; i >= 0; i--) {
-              if (finishedRows[i].role === 'agent' && finishedRows[i].result) {
-                store.activeMessageIndex = baseIndex + i;
-                renderDataPaneResult(finishedRows[i].result);
-                break;
-              }
-            }
-            loadSessions();
-            endTurn();
-            return;
-          }
-          if (ev.type === 'interrupted' || ev.type === 'failed') {
-            store.streamStatus = ev.type === 'interrupted' ? 'Cancelled.' : (ev.detail || 'Failed.');
-            store.streamPhase = 'error';
-            endTurn();
-            return;
-          }
-          if (ev.type === 'error') {
-            store.streamStatus = ev.detail || 'Error';
-            store.streamPhase = 'error';
-            endTurn();
-            return;
-          }
-        }
-
-        function pump() {
-          reader.read().then(function (chunk) {
-            if (chunk.done) {
-              store.streamPhase = 'idle';
-              endTurn();
-              return;
-            }
-            buf += decoder.decode(chunk.value, { stream: true });
-            var lines = buf.split('\n');
-            buf = lines.pop();
-            lines.forEach(function (line) {
-              if (!line.trim()) return;
-              var ev;
-              try { ev = JSON.parse(line); } catch (e) { return; }
-              handleEvent(ev);
-            });
-            pump();
-          }).catch(function () {
-            store.streamStatus = 'Connection lost';
-            store.streamPhase = 'error';
-            endTurn();
-          });
-        }
-
-        pump();
+        pollTurn(sid, 0);
       })
       .catch(function () {
         store.streamStatus = 'Connection error';
@@ -374,7 +426,7 @@
   function cancelTurn() {
     if (store.stopSent || !store.currentSession) return;
     store.stopSent = true;
-    fetch('/api/stop', {
+    apiFetch('/api/stop', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -382,8 +434,14 @@
     }).catch(function () {});
   }
 
-  function endTurn() {
+  function endTurn(autoSend) {
     store.busy = false;
+    if (autoSend && store.queuedMessage) {
+      var queued = store.queuedMessage;
+      store.queuedMessage = '';
+      store.inputText = queued;
+      sendMessage();
+    }
   }
 
   // ── Data pane ─────────────────────────────────────────────────────────────────
@@ -449,6 +507,8 @@
 
     if (result.type === 'error' || (columns.length === 0 && rows.length === 0)) {
       dp.viewMode = 'table';
+      dp.sortCol = '';
+      dp.sortDir = 'asc';
       return;
     }
 
@@ -458,8 +518,10 @@
     dp.hasChart = numericYs.length > 0;
     dp.numericCols = numericYs;
     dp.yCols = numericYs.length > 0 ? [numericYs[0]] : [];
-    dp.viewMode = numericYs.length > 0 ? 'chart' : 'table';
+    dp.viewMode = 'table';
     dp.chartType = 'bar';
+    dp.sortCol = '';
+    dp.sortDir = 'asc';
   }
 
   function selectMessage(index) {
@@ -487,6 +549,8 @@
     dp.errorMessage = '';
     dp.viewMode = 'table';
     dp.chartType = 'bar';
+    dp.sortCol = '';
+    dp.sortDir = 'asc';
     dp.xCol = '';
     dp.numericCols = [];
     dp.yCols = [];
@@ -499,10 +563,11 @@
   }
 
   function runDirectQuery(dsId, sql) {
+    store.activeMessageIndex = null;
     var dp = store.dataPane;
     dp.directLoading = true;
     dp.directError = '';
-    fetch('/api/query', {
+    apiFetch('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -539,7 +604,7 @@
 
   function loadTableList() {
     store.tableListLoading = true;
-    fetch('/api/tables', { credentials: 'same-origin' })
+    apiFetch('/api/tables', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         store.tableList = data.tables || [];
@@ -549,9 +614,10 @@
   }
 
   function checkDsStatus() {
-    fetch('/api/datasources/status', { credentials: 'same-origin' })
+    apiFetch('/api/datasources/status', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
+        store.backendOnline = true;
         var changed = false;
         var errors = [];
         (data.datasources || []).forEach(function (ds) {
@@ -563,7 +629,7 @@
         store.dsErrors = errors;
         if (changed) loadTableList();
       })
-      .catch(function () {});
+      .catch(function () { store.backendOnline = false; });
   }
 
   var dsHeartbeatInterval = null;
@@ -572,6 +638,9 @@
     if (dsHeartbeatInterval) return;
     checkDsStatus();
     dsHeartbeatInterval = setInterval(checkDsStatus, 20000);
+    // Instant offline detection via browser network events
+    window.addEventListener('offline', function () { store.backendOnline = false; });
+    window.addEventListener('online', function () { checkDsStatus(); });
   }
 
   function stopDsHeartbeat() {
@@ -592,21 +661,21 @@
     if (params.success !== '') qs.push('success=' + encodeURIComponent(params.success));
     if (params.limit) qs.push('limit=' + encodeURIComponent(params.limit));
     var path = '/admin/audit' + (qs.length ? '?' + qs.join('&') : '');
-    return fetch(path, { credentials: 'same-origin' })
+    return apiFetch(path, { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) { return data.entries || []; })
       .catch(function () { return []; });
   }
 
   function loadAdminUsers() {
-    return fetch('/admin/users', { credentials: 'same-origin' })
+    return apiFetch('/admin/users', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) { return data.users || []; })
       .catch(function () { return []; });
   }
 
   function setUserRole(id, role) {
-    return fetch('/admin/users/role', {
+    return apiFetch('/admin/users/role', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -615,7 +684,7 @@
   }
 
   function addUser(username, password, role) {
-    return fetch('/admin/users', {
+    return apiFetch('/admin/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -624,7 +693,7 @@
   }
 
   function deleteAdminUser(id) {
-    return fetch('/admin/users/delete', {
+    return apiFetch('/admin/users/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -633,7 +702,7 @@
   }
 
   function setUserDsBlacklist(id, blacklist) {
-    return fetch('/admin/users/blacklist', {
+    return apiFetch('/admin/users/blacklist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -661,14 +730,14 @@
   // ── Saved queries ─────────────────────────────────────────────────────────────
 
   function loadSavedQueries() {
-    fetch('/api/saved-queries', { credentials: 'same-origin' })
+    apiFetch('/api/saved-queries', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) { store.savedQueries = data.queries || []; })
       .catch(function () {});
   }
 
   function saveQuery(name, datasource, sql) {
-    return fetch('/api/saved-queries', {
+    return apiFetch('/api/saved-queries', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -683,7 +752,7 @@
 
   function deleteSavedQuery(id) {
     store.savedQueries = store.savedQueries.filter(function (q) { return q.id !== id; });
-    fetch('/api/saved-query', {
+    apiFetch('/api/saved-query', {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
@@ -699,7 +768,7 @@
     var url = store.currentSession
       ? '/api/upload?session=' + encodeURIComponent(store.currentSession)
       : '/api/upload';
-    return fetch(url, {
+    return apiFetch(url, {
       method: 'POST',
       credentials: 'same-origin',
       body: fd
@@ -720,6 +789,7 @@
     store: store,
     TABLE_ACTIONS: TABLE_ACTIONS,
     checkAuth: checkAuth,
+    retryBackend: checkDsStatus,
     login: login,
     logout: logout,
     loadSessions: loadSessions,

@@ -14,10 +14,21 @@ window.AppComponents.DataPane = {
     var sqlInspectorEl = ref(null);
     var editTextareaEl = ref(null);
     var saveNameEl = ref(null);
-    var dpWidth = ref(360);
     var saveMode = ref(false);
     var saveName = ref('');
     var saveFlash = ref(false);
+    var copyFlash = ref(false);
+
+    function calcDefaultWidth() {
+      return Math.min(800, Math.max(360, Math.round(window.innerWidth * 0.38)));
+    }
+    var dpWidth = ref(calcDefaultWidth());
+    var userAdjustedWidth = false;
+
+    function onWindowResize() {
+      if (!userAdjustedWidth) dpWidth.value = calcDefaultWidth();
+    }
+    window.addEventListener('resize', onWindowResize);
 
     function startResize(e) {
       var startX = e.clientX;
@@ -29,6 +40,7 @@ window.AppComponents.DataPane = {
         dpWidth.value = Math.min(800, Math.max(240, startWidth + delta));
       }
       function onUp() {
+        userAdjustedWidth = true;
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
         document.removeEventListener('mousemove', onMove);
@@ -86,12 +98,52 @@ window.AppComponents.DataPane = {
       AppStore.runDirectQuery(dp.editDatasource, dp.editSql.trim());
     }
 
+    var sortedRows = computed(function () {
+      if (!dp.sortCol) return dp.rows;
+      var ci = dp.columns.indexOf(dp.sortCol);
+      if (ci < 0) return dp.rows;
+      var dir = dp.sortDir === 'asc' ? 1 : -1;
+      return dp.rows.slice().sort(function (a, b) {
+        var av = a[ci], bv = b[ci];
+        var an = parseFloat(av), bn = parseFloat(bv);
+        if (!isNaN(an) && !isNaN(bn)) return (an - bn) * dir;
+        return String(av == null ? '' : av).localeCompare(String(bv == null ? '' : bv)) * dir;
+      });
+    });
+
+    function sortBy(col) {
+      if (dp.sortCol === col) {
+        dp.sortDir = dp.sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        dp.sortCol = col;
+        dp.sortDir = 'asc';
+      }
+    }
+
     var metaText = computed(function () {
       var count = dp.rowCount;
-      var base = (dp.truncated ? ('Showing 100 of ' + count) : count) +
+      var base = (dp.truncated ? ('Showing ' + dp.rows.length + ' of ' + count) : count) +
         ' row' + (count === 1 ? '' : 's');
-      return dp.columns.length ? base + ' \u00b7 ' + dp.columns.length + ' col' + (dp.columns.length === 1 ? '' : 's') : base;
+      var colPart = dp.columns.length ? ' \u00b7 ' + dp.columns.length + ' col' + (dp.columns.length === 1 ? '' : 's') : '';
+      var dsPart = dp.datasource ? ' \u00b7 ' + AppStore.dsDisplayName(dp.datasource) : '';
+      return base + colPart + dsPart;
     });
+
+    function copyMarkdown() {
+      if (!dp.columns.length) return;
+      var rows = sortedRows.value;
+      function escapeCell(v) { return String(v == null ? '' : v).replace(/\|/g, '\\|'); }
+      var header = '| ' + dp.columns.map(escapeCell).join(' | ') + ' |';
+      var sep    = '| ' + dp.columns.map(function () { return '---'; }).join(' | ') + ' |';
+      var body   = rows.map(function (row) {
+        return '| ' + row.map(escapeCell).join(' | ') + ' |';
+      });
+      var md = [header, sep].concat(body).join('\n');
+      navigator.clipboard.writeText(md).then(function () {
+        copyFlash.value = true;
+        setTimeout(function () { copyFlash.value = false; }, 1500);
+      });
+    }
 
     function downloadUrl() {
       if (!dp.fileRef || !store.currentSession) return '';
@@ -140,6 +192,10 @@ window.AppComponents.DataPane = {
       enterSaveMode: enterSaveMode,
       cancelSaveMode: cancelSaveMode,
       confirmSave: confirmSave,
+      sortedRows: sortedRows,
+      sortBy: sortBy,
+      copyMarkdown: copyMarkdown,
+      copyFlash: copyFlash,
     };
   },
   template: `
@@ -241,6 +297,12 @@ window.AppComponents.DataPane = {
                   @click="downloadClientCsv()">
             Download CSV
           </button>
+          <button v-if="dp.columns.length > 0 && dp.viewMode === 'table'"
+                  class="data-download-btn"
+                  :class="{ 'copy-flash': copyFlash }"
+                  @click="copyMarkdown()">
+            {{ copyFlash ? 'Copied!' : 'Copy as Markdown' }}
+          </button>
 
           <!-- View controls -->
           <div class="data-controls">
@@ -277,10 +339,16 @@ window.AppComponents.DataPane = {
             <div v-else class="data-table-wrap">
               <table class="data-table">
                 <thead>
-                  <tr><th v-for="col in dp.columns" :key="col">{{ col }}</th></tr>
+                  <tr>
+                    <th v-for="col in dp.columns" :key="col"
+                        class="sortable-th" :class="{ 'sort-active': dp.sortCol === col }"
+                        @click="sortBy(col)">
+                      {{ col }}<span class="sort-icon">{{ dp.sortCol === col ? (dp.sortDir === 'asc' ? '\u2191' : '\u2193') : '\u21c5' }}</span>
+                    </th>
+                  </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(row, ri) in dp.rows" :key="ri">
+                  <tr v-for="(row, ri) in sortedRows" :key="ri">
                     <td v-for="(cell, ci) in row" :key="ci" :title="String(cell)">{{ cell }}</td>
                   </tr>
                 </tbody>
