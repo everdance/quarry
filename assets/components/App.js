@@ -6,7 +6,8 @@ window.AppComponents.App = {
     'sidebar':       window.AppComponents.Sidebar,
     'chat-pane':     window.AppComponents.ChatPane,
     'data-pane':     window.AppComponents.DataPane,
-    'admin-modal':   window.AppComponents.AdminModal,
+    'datasources-modal': window.AppComponents.DatasourcesModal,
+    'users-modal':   window.AppComponents.UsersModal,
     'audit-modal':   window.AppComponents.AuditModal,
   },
   setup: function () {
@@ -49,7 +50,8 @@ window.AppComponents.App = {
 
       <chat-pane />
       <data-pane />
-      <admin-modal />
+      <datasources-modal />
+      <users-modal />
       <audit-modal />
     </template>
   `

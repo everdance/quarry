@@ -16,7 +16,8 @@
 
     // ── UI layout ─────────────────────────────────────────────────────────────
     sidebarCollapsed: false,
-    adminOpen: false,
+    datasourcesOpen: false,
+    usersOpen: false,
     auditOpen: false,
 
     // ── Table explorer ────────────────────────────────────────────────────────
