@@ -1,0 +1,124 @@
+//[ DatasourceRepo.jo
+  !
+  ! Load, save, and soft-delete datasources stored in _sa_datasources (admin.db).
+  !
+  ! DB column layout (storage names differ from DataSource field names to avoid
+  ! SQL reserved-word conflicts):
+  !
+  !   host          → ds.host (all drivers) or the SQLite file path (kind = sqlite)
+  !   username      → ds.user
+  !   database_name → ds.database
+  !   schema_name   → ds.schema
+  !   extra (JSON)  → ds.warehouse (Snowflake), ds.httpPath (Databricks)
+  !
+  ! SQLite paths are stored bare in `host` (without the sqlite:/// scheme).
+  ! loadAll() reconstructs the full dsn via DB.resolveDsn.
+//]
+
+namespace admin
+
+import harpe.ffi.json
+import admin.db.*
+
+section DatasourceRepo
+
+  //[ Load all active (non-deleted) datasources from admin.db. //]
+  def loadAll(adminDsn: String, appHome: String): List[DataSource] =
+    val conn = DB.openSqlite(adminDsn)
+    val cur  = conn.execute("""
+      SELECT id, name, kind, host, port, username, password,
+             database_name, schema_name, extra, pool_size, query_timeout
+      FROM _sa_datasources
+      WHERE deleted_at IS NULL
+      ORDER BY created_at
+    """, py.list())
+    var sources: List[DataSource] = []
+    for row in py.iter(cur.fetchall()) do
+      sources = sources + rowToDs(row, appHome)
+    conn.close()
+    sources
+
+  //[ Persist a datasource (insert or replace). //]
+  def save(adminDsn: String, ds: DataSource): Unit =
+    val hostVal  = if ds.kind == "sqlite" && ds.dsn != "" then ds.dsn.split("///")[1] else ds.host
+    val extraStr = buildExtra(ds)
+    val conn     = DB.openSqlite(adminDsn)
+    val args     = py.list()
+    args.append(ds.id)
+    args.append(ds.name)
+    args.append(ds.kind)
+    args.append(hostVal)
+    args.append(ds.port)
+    args.append(ds.user)
+    args.append(ds.password)
+    args.append(ds.database)
+    args.append(ds.schema)
+    args.append(extraStr)
+    args.append(ds.poolSize)
+    args.append(ds.queryTimeout)
+    val _ = conn.execute("""
+      INSERT OR REPLACE INTO _sa_datasources
+        (id, name, kind, host, port, username, password,
+         database_name, schema_name, extra, pool_size, query_timeout)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, args)
+    conn.commit()
+    conn.close()
+
+  //[ Soft-delete a datasource by id. //]
+  def remove(adminDsn: String, dsId: String): Unit =
+    val conn = DB.openSqlite(adminDsn)
+    val args = py.list()
+    args.append(dsId)
+    val _ = conn.execute(
+      "UPDATE _sa_datasources SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = ?",
+      args)
+    conn.commit()
+    conn.close()
+
+  //[ Build a DataSource from one DB row (SELECT id,name,kind,host,port,username,password,
+    ! database_name,schema_name,extra,pool_size,query_timeout).
+  //]
+  def rowToDs(row: py.Dynamic, appHome: String): DataSource =
+    val kind    = row[2].asString
+    val hostCol = row[3].asString
+    val extraStr = row[9].asString
+
+    val extra =
+      if extraStr == "" then py.dynamic(py.dict())
+      else match py.try(json.loads(extraStr))
+        case Ok(v)  => v
+        case Err(_) => py.dynamic(py.dict())
+
+    val warehouse = extra.get("warehouse", "").asString
+    val httpPath  = extra.get("http_path", "").asString
+
+    // Reconstruct dsn for SQLite; hostCol holds the bare file path
+    val dsn =
+      if kind == "sqlite" && hostCol != "" then
+        DB.resolveDsn(appHome, "sqlite:///" + hostCol)
+      else ""
+
+    new DataSource(
+      id           = row[0].asString,
+      name         = row[1].asString,
+      kind         = kind,
+      dsn          = dsn,
+      host         = if kind == "sqlite" then "" else hostCol,
+      port         = row[4].asInt,
+      user         = row[5].asString,
+      password     = row[6].asString,
+      database     = row[7].asString,
+      schema       = row[8].asString,
+      warehouse    = warehouse,
+      httpPath     = httpPath,
+      poolSize     = row[10].asInt,
+      queryTimeout = row[11].asInt)
+
+  private def buildExtra(ds: DataSource): String =
+    var extra: Map[String, String] = Map()
+    if ds.warehouse != "" then extra = extra.add("warehouse", ds.warehouse)
+    if ds.httpPath  != "" then extra = extra.add("http_path",  ds.httpPath)
+    if extra.size == 0 then ""
+    else json.dumps(extra)
+end

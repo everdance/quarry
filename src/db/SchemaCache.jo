@@ -18,14 +18,15 @@ private class CachedEntry(
   name:      String,
   tables:    List[String],
   columns:   Map[String, List[Column]],
+  stats:     Map[String, TableStats],
   fetchedAt: Float)
 
-private class SchemaCache(datasources: List[DataSource], ttlSeconds: Int)
+private class SchemaCache(ttlSeconds: Int)
   private var cache: Map[String, CachedEntry] = Map()
   private val lock = threading.Lock()
 
-  def update(dsId: String, name: String, tables: List[String], columns: Map[String, List[Column]]): Unit =
-    val entry = new CachedEntry(name, tables, columns, Clock.now())
+  def update(dsId: String, name: String, tables: List[String], columns: Map[String, List[Column]], stats: Map[String, TableStats]): Unit =
+    val entry = new CachedEntry(name, tables, columns, stats, Clock.now())
     lock.acquire()
     cache = cache ++ Map(dsId ~ entry)
     lock.release()
@@ -33,24 +34,30 @@ private class SchemaCache(datasources: List[DataSource], ttlSeconds: Int)
   //[ Return the cached schema for one datasource, or None if not yet cached. //]
   def get(dsId: String): Option[DsSchema] =
     lock.acquire()
-    val result = cache.getOpt(dsId).map(e => new DsSchema(dsId, e.name, e.tables, e.columns))
+    val result = cache.getOpt(dsId).map(e => new DsSchema(dsId, e.name, e.tables, e.columns, e.stats))
     lock.release()
     result
 
   //[ Return cached schemas for all datasources not in the blacklist.
     ! Datasources with no cached entry are silently omitted.
-    ! Order follows the datasource list from config.
+    ! Order follows the given datasource list.
   //]
-  def getAll(blacklist: List[String]): List[DsSchema] =
+  def getAll(datasources: List[DataSource], blacklist: List[String]): List[DsSchema] =
     lock.acquire()
     var result: List[DsSchema] = []
     for ds in datasources if !blacklist.contains(ds.id) do
       match cache.getOpt(ds.id)
       case None    => pass
       case Some(e) =>
-        result = result + new DsSchema(ds.id, e.name, e.tables, e.columns)
+        result = result + new DsSchema(ds.id, e.name, e.tables, e.columns, e.stats)
     lock.release()
     result
+
+  //[ Remove cached entry for a deleted datasource. //]
+  def evict(dsId: String): Unit =
+    lock.acquire()
+    cache = cache.remove(dsId)
+    lock.release()
 
   //[ Return true if the entry is absent or older than ttlSeconds. //]
   def isStale(dsId: String): Bool =

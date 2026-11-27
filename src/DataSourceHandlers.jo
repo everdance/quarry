@@ -23,12 +23,13 @@ import admin.db.*
 
 class DsStatus(id: String, name: String, available: Bool, error: String, lastChecked: Float)
 
-class DataSourceHandlers(config: AppConfig, db: DbPool, adminDb: String)
+class DataSourceHandlers(db: DbPool, adminDb: String)
   private var sourceStatus: Map[String, DsStatus] = Map()
+  private var starterCache: Map[String, py.List]  = Map()
 
   //[ Populate the schema cache for all datasources on startup. //]
   def warmUp(): Unit receives stdout =
-    for ds in config.datasources do
+    for ds in db.listDatasources() do
       match db.refreshSchema(ds.id)
       case Err(msg) => println "  Warning: schema warm-up failed for \{ds.name}: \{msg}"
       case Ok(_)    => pass
@@ -37,10 +38,19 @@ class DataSourceHandlers(config: AppConfig, db: DbPool, adminDb: String)
     ! heartbeat daemon in Server.jo.
   //]
   def pingAll(): Unit receives stdout =
-    for ds in config.datasources do
+    for ds in db.listDatasources() do
       val ok ~ err = db.ping(ds.id)
       if !ok then
         println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
+      // Refresh schema when a DS becomes reachable after being down (or when warmUp
+      // had no prior status entry, meaning warmUp likely failed for this DS).
+      val needsRefresh = ok && (match sourceStatus.getOpt(ds.id)
+        case None    => true             // no prior entry — warmUp may have failed
+        case Some(s) => !s.available)    // was down, now up
+      if needsRefresh then
+        match db.refreshSchema(ds.id)
+        case Ok(_)    => pass
+        case Err(msg) => println("[heartbeat] schema refresh failed for '\{ds.name}': " + msg)
       sourceStatus = sourceStatus ++ Map(ds.id ~
         new DsStatus(ds.id, ds.name, ok, if ok then "" else err, Clock.now()))
 
@@ -137,5 +147,57 @@ class DataSourceHandlers(config: AppConfig, db: DbPool, adminDb: String)
       "rowCount"   ~ total
     if total > 100 then obj.set("truncated", true)
     Response.json(obj)
+
+  //[ GET /api/starter-questions — schema-derived starter questions for the empty state.
+    !
+    ! Generates 3–5 concrete questions from live table and column metadata.
+    ! Results are cached per schema fingerprint so subsequent loads are free.
+  //]
+  def handleStarterQuestions(user: UserAuth): Response =
+    val schemas  = db.schemas(user.dsBlacklist)
+    var keyParts: List[String] = []
+    for s in schemas do
+      keyParts = keyParts + (s.id + ":" + s.tables.join(","))
+    val cacheKey = keyParts.join("|")
+
+    match starterCache.getOpt(cacheKey)
+    case Some(cached) =>
+      Response.json(py.dict("questions" ~ cached))
+    case None =>
+      val questions = py.list()
+      for s in schemas do
+        for tbl in s.tables do
+          if questions.size < 5 && !tbl.startsWith("_sa_") then
+            val cols = s.columns.getOpt(tbl).getOrElse([])
+
+            // Always: a sample-rows question
+            questions.append(py.dynamic("Show me the first 10 rows from " + tbl))
+
+            // If the table has a numeric col and a label col, suggest an aggregation
+            var numericCol = ""
+            var labelCol   = ""
+            for col in cols do
+              if numericCol == "" && !col.pk && isNumericColType(col.colType) then
+                numericCol = col.name
+              if labelCol == "" && !col.pk && !isNumericColType(col.colType) && col.colType != "" then
+                labelCol = col.name
+
+            if numericCol != "" && labelCol != "" && questions.size < 5 then
+              questions.append(py.dynamic(
+                "What is the total " + numericCol + " grouped by " + labelCol + " in " + tbl + "?"))
+
+      if questions.size == 0 then
+        questions.append(py.dynamic("What tables are available?"))
+
+      starterCache = starterCache ++ Map(cacheKey ~ questions)
+      Response.json(py.dict("questions" ~ questions))
+
+  private def isNumericColType(t: String): Bool =
+    if t == "" then false
+    else
+      val lower = py.dynamic(t).lower().asString
+      lower.startsWith("int") || lower.startsWith("float") || lower.startsWith("real") ||
+      lower.startsWith("double") || lower.startsWith("decimal") || lower.startsWith("numeric") ||
+      lower.startsWith("bigint") || lower == "number" || lower == "long"
 
 end

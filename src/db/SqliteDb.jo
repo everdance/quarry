@@ -69,5 +69,8 @@ class SqliteAdapter(ds: DataSource)
 
   def close(): Unit =
     conn.close()
+
+  def quoteIdentifier(name: String): String =
+    "\"" + name.replace("\"", "\"\"") + "\""
 end
 
