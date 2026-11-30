@@ -17,6 +17,8 @@ window.AppComponents.ChatPane = {
     var longChatDismissed = ref(false);
     var uploadStatus = ref('idle'); // 'idle' | 'uploading' | 'done' | 'error'
     var uploadLabel = ref('');
+    var dragOver = ref(false);
+    var dragCounter = 0;
 
     var LONG_CHAT_THRESHOLD = 20; // agent turns
 
@@ -46,15 +48,7 @@ window.AppComponents.ChatPane = {
     });
 
     var starterPrompts = computed(function () {
-      var prompts = [];
-      store.tableList.forEach(function (tbl) {
-        if (prompts.length < 3) {
-          if (prompts.length === 0) prompts.push('Show me the first 10 rows from ' + tbl.name);
-          else if (prompts.length === 1) prompts.push('How many rows are in ' + tbl.name + '?');
-          else prompts.push('What is the schema for ' + tbl.name + '?');
-        }
-      });
-      return prompts;
+      return store.starterQuestions;
     });
 
     function scrollDown() {
@@ -120,10 +114,14 @@ window.AppComponents.ChatPane = {
       if (fileInputEl.value) fileInputEl.value.click();
     }
 
-    function onFileSelected(e) {
-      var file = e.target.files && e.target.files[0];
+    function handleFile(file) {
       if (!file) return;
-      e.target.value = '';
+      var name = file.name.toLowerCase();
+      if (!name.endsWith('.csv') && !name.endsWith('.xlsx') && !name.endsWith('.xls')) {
+        uploadStatus.value = 'error';
+        uploadLabel.value = 'Only CSV and Excel (.csv, .xlsx, .xls) files are supported';
+        return;
+      }
       uploadStatus.value = 'uploading';
       uploadLabel.value = file.name;
       AppStore.uploadFile(file)
@@ -140,6 +138,41 @@ window.AppComponents.ChatPane = {
           uploadStatus.value = 'error';
           uploadLabel.value = 'Upload failed';
         });
+    }
+
+    function onFileSelected(e) {
+      var file = e.target.files && e.target.files[0];
+      if (file) { e.target.value = ''; handleFile(file); }
+    }
+
+    function onDragEnter(e) {
+      if (!e.dataTransfer.types || e.dataTransfer.types.indexOf('Files') < 0) return;
+      dragCounter++;
+      dragOver.value = true;
+    }
+
+    function onDragLeave() {
+      dragCounter--;
+      if (dragCounter <= 0) { dragCounter = 0; dragOver.value = false; }
+    }
+
+    function onDrop(e) {
+      dragCounter = 0;
+      dragOver.value = false;
+      var file = e.dataTransfer.files && e.dataTransfer.files[0];
+      handleFile(file);
+    }
+
+    function onPaste(e) {
+      var items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].kind === 'file') {
+          e.preventDefault();
+          handleFile(items[i].getAsFile());
+          return;
+        }
+      }
     }
 
     return {
@@ -165,12 +198,21 @@ window.AppComponents.ChatPane = {
       onFileSelected: onFileSelected,
       uploadStatus: uploadStatus,
       uploadLabel: uploadLabel,
+      dragOver: dragOver,
+      onDragEnter: onDragEnter,
+      onDragLeave: onDragLeave,
+      onDrop: onDrop,
+      onPaste: onPaste,
       retryBackend: AppStore.retryBackend,
       clearQueue: clearQueue,
     };
   },
   template: `
-    <div class="chat">
+    <div class="chat" @dragenter.prevent="onDragEnter" @dragover.prevent @dragleave="onDragLeave" @drop.prevent="onDrop">
+      <div v-if="dragOver" class="drag-overlay">
+        <div class="drag-overlay-label">Drop CSV or Excel file to upload</div>
+      </div>
+
       <div class="chat-toolbar" v-if="store.messages.length > 0">
         <button class="icon-btn chat-help-btn" :class="{ active: helpOpen }" title="Data sources &amp; hints"
                 @click="helpOpen = !helpOpen">
@@ -369,6 +411,7 @@ window.AppComponents.ChatPane = {
             :disabled="store.backendOnline === false"
             @keydown="onKeyDown"
             @input="onInput"
+            @paste="onPaste"
           ></textarea>
           <button id="send" :class="{ stop: store.busy }" aria-label="Send" @click="onSend()" :disabled="store.backendOnline === false && !store.busy">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">

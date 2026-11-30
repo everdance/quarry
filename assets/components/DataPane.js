@@ -145,6 +145,16 @@ window.AppComponents.DataPane = {
       });
     }
 
+    var resultNav = computed(function () {
+      var msg = store.messages[store.activeMessageIndex];
+      if (!msg || !msg.results || msg.results.length <= 1) return null;
+      return { index: dp.resultIndex, total: msg.results.length };
+    });
+
+    function navigateResult(delta) {
+      AppStore.navigateResult(delta);
+    }
+
     function downloadUrl() {
       if (!dp.fileRef || !store.currentSession) return '';
       return AppStore.apiFileUrl(store.currentSession, dp.fileRef);
@@ -196,6 +206,8 @@ window.AppComponents.DataPane = {
       sortBy: sortBy,
       copyMarkdown: copyMarkdown,
       copyFlash: copyFlash,
+      resultNav: resultNav,
+      navigateResult: navigateResult,
     };
   },
   template: `
@@ -266,6 +278,13 @@ window.AppComponents.DataPane = {
 
       <!-- Result content -->
       <div class="data-content">
+
+        <!-- Multi-result navigator — always visible when there are multiple results -->
+        <div v-if="resultNav" class="result-nav">
+          <button class="result-nav-btn" :disabled="resultNav.index === 0" @click="navigateResult(-1)">&#9664;</button>
+          <span class="result-nav-label">Result {{ resultNav.index + 1 }} of {{ resultNav.total }}</span>
+          <button class="result-nav-btn" :disabled="resultNav.index === resultNav.total - 1" @click="navigateResult(1)">&#9654;</button>
+        </div>
 
         <!-- Error result -->
         <div v-if="dp.type === 'error'" class="data-error">

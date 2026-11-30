@@ -16,7 +16,8 @@
 
     // ── UI layout ─────────────────────────────────────────────────────────────
     sidebarCollapsed: false,
-    adminOpen: false,
+    datasourcesOpen: false,
+    usersOpen: false,
     auditOpen: false,
 
     // ── Table explorer ────────────────────────────────────────────────────────
@@ -24,6 +25,7 @@
     dsErrors: [],
     tableListLoading: true,
     dsStatusCache: {}, // { [dsId]: bool }
+    starterQuestions: [],
 
     // ── Chat ──────────────────────────────────────────────────────────────────
     messages: [],          // [{ role, text, steps, fileRef, result }]
@@ -59,6 +61,7 @@
       hasChart: false,    // true when the result has at least one numeric column
       sortCol: '',        // column name currently sorted, '' = unsorted
       sortDir: 'asc',     // 'asc' | 'desc'
+      resultIndex: 0,     // which result is active when msg has multiple results
       // Direct query edit mode
       editMode: false,
       editSql: '',
@@ -95,18 +98,21 @@
     for (var i = 0; i < steps.length; i++) {
       if (steps[i].fileRef) { fileRef = steps[i].fileRef; break; }
     }
-    var result = null;
-    for (var j = steps.length - 1; j >= 0; j--) {
-      if (steps[j].result) { result = steps[j].result; break; }
-      var parsed = parseSqlResult(steps[j].output);
-      if (parsed) { result = parsed; break; }
+    // Collect ALL results in order so multi-query turns can be navigated.
+    // Only include steps with a structured result field — skip steps whose
+    // output merely parses into an error string.
+    var results = [];
+    for (var j = 0; j < steps.length; j++) {
+      var r = steps[j].result;
+      if (r) results.push(r);
     }
+    var result = results.length > 0 ? results[results.length - 1] : null;
     var datasources = [];
     for (var k = 0; k < steps.length; k++) {
       var ds = steps[k].result && steps[k].result.datasource;
       if (ds && datasources.indexOf(ds) < 0) datasources.push(ds);
     }
-    return { role: row.role, text: row.text || '', steps: steps, fileRef: fileRef, result: result, datasources: datasources, duration: row.duration || null };
+    return { role: row.role, text: row.text || '', steps: steps, fileRef: fileRef, result: result, results: results, datasources: datasources, duration: row.duration || null };
   }
 
   // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -120,6 +126,7 @@
           store.authRole = data.role || '';
           store.authenticated = true;
           loadTableList();
+          loadStarterQuestions();
           loadSessions();
           loadSavedQueries();
           startDsHeartbeat();
@@ -148,6 +155,7 @@
           store.authRole = data.role || '';
           store.authenticated = true;
           loadTableList();
+          loadStarterQuestions();
           loadSessions();
           loadSavedQueries();
           startDsHeartbeat();
@@ -169,6 +177,8 @@
     store.busy = false;
     store.streamPhase = 'idle';
     store.queuedMessage = '';
+    store.backendOnline = null;
+    stopDsHeartbeat();
     clearDataPane();
   }
 
@@ -317,6 +327,7 @@
       for (var i = agentRows.length - 1; i >= 0; i--) {
         if (agentRows[i].role === 'agent' && agentRows[i].result) {
           store.activeMessageIndex = baseIndex + i;
+          store.dataPane.resultIndex = (agentRows[i].results || []).length - 1;
           renderDataPaneResult(agentRows[i].result);
           break;
         }
@@ -529,8 +540,18 @@
     var msg = store.messages[index];
     if (!msg || !msg.result) return;
     store.activeMessageIndex = index;
+    store.dataPane.resultIndex = Math.max(0, (msg.results || []).length - 1);
     renderDataPaneResult(msg.result);
     store.dataPane.visible = true;
+  }
+
+  function navigateResult(delta) {
+    var msg = store.messages[store.activeMessageIndex];
+    if (!msg || !msg.results || msg.results.length <= 1) return;
+    var next = store.dataPane.resultIndex + delta;
+    if (next < 0 || next >= msg.results.length) return;
+    store.dataPane.resultIndex = next;
+    renderDataPaneResult(msg.results[next]);
   }
 
   function clearDataPane() {
@@ -555,6 +576,7 @@
     dp.numericCols = [];
     dp.yCols = [];
     dp.hasChart = false;
+    dp.resultIndex = 0;
     dp.editMode = false;
     dp.editSql = '';
     dp.editDatasource = '';
@@ -613,10 +635,18 @@
       .catch(function () { store.tableListLoading = false; });
   }
 
+  function loadStarterQuestions() {
+    apiFetch('/api/starter-questions', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { store.starterQuestions = data.questions || []; })
+      .catch(function () {});
+  }
+
   function checkDsStatus() {
     apiFetch('/api/datasources/status', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
+        var wasOffline = store.backendOnline === false;
         store.backendOnline = true;
         var changed = false;
         var errors = [];
@@ -627,9 +657,14 @@
           if (!ds.available) errors.push(ds);
         });
         store.dsErrors = errors;
-        if (changed) loadTableList();
+        if (changed || wasOffline) loadTableList();
       })
-      .catch(function () { store.backendOnline = false; });
+      .catch(function () {
+        // Only flip to offline if we had a confirmed online state before.
+        // A null state means the first check hasn't succeeded yet — don't
+        // show the banner just because the initial call had a transient failure.
+        if (store.backendOnline === true) store.backendOnline = false;
+      });
   }
 
   var dsHeartbeatInterval = null;
@@ -707,6 +742,31 @@
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
       body: JSON.stringify({ id: id, ds_blacklist: blacklist })
+    }).then(function (r) { return r.json(); });
+  }
+
+  function loadAdminDatasources() {
+    return apiFetch('/admin/datasources', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { return data.datasources || []; })
+      .catch(function () { return []; });
+  }
+
+  function saveAdminDatasource(ds) {
+    return apiFetch('/admin/datasources', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(ds)
+    }).then(function (r) { return r.json(); });
+  }
+
+  function deleteAdminDatasource(id) {
+    return apiFetch('/admin/datasources/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ id: id })
     }).then(function (r) { return r.json(); });
   }
 
@@ -799,6 +859,7 @@
     sendMessage: sendMessage,
     cancelTurn: cancelTurn,
     loadTableList: loadTableList,
+    loadStarterQuestions: loadStarterQuestions,
     startDsHeartbeat: startDsHeartbeat,
     stopDsHeartbeat: stopDsHeartbeat,
     insertTemplate: insertTemplate,
@@ -808,7 +869,11 @@
     addUser: addUser,
     deleteAdminUser: deleteAdminUser,
     setUserDsBlacklist: setUserDsBlacklist,
+    loadAdminDatasources: loadAdminDatasources,
+    saveAdminDatasource: saveAdminDatasource,
+    deleteAdminDatasource: deleteAdminDatasource,
     clearDataPane: clearDataPane,
+    navigateResult: navigateResult,
     selectMessage: selectMessage,
     runDirectQuery: runDirectQuery,
     dsDisplayName: dsDisplayName,

@@ -8,6 +8,7 @@
   !   SessionHandlers     — handleMessage, handleStop, handleSubscribe, handleSessions …
   !   SavedQueries        — list, save, delete
   !   AdminApi            — listUsers, createUser, deleteUser, setRole …
+  !                         listDatasources, saveDatasource, deleteDatasource
   !
   ! Auth middleware (withAuth, withRateLimit, withAdmin) stays here because it
   ! closes over auth/rateLimiter and wraps every guarded route.
@@ -25,6 +26,9 @@
   !     POST   /admin/users/role
   !     POST   /admin/users/blacklist
   !     GET    /admin/audit
+  !     GET    /admin/datasources
+  !     POST   /admin/datasources
+  !     POST   /admin/datasources/delete
   !
   !   Protected endpoints (valid token):
   !     GET    /api/info
@@ -65,15 +69,16 @@ import jo.IO.stdout
 
 class ChatServer(brain: Model, name: String, home: String, adminDb: String, config: AppConfig)
   private val auth            = new Auth(adminDb)
-  private val admin           = new AdminApi(adminDb)
   private val rateLimiter     = new RateLimiter(20, 60.0)
   private val savedQueries    = new SavedQueries(adminDb)
-  private val db              = new DbPool(config.datasources)
+  // Load datasources from admin.db; admin can add/remove them at runtime.
+  private val db              = new DbPool(DatasourceRepo.loadAll(adminDb, home))
+  private val admin           = new AdminApi(adminDb, db)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
   private val authRoutes      = new AuthRoutes(auth)
-  private val dsHandlers      = new DataSourceHandlers(config, db, adminDb)
+  private val dsHandlers      = new DataSourceHandlers(db, adminDb)
   private val sessionHandlers = new SessionHandlers(brain, home, adminDb, config, db, runTool)
   private val csp = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'"
 
@@ -100,11 +105,15 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Post("/admin/users/role")                  => withAdmin(u => admin.setRole())
     case Request.Post("/admin/users/blacklist")             => withAdmin(u => admin.setDsBlacklist())
     case Request.Get("/admin/audit")                        => withAdmin(u => admin.listAuditLog())
+    case Request.Get("/admin/datasources")                  => withAdmin(u => admin.listDatasources())
+    case Request.Post("/admin/datasources")                 => withAdmin(u => admin.saveDatasource())
+    case Request.Post("/admin/datasources/delete")          => withAdmin(u => admin.deleteDatasource())
 
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                           => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
     case Request.Get("/api/tables")                         => withAuth(u => dsHandlers.handleTablesInfo(u))
     case Request.Get("/api/datasources/status")             => withAuth(u => dsHandlers.handleSourceStatus())
+    case Request.Get("/api/starter-questions")              => withAuth(u => dsHandlers.handleStarterQuestions(u))
     case Request.Get("/api/sessions")                       => withAuth(u => sessionHandlers.handleSessions(u))
     case Request.Get("/api/history")                        => withAuth(u => sessionHandlers.handleHistory(u))
     case Request.Get("/api/events")                         => withAuth(u => sessionHandlers.handleEvents())

@@ -31,7 +31,7 @@ Allow users to name and save generated SQL for one-click re-runs, bypassing the 
 - DataPane: save button (floppy icon) next to Edit for SELECT results; inline name input with auto-derived default; "Saved!" flash on success.
 - Sidebar: "Saved queries" section; click runs query directly in data pane; inline delete confirmation.
 
-### 4. Async Turn Execution ✓ (timeout enforcement pending)
+### 4. Async Turn Execution ✓
 Long-running queries block the HTTP worker thread and produce no feedback to the user.
 
 - **Done**: `Session.startTurn` runs every turn on a background daemon thread; `POST /api/message` returns `{session}` immediately.
@@ -41,14 +41,14 @@ Long-running queries block the HTTP worker thread and produce no feedback to the
 - **Done**: UI — animated progress bar on the streaming bubble; pulsing-dot thinking indicator; active tool step label shown mid-stream.
 - **Pending**: Enforce `queryTimeout` from `config.yml` in each DB adapter's `query()` and `exec()` via driver-native timeout parameters (`src/db/*Db.jo`).
 
-### 5. Pagination & Large Result Performance ✓ (partial)
+### 5. Pagination & Large Result Performance ✓
 Results were hard-capped at 100 rows for display; the full set is written to a CSV file.
 
-- **Done**: Replaced the flat 100-row cap with configurable `max_display_rows` (default: 200) in `config.yml`; `sandbox/runtime/Runtime.jo` reads `HARPE_MAX_DISPLAY_ROWS` from env.
-- **Done**: Added configurable `max_export_rows` (default: 0 = unlimited) for CSV export cap; `sandbox/runtime/Runtime.jo` reads `HARPE_MAX_EXPORT_ROWS` from env.
-- **Done**: `src/Config.jo` and `src/SessionHandlers.jo` wire the config values into the sandbox environment.
-- **Pending**: Add `limit`/`offset` parameters to `GET /api/file` for server-side pagination of the CSV download.
-- **Pending**: Stream large result sets row-by-row from the driver instead of buffering the full `fetchall()` in memory.
+- Replaced the flat 100-row cap with configurable `max_display_rows` (default: 200) in `config.yml`; `sandbox/runtime/Runtime.jo` reads `HARPE_MAX_DISPLAY_ROWS` from env.
+- Added configurable `max_export_rows` (default: 0 = unlimited) for CSV export cap; `sandbox/runtime/Runtime.jo` reads `HARPE_MAX_EXPORT_ROWS` from env.
+- `src/Config.jo` and `src/SessionHandlers.jo` wire the config values into the sandbox environment.
+- `GET /api/file` serves the full CSV for browser download — no pagination needed.
+- Row-by-row streaming deferred: `fetchall()` buffering is acceptable for single-user local use.
 
 ---
 
@@ -79,10 +79,10 @@ User personas:
 
 ### Weekly Friction
 
-**Multi-result navigation** — When the agent runs multiple queries in one turn, only the last result shows. Collect all results into an ordered list; add a "Result 2 of 3 ◀ ▶" navigator to the data pane.
-- **Frontend store** (`assets/store.js`): change `normalizeRow` to collect ALL step results into `msg.results = [...]` (currently it picks only the last one via reverse scan). Keep `msg.result` as `msg.results[0]` for backward compat. Add `store.dataPane.resultIndex` to track which result within a message is active.
-- **`selectMessage`**: initialize `dp.resultIndex = 0` and call `renderDataPaneResult(msg.results[0])`.
-- **`DataPane.js`**: when `activeMsg.results.length > 1`, show a "Result N of M ◀ ▶" navigator in the data pane header. Prev/next buttons update `dp.resultIndex` and call `renderDataPaneResult` with the new result. No backend changes.
+**Multi-result navigation ✓** — When the agent runs multiple queries in one turn, only the last result shows. Collect all results into an ordered list; add a "Result 2 of 3 ◀ ▶" navigator to the data pane.
+- **Frontend store** (`assets/store.js`): `normalizeRow` collects ALL step results into `msg.results = [...]`; `store.dataPane.resultIndex` tracks the active result within a message.
+- **`selectMessage`**: initializes `dp.resultIndex` and calls `renderDataPaneResult`.
+- **`DataPane.js`**: "Result N of M ◀ ▶" navigator shown when `activeMsg.results.length > 1`. No backend changes.
 
 ### Occasional Pain
 
@@ -105,46 +105,49 @@ User personas:
 ### 1. Test Database Suite (internal quality gate)
 Build a benchmark suite of realistic SQLite databases (e-commerce, HR, finance, etc.) with known ground-truth questions and expected results. Used internally to measure and prevent regressions in answer quality before shipping any intelligence change. No user-facing surface.
 
-### 2. Table Metadata in Schema Context
-Inject row counts, null rates, and value distributions for key columns into the schema block the LLM receives. Helps the agent reason correctly about data shape (e.g., avoid suggesting a GROUP BY on a column that is always unique; notice a table is empty).
+### 2. Table Metadata in Schema Context ✓
+Inject row counts and column metadata into the schema block the LLM receives. Helps the agent reason correctly about data shape (e.g., notice a table is empty, understand column types and nullability).
 
-- `GET /api/schema` enriched with per-table stats collected lazily on first connection and cached.
-- Stats refresh on explicit datasource reload.
+- `TableStats(rowCount)` collected per table during `refreshSchema`; cached alongside column metadata in `SchemaCache`.
+- `quoteIdentifier()` added to `DbAdapter` interface so each driver quotes table names correctly (double-quote for SQLite/Postgres/Redshift/Snowflake/ClickHouse, backtick for MySQL/Databricks/BigQuery).
+- `buildSchemaBlock` now emits full column metadata + row counts per table.
+- Two guards prevent context blowout on large schemas: TABLE_CAP (50 tables) truncates with a hint; COL_CAP (500 total columns) falls back to names-only listing.
 
-### 3. LLM Data Feeding Strategy
-Define a clear policy for when query results are passed back to the LLM and in what form:
+### 3. LLM Data Feeding Strategy ✓
+Explicit, configurable policy for how query results are fed back to the LLM:
 
-- Small results (≤ N rows): pass full result set.
-- Large results: pass row count + column stats + a sample (first/random N rows).
-- Huge results already exported to CSV: pass metadata only; LLM can re-query with aggregation.
+- Small results (≤ `max_display_rows`, default 200): full rows passed as-is.
+- Truncated results: `llm_sample_rows` (default 50) sample rows + per-column stats computed over first 10k rows via pandas. Stats include numeric (min/max/mean) or categorical (distinct count + top 3 values) per column.
+- `llm_sample_rows` configurable in `config.yml`; stats computation is best-effort (failure skipped silently).
+- numpy scalar types converted to native Python before JSON serialization.
 
-Currently implicit and inconsistent; make it explicit and configurable in `config.yml`.
-
-### 4. Schema Scoping for Large Sources
+### 4. Schema Scoping for Large Sources ✓ (partial)
 When a datasource has hundreds of tables, the full schema context blows the token budget and degrades answer quality.
 
-- Backend: relevance-ranked table selection based on the user's question (embedding similarity or keyword match against table/column names).
-- Frontend: table browser in the sidebar with search/filter; user can pin tables to always include in context.
+- TABLE_CAP (50) hard limit per datasource with a hint to the LLM about dropped tables.
+- Heuristic pre-filter strips temp/staging/backup/archive/date-stamped/versioned tables by name pattern before applying the cap; falls back to full list if filter is too aggressive (< 5 tables left).
+- Dynamic per-query relevance ranking and frontend table browser/pin deferred — static heuristic is sufficient for the individual-user use case.
 
-### 5. Reasoning Steps & Evidence
-For high-level questions ("which product line is declining?", "why did revenue drop last month?"), a single SQL result is not enough — users need to trust the chain of reasoning, not just the conclusion.
-
-- **Backend**: emit structured `reasoning` events during a turn — each step records the hypothesis, the query run to test it, and the intermediate finding. Included in the `turnFinish` payload as an ordered evidence chain.
-- **Frontend**: collapsible "Reasoning" section below the agent's answer; each step shows the plain-English hypothesis, the SQL used, and the key result. Collapsed by default; one click expands for analysts who want to audit.
-- Distinct from the existing tool-step indicator (which shows what's happening *during* the turn) — this is a persistent, structured record of *why* the agent reached its conclusion.
-
-### 7. Drag & Drop Data Ingestion
+### 7. Drag & Drop Data Ingestion ✓
 Lower the friction for the most common individual-user workflow: "I have a file, I want to ask questions about it."
 
-- Drag a CSV/Excel/JSON file anywhere onto the app to upload (not just the paperclip button).
-- Paste a file path or connection string into a new "Add source" input to register a local SQLite or Postgres DB without editing config files.
+- Excel (`.xlsx`/`.xls`) confirmed supported end-to-end — backend calls `pandas.read_excel()` via `openpyxl`; frontend file input already accepted these extensions.
+- Drag a CSV or Excel file anywhere onto the chat area to upload. Full-screen drop overlay ("Drop CSV or Excel file to upload") appears on drag-enter; drop calls the same `AppStore.uploadFile` path as the paperclip. Drag counter handles nested element enter/leave correctly.
+- Clipboard paste: `@paste` on the textarea intercepts `Ctrl+V` when the clipboard carries a file (not text) and triggers the same upload flow; plain-text paste is unaffected.
 
 ---
 
 ## Milestone 4 — Data Ingestion & Source Management
 
-### 1. Dynamic Datasource Add / Remove
-Add and remove datasources at runtime via the UI without restarting the server. Persist source definitions to `config.yml` or a sidecar file. Covers the common case of a user wanting to switch between projects.
+### 1. Dynamic Datasource Add / Remove ✓
+Add and remove datasources at runtime via the admin API without restarting the server.
+
+- `_sa_datasources` table in `admin.db` with soft-delete (`deleted_at`) and normalized fields (`username`, `database_name`, `schema_name`, `extra` JSON for Snowflake warehouse / Databricks http_path).
+- `src/DatasourceRepo.jo`: `loadAll`, `save`, `remove` — maps between DB column names and in-memory `DataSource` fields.
+- `src/Bootstrap.jo`: creates `_sa_datasources` on first run; `migrateDatasources` seeds from `config.yml` datasources section (if present) on first startup only — idempotent, skips if table already has rows.
+- `src/db/DbAdapter.jo`: `DbPool.datasources` is now a mutable list; `setDatasources(list)` and `evictSchema(id)` allow live updates after admin CRUD.
+- `src/AdminApi.jo`: `GET /admin/datasources`, `POST /admin/datasources`, `POST /admin/datasources/delete` — persist to DB, reload in-memory list, trigger schema refresh.
+- `config.yml` datasources section removed; replaced by a comment with migration instructions. Add the section back temporarily to seed a fresh deployment.
 
 ### 2. Admin DB as PostgreSQL (optional)
 Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres instead of SQLite. Low priority — SQLite is fine for individual use; this matters only if someone deploys for a small team.
@@ -158,9 +161,9 @@ Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres i
 | 1 | Rate limiting | High | Low | ✓ |
 | 2 | User-uploaded tabular data | High | Medium | ✓ |
 | 3 | Saved queries | Medium | Medium | ✓ |
-| 4 | Async turn execution | High | Medium | ✓ partial |
+| 4 | Async turn execution | High | Medium | ✓ |
 | 4b | Query timeout enforcement | High | Low | ✓ |
-| 5 | Pagination & large result perf | High | Medium | ✓ partial |
+| 5 | Pagination & large result perf | High | Medium | ✓ |
 | UX | Auto-title sessions | Medium | Low | ✓ |
 | UX | Sortable result table | Medium | Low | ✓ |
 | UX | Delete confirmation | Low | Low | ✓ |
@@ -168,15 +171,14 @@ Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres i
 | UX | Queue input while busy | Medium | Low | ✓ |
 | UX | Datasource hint near input | Low | Low | ✓ |
 | UX | Copy result as Markdown | Medium | Low | ✓ |
-| UX | Suggested starter questions | Medium | Medium | pending |
-| UX | Multi-result navigation | Medium | Medium | pending |
+| UX | Suggested starter questions | Medium | Medium | ✓ |
+| UX | Multi-result navigation | Medium | Medium | ✓ |
 | M3.1 | Test database suite | High | Medium | pending |
-| M3.2 | Table metadata in schema context | High | Medium | pending |
-| M3.3 | LLM data feeding strategy | High | Low | pending |
-| M3.4 | Schema scoping for large sources | High | High | pending |
-| M3.5 | Reasoning steps & evidence | High | Medium | pending |
-| M3.6 | Drag & drop data ingestion | Medium | Low | pending |
-| M4.1 | Dynamic datasource add/remove | Medium | Medium | pending |
+| M3.2 | Table metadata in schema context | High | Medium | ✓ |
+| M3.3 | LLM data feeding strategy | High | Low | ✓ |
+| M3.4 | Schema scoping for large sources | High | High | ✓ partial |
+| M3.6 | Drag & drop + Excel upload | Medium | Low | ✓ |
+| M4.1 | Dynamic datasource add/remove | Medium | Medium | ✓ |
 | M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
 
 ---

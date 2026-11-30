@@ -101,6 +101,9 @@ class PostgresAdapter(ds: DataSource)
 
   // ── private ────────────────────────────────────────────────────────────────
 
+  def quoteIdentifier(name: String): String =
+    "\"" + name.replace("\"", "\"\"") + "\""
+
   //[ Translate ? placeholders to %s for psycopg2. //]
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")

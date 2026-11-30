@@ -229,7 +229,7 @@ class SessionHandlers(
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
     for s in db.schemas(user.dsBlacklist) do
-      match config.datasources.find(d => d.id == s.id)
+      match db.listDatasources().find(d => d.id == s.id)
       case None     => pass
       case Some(ds) =>
         dsArr.append(py.dict:
@@ -268,9 +268,43 @@ class SessionHandlers(
       "HARPE_DATA_DIR"         ~ dataDir,
       "HARPE_DATASOURCES"      ~ json.dumps(dsArr),
       "HARPE_MAX_DISPLAY_ROWS" ~ config.maxDisplayRows.toString,
-      "HARPE_MAX_EXPORT_ROWS"  ~ config.maxExportRows.toString)
+      "HARPE_MAX_EXPORT_ROWS"  ~ config.maxExportRows.toString,
+      "HARPE_LLM_SAMPLE_ROWS"  ~ config.llmSampleRows.toString)
 
-  //[ Build a schema block injected once at the start of a session. //]
+  //[ Return true if a table name looks like a temp/staging/backup/archive table.
+    ! Used to heuristically de-prioritise noise tables in large schemas before
+    ! applying the TABLE_CAP hard limit.
+  //]
+  private def isTempTable(name: String): Bool =
+    val n = py.dynamic(name).lower().asString
+    // Common prefixes
+    n.startsWith("tmp_")  || n.startsWith("temp_")   ||
+    n.startsWith("stg_")  || n.startsWith("staging_") ||
+    n.startsWith("bak_")  || n.startsWith("backup_")  ||
+    n.startsWith("old_")  || n.startsWith("arch_")    ||
+    n.startsWith("archive_") || n.startsWith("hist_") ||
+    // Common suffixes
+    n.endsWith("_tmp")  || n.endsWith("_temp")   ||
+    n.endsWith("_stg")  || n.endsWith("_staging") ||
+    n.endsWith("_bak")  || n.endsWith("_backup")  ||
+    n.endsWith("_old")  || n.endsWith("_arch")    ||
+    n.endsWith("_archive") || n.endsWith("_hist") ||
+    // Date-stamped  (e.g. orders_20240101, orders_2024_01)
+    n is `^.*_\d+$`
+
+  //[ Build a schema block injected once at the start of a session.
+    !
+    ! Includes per-table column metadata and row counts so the LLM can reason
+    ! about data shape before writing SQL.
+    !
+    ! Three guards prevent the block from blowing the context window on large schemas:
+    !   Heuristic filter — when tables exceed TABLE_CAP, strip likely temp/staging/backup
+    !                      tables by name pattern before applying the cap.
+    !   TABLE_CAP (50)   — only the first 50 tables per datasource are shown; a note
+    !                      tells the LLM how many were dropped.
+    !   COL_CAP   (500)  — if the shown tables still exceed 500 total columns, the
+    !                      datasource falls back to a names-only listing.
+  //]
   private def buildSchemaBlock(user: UserAuth, sessionId: String): String receives appHome =
     val schemas       = db.schemas(user.dsBlacklist)
     val uploadsDbPath = os.path.join(Session.dataDir(sessionId), "uploads.db")
@@ -278,10 +312,62 @@ class SessionHandlers(
 
     if schemas.isEmpty && uploadedTbls.isEmpty then return ""
 
-    var sections = schemas.map(s => "Datasource: \{s.name} id: \{s.id}\nTables: " + s.tables.join(", "))
+    val TABLE_CAP = 50
+    val COL_CAP   = 500
+    var sections: List[String] = []
+
+    for s in schemas do
+      // When over the cap, heuristically filter temp/staging/backup tables first
+      val candidateTables =
+        if s.tables.length > TABLE_CAP then
+          val filtered = s.tables.select(t => !isTempTable(t))
+          // Fall back to full list if the filter is too aggressive (< 5 tables left)
+          if filtered.length >= 5 then filtered else s.tables
+        else
+          s.tables
+      val shownTables  = if candidateTables.length > TABLE_CAP then candidateTables.take(TABLE_CAP) else candidateTables
+      val droppedCount = s.tables.length - shownTables.length
+
+      // Count total columns across shown tables to check column cap
+      var totalCols = 0
+      for tbl in shownTables do
+        totalCols = totalCols + s.columns.getOpt(tbl).getOrElse([]).length
+
+      if totalCols > COL_CAP then
+        // Names-only fallback for wide schemas
+        val tableList =
+          if droppedCount > 0 then
+            shownTables.join(", ") + " (" + shownTables.length.toString + " of " + s.tables.length.toString + " tables shown)"
+          else
+            shownTables.join(", ")
+        sections = sections + ("Datasource: \{s.name}  id: \{s.id}\nTables: " + tableList +
+                               "\nNote: schema is large — ask about specific tables for column details")
+      else
+        // Full format with columns and row counts
+        var sec = "Datasource: \{s.name}  id: \{s.id}"
+        for tbl in shownTables do
+          val countLabel = match s.stats.getOpt(tbl)
+            case None     => ""
+            case Some(st) => "  (" + st.rowCount.toString + " rows)"
+          sec = sec + "\n\nTable: " + tbl + countLabel
+          val cols = s.columns.getOpt(tbl).getOrElse([])
+          for col in cols do
+            val ann =
+              if col.pk then "  PK"
+              else if !col.nullable then "  not null"
+              else ""
+            sec = sec + "\n  " + col.name + " " + col.colType + ann
+        if droppedCount > 0 then
+          sec = sec + "\n\n... and " + droppedCount.toString + " more tables not shown (mention specific table names to include them)"
+        sections = sections + sec
+
     if !uploadedTbls.isEmpty then
-      sections = sections + ("Datasource: Uploaded data id: __uploads__\nTables: " + uploadedTbls.join(", "))
-    "<datasource-context>\n" + sections.join("\n") + "</datasource-context>"
+      var sec = "Datasource: Uploaded data  id: __uploads__"
+      for tbl in uploadedTbls do
+        sec = sec + "\n\nTable: " + tbl
+      sections = sections + sec
+
+    "<datasource-context>\n" + sections.join("\n\n") + "\n</datasource-context>"
 
   private def createSession(user: UserAuth): Session receives appHome =
     val id      = time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)

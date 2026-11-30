@@ -60,6 +60,9 @@ private def run(): Unit receives stdout =
   val maxExportRows = match py.try(py.module("builtins").int(os.getenv("HARPE_MAX_EXPORT_ROWS", "0")))
     case Ok(v)  => v.asInt
     case Err(_) => 0
+  val llmSampleRows = match py.try(py.module("builtins").int(os.getenv("HARPE_LLM_SAMPLE_ROWS", "50")))
+    case Ok(v)  => v.asInt
+    case Err(_) => 50
 
   var capsMap: Map[String, SqlCap] = Map()
   for item in py.iter(dsArr) do
@@ -88,7 +91,7 @@ private def run(): Unit receives stdout =
       case "clickhouse" => new ClickhouseDriver(host, port, user, password, database, timeoutSecs)
       case "databricks" => new DatabricksDriver(host, httpPath, password, schema, timeoutSecs)
       case _            => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
-    val cap: SqlCap = new SqlCapImpl(id, driver, tables, canWrite, maxDisplayRows, maxExportRows)
+    val cap: SqlCap = new SqlCapImpl(id, driver, tables, canWrite, maxDisplayRows, maxExportRows, llmSampleRows)
     capsMap = capsMap ++ Map(id ~ cap)
 
   with api.dbs = capsMap in sandbox.api.runTask()
@@ -101,7 +104,8 @@ private class SqlCapImpl(
     tables: List[String],
     canWrite: Bool,
     maxDisplayRows: Int,
-    maxExportRows: Int)
+    maxExportRows: Int,
+    llmSampleRows: Int)
   view SqlCap
 
   def allowedTables(): List[String] =
@@ -126,19 +130,24 @@ private class SqlCapImpl(
     val json = py.module("json")
     match result
     case SqlOk(columns, rows, rowCount) =>
-      val displayCap = if maxDisplayRows > 0 then maxDisplayRows else 200
-      val truncated = rows.length > displayCap
-      var displayRows = rows
-      if truncated then
-        var cnt = 0
-        var acc: List[List[SqlValue]] = []
-        for row in rows do
-          if cnt < displayCap then acc = acc + row
-          cnt = cnt + 1
-        displayRows = acc
+      val displayCap  = if maxDisplayRows > 0 then maxDisplayRows else 200
+      val sampleCap   = if llmSampleRows  > 0 then llmSampleRows  else 50
+      val truncated   = rows.length > displayCap
+
+      // Rows sent to the LLM: full set when small; sampleCap rows when truncated
+      val llmRows =
+        if !truncated then rows
+        else
+          var cnt = 0
+          var acc: List[List[SqlValue]] = []
+          for row in rows do
+            if cnt < sampleCap then acc = acc + row
+            cnt = cnt + 1
+          acc
+
       val colArr = py.list()
       for c in columns do colArr.append(c)
-      val rowArr = buildRowArr(displayRows)
+      val rowArr = buildRowArr(llmRows)
       val obj = py.dict(
         "type"       ~ "table",
         "sql"        ~ stmt,
@@ -146,8 +155,24 @@ private class SqlCapImpl(
         "columns"    ~ colArr,
         "rows"       ~ rowArr,
         "rowCount"   ~ rowCount)
+
       if truncated then
-        // CSV only needed when rows are truncated — gives user access to the full dataset
+        // Column stats computed over up to 10 000 rows — gives LLM distribution context
+        val statsRows =
+          if rows.length > 10000 then
+            var cnt = 0
+            var acc: List[List[SqlValue]] = []
+            for row in rows do
+              if cnt < 10000 then acc = acc + row
+              cnt = cnt + 1
+            acc
+          else
+            rows
+        match py.try(computeColumnStats(columns, statsRows))
+        case Ok(stats) => obj.set("columnStats", stats)
+        case Err(_)    => pass   // stats are best-effort
+
+        // CSV for user download — full dataset (or capped by maxExportRows)
         val exportRows = if maxExportRows > 0 && rows.length > maxExportRows then
           var cnt = 0
           var acc: List[List[SqlValue]] = []
@@ -161,6 +186,7 @@ private class SqlCapImpl(
         if fileRef != "" then obj.set("fileRef", fileRef)
         obj.set("truncated", true)
         obj.set("totalRows", rowCount)
+
       // Always write a JSON sidecar so TurnView can attach result directly to the step,
       // bypassing unreliable stdout parsing (elide() can insert newlines mid-JSON).
       val resultRef = autoExportJson(obj, stmt)
@@ -241,6 +267,56 @@ private class SqlCapImpl(
     case SqlBool(b)  => py.dynamic(b)
     case SqlNull     => py.dict().get("_")
 
+  //[ Compute per-column statistics for a sample of rows.
+    !
+    ! Uses pandas (already a sandbox dependency) for vectorized computation.
+    ! numpy scalar types are explicitly converted to native Python float/int so
+    ! the result is serializable by json.dumps without a custom encoder.
+    !
+    ! Returns a py.Dict mapping column name → { type, min/max/mean | distinct/top, nullCount }.
+  //]
+  private def computeColumnStats(columns: List[String], rows: List[List[SqlValue]]): py.Dict =
+    val pd       = py.module("pandas")
+    val builtins = py.module("builtins")
+
+    // Build column name list and row array for DataFrame construction
+    val colList = py.list()
+    for c in columns do colList.append(c)
+    val pyRows = buildRowArr(rows)
+    val df = pd.DataFrame(pyRows, columns=colList)
+
+    val result = py.dict()
+    for col in columns do
+      val colStat  = py.dict()
+      val series   = df[col]
+      val nullCnt  = builtins.int(series.isnull().sum())
+      colStat.set("nullCount", nullCnt)
+
+      // Attempt numeric interpretation; coerce non-parseable cells to NaN
+      val numSeries  = pd.to_numeric(series, errors="coerce")
+      val numValid   = builtins.int(numSeries.notna().sum()).asInt
+      val nonNull    = builtins.int(series.notna().sum()).asInt
+
+      if numValid > 0 && numValid == nonNull then
+        // All non-null values are numeric
+        colStat.set("type", "numeric")
+        colStat.set("min",  builtins.float(numSeries.min()))
+        colStat.set("max",  builtins.float(numSeries.max()))
+        colStat.set("mean", builtins.float(numSeries.mean()))
+      else
+        // Treat as categorical text
+        val top3 = py.list()
+        var topCnt = 0
+        for v in py.iter(series.value_counts().index) do
+          if topCnt < 3 then top3.append(builtins.str(v))
+          topCnt = topCnt + 1
+        colStat.set("type",     "text")
+        colStat.set("distinct", builtins.int(series.nunique()))
+        colStat.set("top",      top3)
+
+      result.set(col, colStat)
+    result
+
   private def runSql(sql: String, isDml: Bool): SqlResult =
     match SqlGuard.check(sql, isDml, tables)
     case Some(err) => SqlErr(err)
@@ -259,35 +335,35 @@ end
 section Cap
   //[ Construct a SqlCap backed by a SQLite file at dbPath. //]
   def sqlite(id: String, dbPath: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new SqliteDriver(dbPath, 0), tables, canWrite, 200, 0)
+    new SqlCapImpl(id, new SqliteDriver(dbPath, 0), tables, canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a PostgreSQL connection. //]
   def postgres(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new PostgresDriver(host, port, user, password, database, schema, 0), tables, canWrite, 200, 0)
+    new SqlCapImpl(id, new PostgresDriver(host, port, user, password, database, schema, 0), tables, canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a MySQL connection. //]
   def mysql(id: String, host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new MySqlDriver(host, port, user, password, database, 0), tables, canWrite, 200, 0)
+    new SqlCapImpl(id, new MySqlDriver(host, port, user, password, database, 0), tables, canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a BigQuery project/dataset. //]
   def bigquery(id: String, project: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new BigqueryDriver(project, dataset, 0), tables, canWrite, 200, 0)
+    new SqlCapImpl(id, new BigqueryDriver(project, dataset, 0), tables, canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a Snowflake connection. //]
   def snowflake(id: String, account: String, user: String, password: String, database: String, warehouse: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new SnowflakeDriver(account, user, password, database, warehouse, schema, 0), tables, canWrite, 200, 0)
+    new SqlCapImpl(id, new SnowflakeDriver(account, user, password, database, warehouse, schema, 0), tables, canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by an Amazon Redshift connection. //]
   def redshift(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new RedshiftDriver(host, port, user, password, database, schema, 0), tables, canWrite, 200, 0)
+    new SqlCapImpl(id, new RedshiftDriver(host, port, user, password, database, schema, 0), tables, canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a ClickHouse connection. //]
   def clickhouse(id: String, host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new ClickhouseDriver(host, port, user, password, database, 0), tables, canWrite, 200, 0)
+    new SqlCapImpl(id, new ClickhouseDriver(host, port, user, password, database, 0), tables, canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a Databricks SQL Warehouse connection. //]
   def databricks(id: String, host: String, httpPath: String, token: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new DatabricksDriver(host, httpPath, token, schema, 0), tables, canWrite, 200, 0)
+    new SqlCapImpl(id, new DatabricksDriver(host, httpPath, token, schema, 0), tables, canWrite, 200, 0, 50)
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────

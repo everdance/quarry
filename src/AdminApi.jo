@@ -3,10 +3,13 @@
   ! Handlers for /admin/* routes. All routes require role = 'admin'
   ! (enforced by withAdmin / withAdminPost in Server.jo).
   !
-  !   GET    /admin/users              list all users
-  !   POST   /admin/users              create user
-  !   POST   /admin/users/delete       remove user
-  !   POST   /admin/users/role         change a user's role
+  !   GET    /admin/users                  list all users
+  !   POST   /admin/users                  create user
+  !   POST   /admin/users/delete           remove user
+  !   POST   /admin/users/role             change a user's role
+  !   GET    /admin/datasources            list all active datasources
+  !   POST   /admin/datasources            add or update a datasource
+  !   POST   /admin/datasources/delete     soft-delete a datasource
   !
   ! A fresh admin DB connection is opened and closed within each request so
   ! that SQLite connections are never shared across threads.
@@ -20,7 +23,7 @@ import harpe.server.request
 import harpe.server.Response
 import admin.db.*
 
-class AdminApi(dsn: String)
+class AdminApi(dsn: String, db: DbPool)
 
   def listUsers(): Response receives request =
     val conn = DB.openSqlite(dsn)
@@ -127,6 +130,126 @@ class AdminApi(dsn: String)
       db.commit()
       db.close()
       Response.json(py.dict("ok" ~ true))
+
+  // ── datasource management ─────────────────────────────────────────────────
+
+  //[ GET /admin/datasources — list all active (non-deleted) datasources.
+    ! Passwords are omitted from the response.
+  //]
+  def listDatasources(): Response =
+    val conn = DB.openSqlite(dsn)
+    val cur  = conn.execute("""
+      SELECT id, name, kind, host, port, username,
+             database_name, schema_name, extra, pool_size, query_timeout, created_at
+      FROM _sa_datasources
+      WHERE deleted_at IS NULL
+      ORDER BY created_at
+    """, py.list())
+    val arr = py.list()
+    for row in py.iter(cur.fetchall()) do
+      arr.append(py.dict:
+        "id"            ~ row[0].asString
+        "name"          ~ row[1].asString
+        "kind"          ~ row[2].asString
+        "host"          ~ row[3].asString
+        "port"          ~ row[4].asInt
+        "username"      ~ row[5].asString
+        "database_name" ~ row[6].asString
+        "schema_name"   ~ row[7].asString
+        "extra"         ~ row[8].asString
+        "pool_size"     ~ row[9].asInt
+        "query_timeout" ~ row[10].asInt
+        "created_at"    ~ row[11].asString)
+    conn.close()
+    Response.json(py.dict("datasources" ~ arr))
+
+  //[ POST /admin/datasources — add or update a datasource.
+    !
+    ! Body (all fields that differ between drivers):
+    !   id, name, kind (required)
+    !   host, port, username, password, database_name, schema_name (optional)
+    !   extra (JSON object, optional — warehouse for Snowflake, http_path for Databricks)
+    !   pool_size, query_timeout (optional, default 0)
+    !
+    ! On success reloads the in-memory datasource list and triggers schema refresh.
+  //]
+  def saveDatasource(): Response receives request, appHome =
+    val body = request.json().getOrElse(py.dict())
+    val id   = body.get("id", "").asString.trim
+    val name = body.get("name", "").asString.trim
+    val kind = body.get("kind", "").asString.trim
+
+    if id == "" || name == "" || kind == "" then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id, name, and kind are required\"}")
+
+    val validKinds = ["sqlite", "postgres", "mysql", "bigquery", "snowflake",
+                      "redshift", "clickhouse", "databricks"]
+    if !validKinds.contains(kind) then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"unsupported datasource kind\"}")
+
+    val hostRaw  = body.get("host", "").asString
+    val port     = body.get("port", 0).asInt
+    val username = body.get("username", "").asString
+    val password = body.get("password", "").asString
+    val dbName   = body.get("database_name", "").asString
+    val schName  = body.get("schema_name", "").asString
+    val poolSize = body.get("pool_size", 0).asInt
+    val qTimeout = body.get("query_timeout", 0).asInt
+
+    val extraObj = body.get("extra", py.dict())
+    val extraStr = match py.try(py.module("json").dumps(extraObj))
+      case Ok(s)  =>
+        val sv = s.asString
+        if sv == "{}" || sv == "null" then "" else sv
+      case Err(_) => ""
+
+    // For SQLite the host stores the file path; full dsn is reconstructed on load.
+    val sqliteDsn =
+      if kind == "sqlite" && hostRaw != "" then DB.resolveDsn(appHome, "sqlite:///" + hostRaw)
+      else ""
+    val warehouse = match py.try(extraObj["warehouse"])
+      case Ok(v) => v.asString
+      case Err(_) => ""
+    val httpPath = match py.try(extraObj["http_path"])
+      case Ok(v) => v.asString
+      case Err(_) => ""
+
+    val ds = new DataSource(
+      id           = id,
+      name         = name,
+      kind         = kind,
+      dsn          = sqliteDsn,
+      host         = if kind == "sqlite" then "" else hostRaw,
+      port         = port,
+      user         = username,
+      password     = password,
+      database     = dbName,
+      schema       = schName,
+      warehouse    = warehouse,
+      httpPath     = httpPath,
+      poolSize     = poolSize,
+      queryTimeout = qTimeout)
+
+    DatasourceRepo.save(dsn, ds)
+    val newList = DatasourceRepo.loadAll(dsn, appHome)
+    db.setDatasources(newList)
+    val _ = db.refreshSchema(id)
+    Response.json(py.dict("ok" ~ true, "id" ~ id))
+
+  //[ POST /admin/datasources/delete — soft-delete a datasource by id.
+    ! Body: { "id": "dsId" }
+    ! On success, removes from in-memory list and evicts cached schema.
+  //]
+  def deleteDatasource(): Response receives request, appHome =
+    val body = request.json().getOrElse(py.dict())
+    val id   = body.get("id", "").asString.trim
+    if id == "" then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
+    DatasourceRepo.remove(this.dsn, id)
+    db.evictSchema(id)
+    val newList = DatasourceRepo.loadAll(this.dsn, appHome)
+    db.setDatasources(newList)
+    Response.json(py.dict("ok" ~ true))
 
   //[ GET /admin/audit — query the audit log.
     ! Query params (all optional):

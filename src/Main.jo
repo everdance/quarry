@@ -71,7 +71,8 @@ private def serve(): Unit receives stdout, appHome =
 
   """
   println "  Live at http://\{host}:\{port}"
-  println "  Admin account and datasources configured in config.yml"
+  println "  Admin account configured in config.yml"
+  println "  Data sources managed in admin.db"
   println "  Ctrl-C to stop"
 
   Process.shutdownOnSigint("\n  Data Agent stopped.")

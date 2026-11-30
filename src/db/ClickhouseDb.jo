@@ -99,5 +99,8 @@ class ClickhouseAdapter(ds: DataSource)
 
   def close(): Unit =
     val _ = py.try(client.close())
+
+  def quoteIdentifier(name: String): String =
+    "\"" + name.replace("\"", "\"\"") + "\""
 end
 

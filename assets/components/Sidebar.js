@@ -172,8 +172,16 @@ window.AppComponents.Sidebar = {
               <polyline points="10 9 9 9 8 9"></polyline>
             </svg>
           </button>
+          <button v-if="store.authRole === 'admin'" class="footer-icon-btn" title="Data sources"
+                  @click="store.datasourcesOpen = true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+              <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
+              <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
+            </svg>
+          </button>
           <button v-if="store.authRole === 'admin'" class="footer-icon-btn" title="Users"
-                  @click="store.adminOpen = true">
+                  @click="store.usersOpen = true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
               <circle cx="9" cy="7" r="4"></circle>

@@ -110,5 +110,11 @@ class BigqueryAdapter(ds: DataSource)
 
   def close(): Unit =
     val _ = py.try(client.close())
+
+  //[ BigQuery uses backtick-quoted identifiers. Unqualified names work because
+    ! default_dataset is set on every job config.
+  //]
+  def quoteIdentifier(name: String): String =
+    "`" + name.replace("`", "``") + "`"
 end
 

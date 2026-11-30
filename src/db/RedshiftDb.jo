@@ -110,6 +110,9 @@ class RedshiftAdapter(ds: DataSource)
 
   // ── private ─────────────────────────────────────────────────────────────────
 
+  def quoteIdentifier(name: String): String =
+    "\"" + name.replace("\"", "\"\"") + "\""
+
   //[ Translate ? placeholders to %s for redshift_connector. //]
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")

@@ -53,7 +53,8 @@ private class WebInteract(sink: Sink, stop: py.Dynamic, approvalHandler: Approva
       sink(py.dict("type" ~ "status", "label" ~ "tool budget reached (\{budget})"))
 
     case TurnEvent.ToolCallStarted(name) =>
-      sink(py.dict("type" ~ "status", "label" ~ name))
+      val label = if name == "runCode" then "running query" else name
+      sink(py.dict("type" ~ "status", "label" ~ label))
 
     case TurnEvent.ToolCallEnded(name, summary) =>
       sink(py.dict("type" ~ "tool", "name" ~ name, "summary" ~ summary))

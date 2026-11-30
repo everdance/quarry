@@ -92,6 +92,9 @@ class MysqlAdapter(ds: DataSource)
 
   // ── private ─────────────────────────────────────────────────────────────────
 
+  def quoteIdentifier(name: String): String =
+    "`" + name.replace("`", "``") + "`"
+
   //[ Translate ? placeholders to %s for mysql-connector-python. //]
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")

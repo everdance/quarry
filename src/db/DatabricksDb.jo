@@ -99,6 +99,9 @@ class DatabricksAdapter(ds: DataSource)
 
   // ── private ─────────────────────────────────────────────────────────────────
 
+  def quoteIdentifier(name: String): String =
+    "`" + name.replace("`", "``") + "`"
+
   //[ Translate ? placeholders to %s for databricks-sql-connector. //]
   private def translatePlaceholders(sql: String): String =
     sql.replace("?", "%s")

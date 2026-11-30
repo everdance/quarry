@@ -1,12 +1,13 @@
-// AdminModal — user management panel
+// UsersModal — admin panel for user management
 window.AppComponents = window.AppComponents || {};
-window.AppComponents.AdminModal = {
+window.AppComponents.UsersModal = {
   setup: function () {
     var ref = Vue.ref;
     var computed = Vue.computed;
     var watch = Vue.watch;
 
     var store = AppStore.store;
+
     var users = ref([]);
     var newUsername = ref('');
     var newPassword = ref('');
@@ -14,16 +15,10 @@ window.AppComponents.AdminModal = {
     var addError = ref('');
     var expandedUserId = ref(null);
 
-    function refresh() {
+    function refreshUsers() {
       AppStore.loadAdminUsers().then(function (list) { users.value = list; });
     }
 
-    // Load users when the modal opens
-    watch(function () { return store.adminOpen; }, function (open) {
-      if (open) refresh();
-    });
-
-    // All datasource IDs available in this deployment (from sidebar table list)
     var allDatasources = computed(function () {
       var seen = {}, result = [];
       store.tableList.forEach(function (tbl) {
@@ -37,7 +32,7 @@ window.AppComponents.AdminModal = {
     });
 
     function setRole(id, role) {
-      AppStore.setUserRole(id, role).then(function (data) { if (data.ok) refresh(); });
+      AppStore.setUserRole(id, role).then(function (data) { if (data.ok) refreshUsers(); });
     }
 
     function addUser() {
@@ -50,7 +45,7 @@ window.AppComponents.AdminModal = {
           if (data.error) { addError.value = data.error; return; }
           newUsername.value = '';
           newPassword.value = '';
-          refresh();
+          refreshUsers();
         })
         .catch(function () { addError.value = 'Request failed.'; });
     }
@@ -58,7 +53,7 @@ window.AppComponents.AdminModal = {
     function deleteUser(id, username) {
       if (!confirm('Delete user "' + username + '"?')) return;
       AppStore.deleteAdminUser(id)
-        .then(function (data) { if (data.ok) refresh(); })
+        .then(function (data) { if (data.ok) refreshUsers(); })
         .catch(function () {});
     }
 
@@ -76,33 +71,29 @@ window.AppComponents.AdminModal = {
       if (idx === -1) current.push(dsId);
       else current.splice(idx, 1);
       AppStore.setUserDsBlacklist(user.id, current)
-        .then(function (data) { if (data.ok) refresh(); })
+        .then(function (data) { if (data.ok) refreshUsers(); })
         .catch(function () {});
     }
 
+    watch(function () { return store.usersOpen; }, function (open) {
+      if (open) refreshUsers();
+    });
+
     return {
       store: store,
-      users: users,
-      newUsername: newUsername,
-      newPassword: newPassword,
-      newRole: newRole,
-      addError: addError,
-      expandedUserId: expandedUserId,
+      users: users, newUsername: newUsername, newPassword: newPassword,
+      newRole: newRole, addError: addError, expandedUserId: expandedUserId,
       allDatasources: allDatasources,
-      setRole: setRole,
-      addUser: addUser,
-      deleteUser: deleteUser,
-      toggleExpand: toggleExpand,
-      isBlacklisted: isBlacklisted,
-      toggleBlacklist: toggleBlacklist,
+      setRole: setRole, addUser: addUser, deleteUser: deleteUser,
+      toggleExpand: toggleExpand, isBlacklisted: isBlacklisted, toggleBlacklist: toggleBlacklist,
     };
   },
   template: `
-    <div class="admin-modal" v-show="store.adminOpen" @click.self="store.adminOpen = false">
+    <div class="admin-modal" v-show="store.usersOpen" @click.self="store.usersOpen = false">
       <div class="admin-box">
         <div class="admin-head">
           <span class="admin-title">Users</span>
-          <button class="icon-btn" title="Close" @click="store.adminOpen = false">
+          <button class="icon-btn" title="Close" @click="store.usersOpen = false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
             </svg>
