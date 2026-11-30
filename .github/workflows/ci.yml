@@ -92,16 +92,16 @@ jobs:
       # Fast, no external services required.
 
       - name: Unit tests
-        run: jo unit
+        run: jo exec unit
 
       - name: Sandbox unit tests
-        run: jo test-sandbox
+        run: jo exec test-sandbox
 
       # ── Integration tests ──────────────────────────────────────────────────
       # Hit real SQLite files and the PostgreSQL and MySQL service containers above.
 
       - name: Integration tests
-        run: jo test-integration
+        run: jo exec test-integration
 
       - name: Sandbox integration tests
-        run: jo test-sandbox-integration
+        run: jo exec test-sandbox-integration
