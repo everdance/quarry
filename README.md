@@ -17,70 +17,80 @@ Quarry is an LLM-powered data agent built on the [Harpe](https://harpe.dev) / [J
 # 1. Install dependencies
 pip install -r requirements.txt
 
-# 2. Copy and edit the config files
-cp config.yml.example config.yml   # edit model, api_key, datasources
-cp .env.example .env               # fill in secrets referenced by config.yml
+# 2. Set up secrets and config
+cp .env.example .env   # fill in your LLM API key and ADMIN_PASSWORD
+# edit config.yml: model, provider, api_key
 
 # 3. Download JS assets, seed the local DB, and start the server
 make dev
 ```
 
-Open `http://localhost:8765` — log in with the admin credentials from `config.yml`.
+Open `http://localhost:8765`, log in with the admin credentials from `config.yml`, then add your databases from the **Data Sources** panel.
 
 ## Configuration
 
-All configuration lives in **`config.yml`** (committed; safe to share). Only credential fields (`user`, `password`, `token`, `api_key`) use `${ENV_VAR}` placeholders resolved from **`.env`** at startup.
+Configuration is split in two:
+
+- **`config.yml`**: server settings, the LLM, and the initial admin account. Only credential fields use `${ENV_VAR}` placeholders, resolved from **`.env`** at startup.
+- **Data sources** are managed in the app, not in `config.yml`. Sign in as an admin and open the **Data Sources** panel (database icon in the sidebar footer). They are stored in `data/admin.db` and take effect immediately, with no restart.
+
+### `config.yml`
 
 ```yaml
 server:
   host: 127.0.0.1
   port: 8765
 
-model: claude-opus-4-6
-api_key: ${ANTHROPIC_API_KEY}
+model: gpt-5.6
+provider: openai          # anthropic | openai | openrouter
+api_key: ${OPENAI_API_KEY}
 
 admin:
   username: admin
   password: ${ADMIN_PASSWORD}
 
-datasources:
-  - id: local
-    kind: sqlite
-    name: Local
-    dsn: sqlite:///data/local.db
-
-  - id: production
-    kind: postgres
-    name: Production DB
-    host: my-postgres-host
-    port: 5432
-    database: my_database
-    user: ${POSTGRES_USER}
-    password: ${POSTGRES_PASSWORD}
-    schema: public
+# Optional tuning (defaults shown)
+# max_display_rows: 200   # rows shown in the UI table; larger results get a CSV download link
+# max_export_rows: 0      # rows written to the CSV export; 0 = unlimited
+# llm_sample_rows: 50     # sample rows sent to the LLM when a result is truncated
 ```
 
-**`.env`** holds only the credentials that `config.yml` references:
+| Key | Default | Notes |
+|-----|---------|-------|
+| `server.host` / `server.port` | `127.0.0.1` / `8765` | Address the web UI listens on |
+| `model` | — | Model ID for the chosen provider |
+| `provider` | — | `anthropic`, `openai`, or `openrouter` |
+| `api_key` | — | API key for the provider, usually `${...}` from `.env` |
+| `admin.username` / `admin.password` | `admin` / `admin` | Seeds the first admin account **only when the user table is empty** (first run). Later changes here have no effect; manage users in the **Users** panel. |
+| `max_display_rows` | `200` | Max rows rendered in the result table |
+| `max_export_rows` | `0` | Max rows in the CSV export (`0` = unlimited) |
+| `llm_sample_rows` | `50` | Rows fed back to the LLM for truncated results (plus per-column stats) |
+
+**`.env`** holds the secrets that `config.yml` references:
 
 ```
-ANTHROPIC_API_KEY=sk-ant-...
+OPENAI_API_KEY=sk-...
 ADMIN_PASSWORD=changeme
-POSTGRES_USER=myuser
-POSTGRES_PASSWORD=mypassword
 ```
 
-**Datasource fields by kind:**
+### Data sources
 
-| kind | fields |
+Add, edit, and remove data sources from the **Data Sources** panel. The form shows only the fields that apply to the chosen kind:
+
+| Kind | Fields |
 |------|--------|
-| `sqlite` | `dsn` (file path) |
-| `postgres` | `host`, `port` (5432), `database`, `user`, `password`, `schema` |
-| `mysql` | `host`, `port` (3306), `database`, `user`, `password` |
-| `bigquery` | `project`, `schema` (dataset); auth via `GOOGLE_APPLICATION_CREDENTIALS` or ADC |
-| `snowflake` | `host` (account), `database`, `warehouse`, `user`, `password`, `schema` |
-| `redshift` | `host`, `port` (5439), `database`, `user`, `password`, `schema` |
-| `clickhouse` | `host`, `port` (8123), `database`, `user`, `password` |
-| `databricks` | `host`, `http_path`, `token`, `schema` |
+| `sqlite` | File path (relative paths resolve against the app directory) |
+| `postgres` | Host, port (5432), username, password, database, schema |
+| `mysql` | Host, port (3306), username, password, database, schema |
+| `bigquery` | Project ID, dataset; auth via `GOOGLE_APPLICATION_CREDENTIALS` or ADC |
+| `snowflake` | Host (account), username, password, database, schema, warehouse |
+| `redshift` | Host, port (5439), username, password, database, schema |
+| `clickhouse` | Host, port (8123), username, password, database, schema |
+| `databricks` | Host, token, schema, HTTP path |
+
+Data source credentials are entered in the UI and stored in `data/admin.db`, so keep that file private. When editing a data source, leave the password blank to keep the existing one.
+
+Per-user access is controlled from the **Users** panel: set each user's role (`viewer`, `editor`, `admin`) and block specific data sources for non-admin users.
 
 ## Local Development
 
