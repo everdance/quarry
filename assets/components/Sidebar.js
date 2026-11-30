@@ -76,9 +76,8 @@ window.AppComponents.Sidebar = {
     <aside id="sidebar">
       <div class="brand">
         <div class="brand-mark" title="New chat" @click="newChat()">
-            <span class="brand-company">Data Agent</span>
-            <span class="brand-product">typescope</span>
-          </div>
+          <span class="brand-company">Quarry</span>
+        </div>
         <button class="icon-btn" aria-label="Collapse" title="Collapse"
                 @click="store.sidebarCollapsed = true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

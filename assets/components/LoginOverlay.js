@@ -29,9 +29,8 @@ window.AppComponents.LoginOverlay = {
   template: `
     <div class="login-overlay">
       <div class="login-box">
-        <div class="login-eyebrow">typescope</div>
-        <div class="login-brand">Data Agent</div>
-        <div class="login-sub">All your data, one conversation</div>
+        <div class="login-brand">Quarry</div>
+        <div class="login-sub">Talk to your data. It talks back.</div>
         <form id="login-form" autocomplete="on" @submit.prevent="onSubmit()">
           <input type="text" placeholder="Username" autocomplete="username" required v-model="username">
           <input type="password" placeholder="Password" autocomplete="current-password" required v-model="password">

@@ -1,6 +1,6 @@
-# DB Data Agent
+# Quarry
 
-An LLM-powered data agent tool built on the [Harpe](https://harpe.dev) / [Jo](https://jo-lang.dev) framework. Connect it to one or more data sources and chat with your data — query, visualise, and update rows through a sandboxed AI agent that can only touch the tables you explicitly permit.
+Quarry is an LLM-powered data agent built on the [Harpe](https://harpe.dev) / [Jo](https://jo-lang.dev) framework. Connect it to one or more data sources and chat with your data — query, visualise, and update rows through a sandboxed AI agent that can only touch the tables you explicitly permit.
 
 ## Features
 

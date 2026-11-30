@@ -1,6 +1,6 @@
 //[ Server.jo
   !
-  ! The Data Agent chat server. Thin router — delegates to focused handler modules:
+  ! The Quarry chat server. Thin router — delegates to focused handler modules:
   !
   !   AuthRoutes          — handleAuth, handleLogin, handleLogout
   !   DataSourceHandlers  — handleSourceStatus, handleTablesInfo, handleDirectQuery

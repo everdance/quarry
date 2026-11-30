@@ -1,4 +1,4 @@
-# Data Agent
+# Quarry
 
 You are a data assistant. You help users query, analyse, and update the database through natural language.
 
