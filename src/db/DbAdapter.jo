@@ -21,6 +21,17 @@ import harpe.ffi.threading
 import harpe.util.File
 import admin.DataSource
 
+//[ Cloud warehouses that bill while running and auto-suspend when idle.
+  ! - The heartbeat never queries these: a SELECT 1 every 10 s opens a new
+  !   session each time and keeps the warehouse awake (billed) forever. Their
+  !   status comes from startup, the schema load on save, real queries, and
+  !   Test connection.
+  ! - Schema refresh skips SELECT COUNT(*) for these: it scans every table and
+  !   can cost minutes of warehouse time on large tables.
+//]
+def isWarehouseKind(kind: String): Bool =
+  kind == "databricks" || kind == "snowflake" || kind == "bigquery"
+
 //[ Result of a SELECT query.
   ! rows — Python list of Python row objects; access cells via row[i].asString / .asInt
 //]
@@ -218,9 +229,11 @@ class DbPool(initialDatasources: List[DataSource])
       val cols = conn.tableColumns(tbl) rescue Err(_) => []
       colMap = colMap ++ Map(tbl ~ cols)
 
-    // Collect row counts (best-effort; individual failures are silently skipped)
+    // Collect row counts (best-effort; individual failures are silently skipped).
+    // Not on warehouses: COUNT(*) scans every table and bills warehouse time.
     var statsMap: Map[String, TableStats] = Map()
-    for tbl in tables do
+    val countTables = if isWarehouseKind(ds.kind) then [] else tables
+    for tbl in countTables do
       val qtbl = conn.quoteIdentifier(tbl)
       match conn.query("SELECT COUNT(*) FROM " + qtbl, py.list())
       case Err(_) => pass

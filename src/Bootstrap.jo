@@ -52,9 +52,14 @@ section Bootstrap
         executed_at TEXT DEFAULT CURRENT_TIMESTAMP,
         success     INTEGER,
         row_count   INTEGER,
-        error_text  TEXT
+        error_text  TEXT,
+        datasource  TEXT NOT NULL DEFAULT ''
       )
     """, py.list())
+    // Migration: add datasource to audit logs that pre-date this column
+    match py.try(db.execute("ALTER TABLE _sa_audit_log ADD COLUMN datasource TEXT NOT NULL DEFAULT ''", py.list()))
+    case Ok(_) => db.commit()
+    case Err(_) => pass  // column already exists — ignore
     val _ = db.execute("""
       CREATE TABLE IF NOT EXISTS _sa_saved_queries (
         id         INTEGER PRIMARY KEY,

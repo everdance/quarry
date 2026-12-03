@@ -174,19 +174,95 @@ For each kind:
 - Large result: display cap, CSV download, sample rows sent to the LLM.
 - Blocking the source for a user hides it from that user.
 
-Record findings (driver quirks, required permissions) for the M5.4 "Data sources" doc page.
+Record findings (driver quirks, required permissions) for the M6.4 "Data sources" doc page.
 
 Findings so far:
 - ✓ **Saving Databricks/Snowflake crashed** (`TypeError: Object of type jo_Map1 is not JSON serializable`): `DatasourceRepo.buildExtra` passed a Jo `Map` to `json.dumps`. Fixed (Python dict); regression test `tests/integration/DatasourceRepoTest.jo`.
 - ✓ **Heartbeat kept cloud warehouses awake.** It opened a new connection and ran `SELECT 1` every 10 s on every source (pool_size defaults to 0), so Databricks/Snowflake warehouses never auto-suspended and Databricks saw ~8,600 new sessions/day. Fixed: warehouse kinds (Databricks, Snowflake, BigQuery) are checked once when added or edited, then only by real queries or the new **Test** button in the Data Sources panel; other kinds back off after failures (10 s → 5 min). Tests: `tests/unit/DsHeartbeatTest.jo`.
 - Databricks `BAD_REQUEST: Cannot create the resource, please try again later` on connect: auth succeeded; the SQL warehouse could not start a session (stopped warehouse, workspace capacity/quota, or session throttling). Re-test after the heartbeat fix.
-- Databricks: `query_timeout` is not applied by the adapter (set statement timeout on the warehouse instead); `catalog.schema` only filters on the schema part in `tables()` / `tableColumns()`.
+- ✓ **Databricks schema load crashed** (`jo_py_len` on a Jo `List` in `DatabricksAdapter.tables()`), and `split("\\.")` is a literal split, so `catalog.schema` was never split. Fixed: `splitCatalogSchema` helper; the connection now sets `catalog`/`schema` on the session so `information_schema` and unqualified names resolve in the configured catalog. Tests: `tests/unit/DsHeartbeatTest.jo`.
+- ✓ **Databricks schema queries failed with `PARSE_SYNTAX_ERROR … near '%'`**: the adapter rewrote `?` to `%s`, but databricks-sql-connector ≥ 3.0 (4.8 installed) uses native `?` parameters and rejects `%s`. Fixed: SQL is passed through unchanged.
+- ✓ **Databricks listed no tables**: `tables()` filtered on `table_type = 'BASE TABLE'`, which Databricks never reports (it uses MANAGED / EXTERNAL / VIEW / …). Fixed: no type filter, so views and shared tables are included.
+- [ ] **Databricks: browse all catalogs.** A source covers one `catalog.schema`, so each schema (e.g. `samples.tpch`, `samples.nyctaxi`) needs its own source. Addressed by Milestone 5.
+- Databricks: `query_timeout` is not applied by the adapter (set statement timeout on the warehouse instead).
 
 ---
 
-## Milestone 5 — Packaging, Release & Documentation
+## Milestone 5 — Catalog-Scale Data Sources
 
-**Goal:** a new user runs Quarry with one command, from a published, versioned image with docs to match. Depends on M4.3 (live data source testing) for the first tagged release.
+**Goal:** one data source per *connection*, not per schema. A Databricks workspace, Snowflake account or BigQuery project is browsed as a whole (catalogs › schemas › tables), and small SQL databases keep working exactly as they do today.
+
+### Why the current model breaks on warehouses
+
+| Where | Today | Problem at warehouse scale |
+|---|---|---|
+| `DataSource.schema` | One schema per source | One source per schema; shared catalogs are invisible |
+| `DbPool.refreshSchema` | `tables()`, then per table a column query **and `SELECT COUNT(*)`** | Thousands of round trips; full scans of huge tables (e.g. `samples.tpch_sf1000.lineitem`, ~6 B rows) burn warehouse time |
+| `SchemaCache` | In memory, rebuilt on every start | Re-scans the whole warehouse after each restart |
+| `buildSchemaBlock` | Whole schema in the system prompt, capped at 50 tables | Can't scale to thousands of tables; the cap silently hides the rest |
+| `SqlGuard` / allowlists | Single-part table names | `catalog.schema.table` can't be named or checked |
+
+### Compatibility principle: one name model, per-kind depth
+
+Every table is addressed by a `TableRef(catalog, schema, name)`. Each kind uses only the levels it actually has; the unused levels are fixed by the connection and never shown.
+
+| Kind | Native naming | `catalog` | `schema` | Browsable levels | Default scope (today's behavior) |
+|---|---|---|---|---|---|
+| SQLite | `table` | — | — | table | all tables |
+| MySQL | `db.table` | — | database | schema, table | `database` field |
+| ClickHouse | `db.table` | — | database | schema, table | `database` field |
+| PostgreSQL | `db.schema.table` | fixed by connection | schema | schema, table | `schema` field, else all non-system schemas |
+| Redshift | `db.schema.table` | fixed by connection | schema | schema, table | `schema` field, else all non-system schemas |
+| Snowflake | `db.schema.table` | database | schema | catalog, schema, table | `database.schema` fields |
+| BigQuery | `project.dataset.table` | project | dataset | catalog, schema, table | `dataset` field |
+| Databricks | `catalog.schema.table` | catalog | schema | catalog, schema, table | `catalog.schema` field |
+
+How this keeps traditional databases unchanged:
+- **Existing settings migrate to a scope.** The current `database` / `schema` fields become the source's initial scope pattern (e.g. Postgres `public` → scope `public`; Databricks `samples.tpch` → `samples.tpch`). Nothing has to be re-entered.
+- **Shortest unambiguous names.** The prompt, sidebar and guard use the shortest name that is unique within the scope. A single-schema Postgres source still shows and accepts `orders`; `sales.orders` appears only when two schemas share a table name.
+- **Unqualified names still resolve.** The guard resolves a bare name against the session default (Postgres `search_path`, MySQL current database, Databricks/Snowflake session catalog and schema), so LLM-written SQL that works today keeps working.
+- **Small sources keep the full prompt.** Below a threshold (≈ 50 tables / 500 columns), the full schema still goes into the system prompt as today; discovery tools only take over above it.
+- **Per-kind SQL dialect.** Name parsing and quoting use sqlglot with the kind's dialect (backticks for MySQL/Databricks/BigQuery, double quotes for Postgres/Snowflake/Redshift).
+
+### 1. Stop row counts on warehouses ✓
+- `DbPool.refreshSchema` skips `SELECT COUNT(*)` for warehouse kinds (Databricks, Snowflake, BigQuery); those tables have no row count in the prompt. `isWarehouseKind` moved to `src/db/DbAdapter.jo`, shared with the heartbeat.
+- Other kinds still count; catalog estimates replace that in §2.
+
+### 2. Metadata store with bulk loading
+- Row counts from catalog estimates instead of `COUNT(*)`: Postgres/Redshift `pg_class.reltuples` / `svv_table_info`; MySQL `information_schema.tables.table_rows`; ClickHouse `system.tables.total_rows`; Snowflake `information_schema.tables.row_count`; BigQuery `__TABLES__.row_count`; Databricks none (or `DESCRIBE DETAIL` on demand). SQLite keeps `COUNT(*)` (local, cheap).
+- Adapter interface: replace `tables()` + per-table `tableColumns(name)` with `listNamespaces()` (catalogs/schemas) and `loadMetadata(namespace): List[TableMeta]` — one bulk `information_schema.columns` query per namespace. `TableMeta(ref, kind, comment, rowEstimate, columns)`.
+- Persist metadata in `admin.db` (`_sa_meta_tables`, `_sa_meta_columns`) with `fetched_at`; survives restarts.
+- Lazy: namespaces load when first browsed, searched or queried; a refresh per source / per schema; a background refresh only for non-warehouse kinds.
+
+### 3. Qualified names end to end
+- `TableRef` in the server, the sandbox allowlist and `SqlGuard`; sqlglot `Table.catalog` / `.db` / `.name` with the kind's dialect; resolution rules above.
+- `quoteIdentifier` quotes each part.
+- Audit `tables_used` records qualified names.
+
+### 4. Scope instead of a schema field
+- Data source form: replace the database/schema fields with a **Scope** list of include patterns (`samples.*`, `workspace.default`, `public`). Empty = everything visible, minus system namespaces (`information_schema`, `pg_catalog`, `system`, `INFORMATION_SCHEMA`, …).
+- Per-kind migration of existing rows (table above).
+- Per-user blocking stays per source for now; per-namespace blocking is a later option. Warehouse grants (Unity Catalog, Snowflake roles) remain the real access control.
+
+### 5. Discovery tools for the agent
+- Above the threshold, the system prompt carries only an overview: namespaces with table counts and comments.
+- New tools served from the metadata store (no warehouse cost): `list_tables(namespace, pattern)`, `describe_table(name)`, `search_tables(keyword)` (table/column names and comments).
+- Tables the user pins, or that the agent described earlier in the session, get full columns in context.
+
+### 6. Tree sidebar
+- Searchable catalog › schema › table tree, levels per the table above (SQLite and MySQL look like today's flat list).
+- Lazy expansion; pin to session; refresh per node.
+
+### Open questions
+- Threshold for full-schema-in-prompt: table count, column count, or token estimate?
+- Should a source allow several connection-level defaults (e.g. Postgres multiple databases), or stay one database per source? (Proposed: one database per source; cross-database is a different connection.)
+- Metadata refresh policy for warehouses: manual only, or on a long TTL (e.g. daily)?
+
+---
+
+## Milestone 6 — Packaging, Release & Documentation
+
+**Goal:** a new user runs Quarry with one command, from a published, versioned image with docs to match. Depends on M4.3 (live data source testing) and M5 (the data source model a release should ship with) for the first tagged release.
 
 ### Constraints that shape packaging
 
@@ -284,11 +360,17 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M4.1 | Dynamic datasource add/remove | Medium | Medium | ✓ |
 | M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
 | M4.3 | Live testing: MySQL, Redshift, ClickHouse, Snowflake, Databricks | High | Medium | pending |
-| M5.1 | Docker image | High | Medium | pending |
-| M5.2 | Release & versioning | Medium | Low | pending |
-| M5.3 | Native install (contributors) | Low | Low | pending |
-| M5.4 | Documentation & visual assets | High | Medium | pending |
-| M5.5 | Cleanup found while planning | Medium | Low | pending |
+| M5.1 | Stop row counts on warehouses | High | Low | ✓ |
+| M5.2 | Metadata store with bulk loading | High | High | pending |
+| M5.3 | Qualified names end to end | High | High | pending |
+| M5.4 | Scope instead of a schema field | High | Medium | pending |
+| M5.5 | Discovery tools for the agent | High | Medium | pending |
+| M5.6 | Tree sidebar | Medium | Medium | pending |
+| M6.1 | Docker image | High | Medium | pending |
+| M6.2 | Release & versioning | Medium | Low | pending |
+| M6.3 | Native install (contributors) | Low | Low | pending |
+| M6.4 | Documentation & visual assets | High | Medium | pending |
+| M6.5 | Cleanup found while planning | Medium | Low | pending |
 
 ---
 

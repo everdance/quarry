@@ -28,6 +28,7 @@ private def suites(): Unit receives thisSuite =
   suite: "unit", () =>
     ConfigInterpTest.configInterpSuite()
     DsHeartbeatTest.dsHeartbeatSuite()
+    DsHeartbeatTest.databricksSchemaSuite()
     RateLimiterTest.rateLimiterSuite()
     SessionPathTest.sessionPathSuite()
     UploadHandlerTest.uploadHandlerUnitSuite()

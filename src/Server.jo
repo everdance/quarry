@@ -145,7 +145,10 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
 
   private def heartbeat(): Unit receives stdout =
     while true do
-      dsHandlers.pingAll()
+      // One bad data source must not kill the heartbeat thread for good.
+      match py.try(dsHandlers.pingAll())
+      case Err(e) => println("[heartbeat] check failed: " + e.message)
+      case Ok(_)  => pass
       auth.purgeExpired()
       py.module("time").sleep(10.0)
 

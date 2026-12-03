@@ -8,8 +8,8 @@
   ! Schema field: catalog.schema or just schema (e.g. "main.default" or "default").
   !               If schema contains a dot, the first segment is treated as the catalog.
   !
-  ! Placeholder style: databricks-sql-connector uses %s (DB-API 2.0 pyformat).
-  ! translatePlaceholders() converts ? → %s.
+  ! Placeholder style: databricks-sql-connector >= 3.0 uses native `?` parameters,
+  ! so SQL is passed through unchanged (`%s` is rejected).
   !
   ! Transaction model: Databricks SQL supports transactions for Delta tables.
   ! exec() does not auto-commit — call commit() when ready. script() commits.
@@ -23,17 +23,32 @@ namespace admin.db
 
 import admin.DataSource
 
+// Split the schema field into catalog ~ schema (catalog is "" when absent).
+def splitCatalogSchema(raw: String): String ~ String =
+  val parts = raw.split(".")
+  if parts.size > 1 then parts[0].trim ~ parts[1].trim
+  else "" ~ raw.trim
+
+// Set the session catalog/schema so information_schema and unqualified
+// table names resolve against the configured location.
+private def connectDatabricks(ds: DataSource): py.Dynamic =
+  val catalog ~ schema = splitCatalogSchema(ds.schema)
+  val sql = py.module("databricks.sql")
+  if catalog != "" then
+    sql.connect(server_hostname=ds.host, http_path=ds.httpPath,
+                access_token=ds.password, catalog=catalog, schema=schema)
+  else
+    sql.connect(server_hostname=ds.host, http_path=ds.httpPath,
+                access_token=ds.password, schema=schema)
+
 class DatabricksAdapter(ds: DataSource)
-  private val schema = ds.schema
-  private val conn   =
-    py.module("databricks.sql").connect(server_hostname=ds.host, http_path=ds.httpPath,
-                                        access_token=ds.password)
+  private val conn = connectDatabricks(ds)
 
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
     val cur = conn.cursor()
-    match py.try(cur.execute(translatePlaceholders(sql), params))
+    match py.try(cur.execute(sql, params))
     case Err(e) => Err(e.message)
     case Ok(_) =>
       val desc = cur.description
@@ -45,19 +60,20 @@ class DatabricksAdapter(ds: DataSource)
 
   def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
-    match py.try(cur.execute(translatePlaceholders(sql), params))
+    match py.try(cur.execute(sql, params))
     case Err(e) => Err(e.message)
     case Ok(_)  => Ok(cur.rowcount.asInt)
 
   def tables(): Result[List[String], String] =
-    val parts    = schema.split("\\.")
-    val dbSchema = if py.len(py.dynamic(parts)) > 1 then parts[1] else parts[0]
+    val _ ~ dbSchema = splitCatalogSchema(ds.schema)
     val cur = conn.cursor()
+    // No table_type filter: Databricks reports MANAGED / EXTERNAL / VIEW /
+    // MATERIALIZED_VIEW / … (never the standard 'BASE TABLE'), and shared
+    // (Delta Sharing) tables and views should all be queryable.
     match py.try(cur.execute("""
       SELECT table_name
       FROM information_schema.tables
-      WHERE table_schema = %s
-        AND table_type = 'BASE TABLE'
+      WHERE table_schema = ?
         AND table_name NOT LIKE '\\_sa\\_%'
       ORDER BY table_name
     """, py.list(dbSchema)))
@@ -69,13 +85,12 @@ class DatabricksAdapter(ds: DataSource)
       Ok(result)
 
   def tableColumns(name: String): Result[List[Column], String] =
-    val parts    = schema.split("\\.")
-    val dbSchema = if parts.size > 1 then parts[1] else parts[0]
+    val _ ~ dbSchema = splitCatalogSchema(ds.schema)
     val cur = conn.cursor()
     match py.try(cur.execute("""
       SELECT column_name, full_data_type, is_nullable
       FROM information_schema.columns
-      WHERE table_schema = %s AND table_name = %s
+      WHERE table_schema = ? AND table_name = ?
       ORDER BY ordinal_position
     """, py.list(dbSchema, name)))
     case Err(e) => Err(e.message)
@@ -101,9 +116,5 @@ class DatabricksAdapter(ds: DataSource)
 
   def quoteIdentifier(name: String): String =
     "`" + name.replace("`", "``") + "`"
-
-  //[ Translate ? placeholders to %s for databricks-sql-connector. //]
-  private def translatePlaceholders(sql: String): String =
-    sql.replace("?", "%s")
 end
 

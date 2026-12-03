@@ -21,7 +21,7 @@ section AuditLog
 
   //[ Log one SQL execution to _sa_audit_log. //]
   def logQuery(
-      dsn: String, userId: Int, sessionId: String,
+      dsn: String, userId: Int, sessionId: String, datasource: String,
       sql: String, rowCount: Int, success: Bool, errorText: String): Unit =
     val args = py.list()
     args.append(userId)
@@ -32,12 +32,13 @@ section AuditLog
     args.append(if success then 1 else 0)
     args.append(rowCount)
     args.append(errorText)
+    args.append(datasource)
     val conn = DB.openSqlite(dsn)
     val insertSql =
       """
       INSERT INTO _sa_audit_log
-        (user_id, session_id, sql_text, op_type, tables_used, success, row_count, error_text)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (user_id, session_id, sql_text, op_type, tables_used, success, row_count, error_text, datasource)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       """
     match py.try(conn.execute(insertSql, args))
     case Ok(_) => conn.commit()
@@ -56,11 +57,12 @@ section AuditLog
         val result = step.get("result", py.dict())
         val sql    = result.get("sql", "").asString
         if sql != "" then
-          val t = result.get("type", "").asString
+          val t  = result.get("type", "").asString
+          val ds = result.get("datasource", "").asString
           if t == "table" then
-            logQuery(dsn, userId, sessionId, sql, result.get("rowCount", 0).asInt, true, "")
+            logQuery(dsn, userId, sessionId, ds, sql, result.get("rowCount", 0).asInt, true, "")
           else if t == "error" then
-            logQuery(dsn, userId, sessionId, sql, 0, false, result.get("message", "").asString)
+            logQuery(dsn, userId, sessionId, ds, sql, 0, false, result.get("message", "").asString)
 
   // ── private ──────────────────────────────────────────────────────────────
 

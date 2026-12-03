@@ -1024,6 +1024,7 @@ body.collapsed .opener { display: grid; }
 .audit-td-time { white-space: nowrap; color: var(--muted); font-size: 11px; }
 .audit-td-session { font-family: monospace; font-size: 11px; color: var(--muted); }
 .audit-td-tables { font-size: 11px; color: var(--muted); }
+.audit-td-ds { font-size: 12px; white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .audit-td-rows { text-align: right; color: var(--muted); }
 .audit-td-sql { max-width: 260px; }
 .audit-sql-preview {

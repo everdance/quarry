@@ -193,7 +193,7 @@ private class SqlCapImpl(
       if resultRef != "" then obj.set("resultRef", resultRef)
       println json.dumps(obj).asString
     case SqlErr(message) =>
-      val obj = py.dict("type" ~ "error", "sql" ~ stmt, "message" ~ message)
+      val obj = py.dict("type" ~ "error", "sql" ~ stmt, "datasource" ~ id, "message" ~ message)
       println json.dumps(obj).asString
 
   // ── private ────────────────────────────────────────────────────────────────

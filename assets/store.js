@@ -693,6 +693,7 @@
     var qs = [];
     if (params.userId) qs.push('user_id=' + encodeURIComponent(params.userId));
     if (params.sessionId) qs.push('session_id=' + encodeURIComponent(params.sessionId));
+    if (params.datasource) qs.push('datasource=' + encodeURIComponent(params.datasource));
     if (params.success !== '') qs.push('success=' + encodeURIComponent(params.success));
     if (params.limit) qs.push('limit=' + encodeURIComponent(params.limit));
     var path = '/admin/audit' + (qs.length ? '?' + qs.join('&') : '');

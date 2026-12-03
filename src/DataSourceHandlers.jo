@@ -26,14 +26,6 @@ import admin.db.*
 //]
 class DsStatus(id: String, name: String, available: Bool, error: String, lastChecked: Float, failures: Int)
 
-//[ Cloud warehouses that bill while running and auto-suspend when idle.
-  ! The heartbeat never queries these: a SELECT 1 every 10 s opens a new session
-  ! each time and keeps the warehouse awake (billed) forever. Their status comes
-  ! from startup, the schema load on save, real queries, and Test connection.
-//]
-def isWarehouseKind(kind: String): Bool =
-  kind == "databricks" || kind == "snowflake" || kind == "bigquery"
-
 //[ Connection settings of a datasource as one string; a change means its
   ! cached status is stale and it should be checked again.
 //]
@@ -120,11 +112,15 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     var finalOk  = ok
     var finalErr = err
     if ok && (db.schema(dsId) is None) then
-      match db.refreshSchema(dsId)
-      case Ok(_)    => pass
-      case Err(msg) =>
+      // py.try also catches adapter exceptions, so Test reports them instead of a 500.
+      match py.try(db.refreshSchema(dsId))
+      case Ok(Ok(_))    => pass
+      case Ok(Err(msg)) =>
         finalOk  = false
         finalErr = "Connected, but loading the schema failed: " + msg
+      case Err(e) =>
+        finalOk  = false
+        finalErr = "Connected, but loading the schema failed: " + e.message
     record(dsId, ds.name, finalOk, finalErr)
     finalOk ~ finalErr
 
@@ -227,7 +223,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
 
     val result = conn.query(sql, py.list()) rescue Err(msg) =>
       conn.close()
-      AuditLog.logQuery(adminDb, user.userId, "", sql, 0, false, "Query error: \{msg}")
+      AuditLog.logQuery(adminDb, user.userId, "", dsId, sql, 0, false, "Query error: \{msg}")
       return Response.json(py.dict("type" ~ "error", "message" ~ "Query error: \{msg}"))
 
     conn.close()
@@ -235,7 +231,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     for c in result.columns do colArr.append(c)
     val allRows  = result.rows
     val total    = py.module("builtins").len(allRows).asInt
-    AuditLog.logQuery(adminDb, user.userId, "", sql, total, true, "")
+    AuditLog.logQuery(adminDb, user.userId, "", dsId, sql, total, true, "")
     val rowArr   = py.list()
     var rowsSeen = 0
 

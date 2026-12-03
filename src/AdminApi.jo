@@ -255,12 +255,14 @@ class AdminApi(dsn: String, db: DbPool)
     ! Query params (all optional):
     !   user_id    — filter by user ID (integer)
     !   session_id — filter by session ID (exact match)
+    !   datasource — filter by datasource ID (exact match)
     !   success    — "1" for successes only, "0" for failures only
     !   limit      — max rows to return (default 200, max 1000)
   //]
   def listAuditLog(): Response receives request =
     val userId    = request.query("user_id").getOrElse("").trim
     val sessionId = request.query("session_id").getOrElse("").trim
+    val dsId      = request.query("datasource").getOrElse("").trim
     val success   = request.query("success").getOrElse("").trim
     val limitRaw  = request.query("limit").getOrElse("200").trim
     val limit     = match py.try(py.module("builtins").int(limitRaw))
@@ -270,9 +272,11 @@ class AdminApi(dsn: String, db: DbPool)
     var sql =
       """
       SELECT a.id, COALESCE(u.username, '?'), a.session_id, a.sql_text,
-             a.op_type, a.tables_used, a.executed_at, a.success, a.row_count, a.error_text
+             a.op_type, a.tables_used, a.executed_at, a.success, a.row_count, a.error_text,
+             a.datasource, COALESCE(d.name, a.datasource)
       FROM _sa_audit_log a
       LEFT JOIN _sa_users u ON a.user_id = u.id
+      LEFT JOIN _sa_datasources d ON a.datasource = d.id
       WHERE 1=1
       """
     val args = py.list()
@@ -282,6 +286,9 @@ class AdminApi(dsn: String, db: DbPool)
     if sessionId != "" then
       sql = sql + " AND a.session_id = ?"
       args.append(sessionId)
+    if dsId != "" then
+      sql = sql + " AND a.datasource = ?"
+      args.append(dsId)
     if success == "1" || success == "0" then
       sql = sql + " AND a.success = ?"
       args.append(success)
@@ -302,7 +309,9 @@ class AdminApi(dsn: String, db: DbPool)
         "executed_at" ~ row[6].asString
         "success"     ~ (row[7].asInt == 1)
         "row_count"   ~ row[8].asInt
-        "error_text"  ~ row[9].asString)
+        "error_text"  ~ row[9].asString
+        "datasource"  ~ row[10].asString
+        "datasource_name" ~ row[11].asString)
     conn.close()
     Response.json(py.dict("entries" ~ arr))
 
