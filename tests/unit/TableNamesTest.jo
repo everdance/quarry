@@ -1,0 +1,90 @@
+//[ TableNamesTest.jo
+  !
+  ! Unit tests for the server's table-name model (Milestone 5.3):
+  !   - defaultNamespace: per-kind catalog/schema where bare names resolve
+  !   - tablesIn: qualified tables a statement references (audit log)
+  !   - DB.validateQuery: direct queries stay inside the source's tables
+  !   - datasourceHeading: the prompt line naming that location
+  ! No I/O.
+//]
+
+namespace tests.unit.TableNamesTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.DataSource
+import admin.datasourceHeading
+import admin.db.*
+
+def tableNamesSuite(): Unit receives thisSuite =
+  suite: "Table names", () =>
+
+    suite: "defaultNamespace", () =>
+      test: "per kind", () =>
+        checkEquals("sqlite",     nsOf("sqlite", "", "", ""), "|main")
+        checkEquals("mysql",      nsOf("mysql", "", "shop", ""), "|shop")
+        checkEquals("clickhouse", nsOf("clickhouse", "", "", ""), "|default")
+        checkEquals("postgres",   nsOf("postgres", "", "app", ""), "app|public")
+        checkEquals("pg schema",  nsOf("postgres", "", "app", "sales"), "app|sales")
+        checkEquals("snowflake",  nsOf("snowflake", "", "DB", "PUBLIC"), "DB|PUBLIC")
+        checkEquals("bigquery",   nsOf("bigquery", "proj", "", "ds1"), "proj|ds1")
+        checkEquals("databricks", nsOf("databricks", "", "", "samples.tpch"), "samples|tpch")
+
+    suite: "tablesIn", () =>
+      val dbx = new SqlNamespace("databricks", "samples", "tpch")
+
+      test: "qualifies, dedupes, sorts and skips CTEs", () =>
+        checkEquals("tables",
+          tablesIn("WITH x AS (SELECT * FROM orders) SELECT * FROM x JOIN customer JOIN tpch.orders", dbx),
+          ["samples.tpch.customer", "samples.tpch.orders"])
+
+      test: "backticks parse in the source's dialect", () =>
+        checkEquals("tables", tablesIn("SELECT * FROM `samples`.`tpch`.`nation`", dbx),
+          ["samples.tpch.nation"])
+
+      test: "unparseable SQL gives nothing", () =>
+        checkEquals("empty", tablesIn("SELECT FROM WHERE", dbx), [])
+
+    suite: "validateQuery", () =>
+      val dbx    = new SqlNamespace("databricks", "samples", "tpch")
+      val tables = ["customer", "orders"]
+
+      test: "bare and qualified names inside the source pass", () =>
+        check("bare", DB.validateQuery("SELECT * FROM customer", tables, dbx) is None)
+        check("full", DB.validateQuery("SELECT * FROM samples.tpch.orders", tables, dbx) is None)
+
+      test: "a table in another schema is blocked", () =>
+        val err = DB.validateQuery("SELECT * FROM samples.tpch_sf1000.customer", tables, dbx)
+        check("blocked", err is Some(_))
+        check("names it", err.getOrElse("").contains("samples.tpch_sf1000.customer"))
+
+      test: "internal tables are blocked", () =>
+        check("blocked", DB.validateQuery("SELECT * FROM _sa_users", tables, dbx) is Some(_))
+
+      test: "DML is still refused first", () =>
+        check("dml", DB.validateQuery("DELETE FROM customer", tables, dbx).getOrElse("").contains("SELECT"))
+
+      test: "no metadata yet skips the table check", () =>
+        check("allowed", DB.validateQuery("SELECT * FROM anything", [], dbx) is None)
+
+    suite: "datasourceHeading", () =>
+      test: "names where unqualified tables live", () =>
+        checkEquals("dbx", datasourceHeading(ds("databricks", "", "", "samples.tpch"), "My DBR"),
+          "Datasource: My DBR  id: x  (databricks; tables in samples.tpch)")
+
+      test: "SQLite shows only the kind", () =>
+        checkEquals("sqlite", datasourceHeading(ds("sqlite", "", "", ""), "Local"),
+          "Datasource: Local  id: x  (sqlite)")
+
+// catalog|schema, since pairs have no equality.
+private def nsOf(kind: String, host: String, database: String, schema: String): String =
+  val c ~ s = defaultNamespace(ds(kind, host, database, schema))
+  c + "|" + s
+
+private def ds(kind: String, host: String, database: String, schema: String): DataSource =
+  new DataSource(id = "x", name = "x", kind = kind, dsn = "",
+    host = host, port = 0, user = "", password = "", database = database,
+    schema = schema, warehouse = "", httpPath = "", poolSize = 0, queryTimeout = 0)

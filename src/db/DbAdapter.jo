@@ -32,6 +32,93 @@ import admin.DataSource
 def isWarehouseKind(kind: String): Bool =
   kind == "databricks" || kind == "snowflake" || kind == "bigquery"
 
+//[ Where a source's tables live and unqualified names resolve: catalog ~ schema,
+  ! using only the levels the kind has (the name model in MILESTONES.md, M5):
+  !   sqlite               "" ~ "main"
+  !   mysql, clickhouse    "" ~ database
+  !   postgres, redshift   database ~ schema (default "public")
+  !   snowflake            database ~ schema
+  !   bigquery             project  ~ dataset
+  !   databricks           catalog  ~ schema  (from "catalog.schema")
+  ! A part is "" when the connection leaves it to the server's default; the
+  ! sandbox guard then rejects SQL that names that level explicitly.
+//]
+def defaultNamespace(ds: DataSource): String ~ String =
+  match ds.kind
+  case "sqlite"     => "" ~ "main"
+  case "mysql"      => "" ~ ds.database
+  case "clickhouse" => "" ~ (if ds.database != "" then ds.database else "default")
+  case "postgres"   => ds.database ~ (if ds.schema != "" then ds.schema else "public")
+  case "redshift"   => ds.database ~ (if ds.schema != "" then ds.schema else "public")
+  case "snowflake"  => ds.database ~ ds.schema
+  case "bigquery"   => ds.host ~ ds.schema
+  case "databricks" => splitCatalogSchema(ds.schema)
+  case _            => "" ~ ""
+
+//[ A table name with the levels its kind has; "" parts mean "the default".
+  ! Server-side twin of the sandbox's sandbox.guard.TableRef.
+//]
+class SqlTableRef(catalog: String, schema: String, name: String)
+  def qualified: String = [catalog, schema, name].select(p => p != "").join(".")
+end
+
+//[ Where unqualified names resolve, and the dialect SQL is parsed with.
+  ! Server-side twin of the sandbox's sandbox.guard.Namespace.
+//]
+class SqlNamespace(dialect: String, catalog: String, schema: String)
+  def resolve(r: SqlTableRef): SqlTableRef =
+    new SqlTableRef(
+      if r.catalog != "" then r.catalog else catalog,
+      if r.schema  != "" then r.schema  else schema,
+      r.name)
+end
+
+def namespaceOf(ds: DataSource): SqlNamespace =
+  val catalog ~ schema = defaultNamespace(ds)
+  new SqlNamespace(sqlDialect(ds.kind), catalog, schema)
+
+def parseSql(sql: String, dialect: String): py.Dynamic =
+  val sqlglot = py.module("sqlglot")
+  if dialect == "" then sqlglot.parse_one(sql)
+  else sqlglot.parse_one(sql, read = dialect)
+
+//[ Every table a parsed statement references (subqueries, CTE bodies,
+  ! UNIONs), resolved against ns and deduplicated. Unqualified names of the
+  ! statement's own CTEs are skipped: they are not tables.
+//]
+def referencedTables(ast: py.Dynamic, ns: SqlNamespace): List[SqlTableRef] =
+  val exp = py.module("sqlglot.expressions")
+  var ctes: List[String] = []
+  for cte in py.iter(ast.find_all(exp.CTE)) do
+    ctes = ctes + cte.alias.asString.toLower
+  var seen: List[String] = []
+  var refs: List[SqlTableRef] = []
+  for t in py.iter(ast.find_all(exp.Table)) do
+    val name    = t.name.asString
+    val schema  = t.db.asString
+    val catalog = t.catalog.asString
+    if name != "" && !(schema == "" && catalog == "" && ctes.contains(name.toLower)) then
+      val full = ns.resolve(new SqlTableRef(catalog, schema, name))
+      if !seen.contains(full.qualified.toLower) then
+        seen = seen + full.qualified.toLower
+        refs = refs + full
+  refs
+
+//[ Qualified tables sql references, sorted; [] when it does not parse. //]
+def tablesIn(sql: String, ns: SqlNamespace): List[String] =
+  match py.try(parseSql(sql, ns.dialect))
+  case Err(_)  => []
+  case Ok(ast) =>
+    match py.try(referencedTables(ast, ns))
+    case Err(_)  => []
+    case Ok(refs) => refs.map(r => r.qualified).sortBy(n => n)
+
+//[ sqlglot dialect for a kind's SQL (identifier quoting, name parsing). //]
+def sqlDialect(kind: String): String =
+  val known = ["sqlite", "postgres", "redshift", "mysql", "clickhouse",
+               "snowflake", "bigquery", "databricks"]
+  if known.contains(kind) then kind else ""
+
 //[ Result of a SELECT query.
   ! rows — Python list of Python row objects; access cells via row[i].asString / .asInt
 //]
@@ -395,17 +482,19 @@ section DB
   //[ Validate a direct SELECT query before execution.
     !
     ! Checks (in order):
-    !   1. SQL is parseable
+    !   1. SQL is parseable in the source's dialect
     !   2. Statement is a SELECT (no DDL, no DML)
+    !   3. No _sa_* table, and every table resolves (against ns) to one of
+    !      allowedTables, the bare names of the source's default namespace.
+    !      An empty list (metadata not loaded) skips this check.
     !
     ! Returns None on success or Some(errorMessage) on the first violation.
   //]
-  def validateQuery(sql: String, allowedTables: List[String]): Option[String] =
-    val sqlglot  = py.module("sqlglot")
+  def validateQuery(sql: String, allowedTables: List[String], ns: SqlNamespace): Option[String] =
     val expMod   = py.module("sqlglot.expressions")
     val builtins = py.module("builtins")
 
-    val ast = py.try(sqlglot.parse_one(sql)) rescue Err(e) =>
+    val ast = py.try(parseSql(sql, ns.dialect)) rescue Err(e) =>
       return Some("SQL parse error: could not parse the statement \{e.message}")
 
     val ddlTuple = py.tuple(expMod.Create, expMod.Drop, expMod.Alter, expMod.TruncateTable, expMod.Command)
@@ -415,8 +504,19 @@ section DB
     if isDdlVal.asBool then return Some("DDL statements are not permitted")
 
     if !builtins.isinstance(ast, expMod.Select).asBool then
-      Some("Only SELECT statements are allowed for direct queries")
-    else None
+      return Some("Only SELECT statements are allowed for direct queries")
+
+    val used     = referencedTables(ast, ns)
+    val internal = used.select(r => r.name.toLower.startsWith("_sa_"))
+    if !internal.isEmpty then
+      return Some("Access denied: internal tables are not accessible: [" +
+                  internal.map(r => r.qualified).join(", ") + "]")
+    if allowedTables.isEmpty then return None
+    val allowed = allowedTables.map(t => ns.resolve(new SqlTableRef("", "", t)).qualified.toLower)
+    val blocked = used.select(r => !allowed.contains(r.qualified.toLower))
+    if blocked.isEmpty then None
+    else Some("Access denied: tables outside this data source: [" +
+              blocked.map(r => r.qualified).join(", ") + "]")
 
   //[ Return the DSN for the local SQLite database that stores _sa_* app tables.
     ! Always lives at {appHome}/data/admin.db regardless of the target DB.

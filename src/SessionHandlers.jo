@@ -63,6 +63,18 @@ def tableHeading(name: String, info: Option[TableInfo]): String =
     val note  = if t.comment != "" then "  -- " + t.comment.replace("\n", " ") else ""
     "Table: " + name + kind + count + note
 
+//[ A datasource's heading line in the schema prompt block. Names the
+  ! location unqualified table names resolve in, so the agent can tell
+  ! "customer" means samples.tpch.customer, e.g.
+  !   Datasource: My DBR  id: dbr  (databricks; tables in samples.tpch)
+  !   Datasource: Local  id: local  (sqlite)
+//]
+def datasourceHeading(ds: DataSource, name: String): String =
+  val catalog ~ schema = defaultNamespace(ds)
+  val location = if ds.kind == "sqlite" then "" else [catalog, schema].select(p => p != "").join(".")
+  val where    = if location == "" then "" else "; tables in " + location
+  "Datasource: \{name}  id: \{ds.id}  (" + ds.kind + where + ")"
+
 class SessionHandlers(
     brain: Model, home: String, adminDb: String,
     config: AppConfig, db: DbPool, runTool: RunCodeTool)
@@ -255,6 +267,9 @@ class SessionHandlers(
       match db.listDatasources().find(d => d.id == s.id)
       case None     => pass
       case Some(ds) =>
+        val catalog ~ schema = defaultNamespace(ds)
+        val refs = py.list()
+        for t in s.tables do refs.append(py.list(catalog, schema, t))
         dsArr.append(py.dict:
           "id"            ~ ds.id
           "kind"          ~ ds.kind
@@ -267,7 +282,10 @@ class SessionHandlers(
           "schema"        ~ ds.schema
           "warehouse"     ~ ds.warehouse
           "http_path"     ~ ds.httpPath
-          "tables"        ~ s.tables.join(",")
+          "tables"          ~ refs
+          "dialect"         ~ sqlDialect(ds.kind)
+          "default_catalog" ~ catalog
+          "default_schema"  ~ schema
           "can_write"     ~ user.canWrite
           "query_timeout" ~ ds.queryTimeout)
     // Always inject the session-scoped uploads datasource. Empty tables list tells
@@ -284,7 +302,10 @@ class SessionHandlers(
       "schema"        ~ ""
       "warehouse"     ~ ""
       "http_path"     ~ ""
-      "tables"        ~ ""
+      "tables"          ~ py.list()
+      "dialect"         ~ "sqlite"
+      "default_catalog" ~ ""
+      "default_schema"  ~ "main"
       "can_write"     ~ true
       "query_timeout" ~ 0)
     Map(
@@ -370,6 +391,9 @@ class SessionHandlers(
     var sections: List[String] = []
 
     for s in schemas do
+      val heading = match db.listDatasources().find(d => d.id == s.id)
+        case Some(ds) => datasourceHeading(ds, s.name)
+        case None     => "Datasource: \{s.name}  id: \{s.id}"
       // When over the cap, heuristically filter temp/staging/backup tables first
       val candidateTables =
         if s.tables.length > TABLE_CAP then
@@ -393,11 +417,11 @@ class SessionHandlers(
             shownTables.join(", ") + " (" + shownTables.length.toString + " of " + s.tables.length.toString + " tables shown)"
           else
             shownTables.join(", ")
-        sections = sections + ("Datasource: \{s.name}  id: \{s.id}\nTables: " + tableList +
+        sections = sections + (heading + "\nTables: " + tableList +
                                "\nNote: schema is large — ask about specific tables for column details")
       else
         // Full format with columns and row counts
-        var sec = "Datasource: \{s.name}  id: \{s.id}"
+        var sec = heading
         for tbl in shownTables do
           sec = sec + "\n\n" + tableHeading(tbl, s.info.getOpt(tbl))
           val cols = s.columns.getOpt(tbl).getOrElse([])

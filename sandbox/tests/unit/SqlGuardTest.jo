@@ -10,7 +10,10 @@ import jtest.thisSuite
 import jtest.suite
 import jtest.test
 import jtest.check
+import jtest.checkEquals
 import sandbox.guard.SqlGuard
+import sandbox.guard.TableRef
+import sandbox.guard.Namespace
 
 def sqlGuardSuite(): Unit receives thisSuite =
   val tables = ["users", "orders", "products"]
@@ -122,6 +125,85 @@ def sqlGuardSuite(): Unit receives thisSuite =
         // discovers its tables live. Any syntactically valid SELECT must be allowed.
         val err = SqlGuard.check("SELECT * FROM users", false, [])
         check("allowed", isNone(err))
+
+    suite: "CTEs", () =>
+      test: "a CTE name is not a table", () =>
+        val err = SqlGuard.check(
+          "WITH big AS (SELECT * FROM orders WHERE total > 100) SELECT * FROM big",
+          false, tables)
+        check("allowed", isNone(err))
+
+      test: "tables inside a CTE are still checked", () =>
+        val err = SqlGuard.check(
+          "WITH s AS (SELECT * FROM secrets) SELECT * FROM s", false, tables)
+        check("blocked", isSome(err))
+
+    suite: "qualified names (Databricks, samples.tpch)", () =>
+      val ns  = new Namespace("databricks", "samples", "tpch")
+      val dbx = [new TableRef("samples", "tpch", "customer"), new TableRef("samples", "tpch", "orders")]
+
+      test: "bare name resolves to the default namespace", () =>
+        check("allowed", isNone(SqlGuard.checkIn("SELECT * FROM customer", false, dbx, ns)))
+
+      test: "schema-qualified and fully qualified names pass", () =>
+        check("schema", isNone(SqlGuard.checkIn("SELECT * FROM tpch.customer", false, dbx, ns)))
+        check("full",   isNone(SqlGuard.checkIn("SELECT * FROM samples.tpch.customer", false, dbx, ns)))
+
+      test: "backtick quoting parses in the Databricks dialect", () =>
+        check("allowed", isNone(SqlGuard.checkIn(
+          "SELECT * FROM `samples`.`tpch`.`customer`", false, dbx, ns)))
+
+      test: "names compare case-insensitively", () =>
+        check("allowed", isNone(SqlGuard.checkIn("SELECT * FROM SAMPLES.TPCH.Customer", false, dbx, ns)))
+
+      test: "same table name in another schema is blocked", () =>
+        val err = SqlGuard.checkIn("SELECT * FROM tpch_sf1000.customer", false, dbx, ns)
+        check("blocked", isSome(err))
+        check("names it fully", unwrap(err).contains("samples.tpch_sf1000.customer"))
+
+      test: "same table name in another catalog is blocked", () =>
+        val err = SqlGuard.checkIn("SELECT * FROM other.tpch.customer", false, dbx, ns)
+        check("blocked", isSome(err))
+
+      test: "a join across namespaces is blocked", () =>
+        val err = SqlGuard.checkIn(
+          "SELECT * FROM customer c JOIN workspace.default.orders o ON c.c_custkey = o.o_custkey",
+          false, dbx, ns)
+        check("blocked", isSome(err))
+        check("names the outsider only", !unwrap(err).contains("samples.tpch.customer"))
+
+    suite: "qualified names (two-level kinds)", () =>
+      test: "MySQL database.table resolves against the database", () =>
+        val ns = new Namespace("mysql", "", "shop")
+        val my = [new TableRef("", "shop", "orders")]
+        check("bare",  isNone(SqlGuard.checkIn("SELECT * FROM orders", false, my, ns)))
+        check("qual",  isNone(SqlGuard.checkIn("SELECT * FROM `shop`.orders", false, my, ns)))
+        check("other", isSome(SqlGuard.checkIn("SELECT * FROM hr.orders", false, my, ns)))
+
+      test: "Postgres schema.table against search_path schema", () =>
+        val ns = new Namespace("postgres", "appdb", "public")
+        val pg = [new TableRef("appdb", "public", "orders")]
+        check("bare",   isNone(SqlGuard.checkIn("SELECT * FROM orders", false, pg, ns)))
+        check("schema", isNone(SqlGuard.checkIn("SELECT * FROM public.orders", false, pg, ns)))
+        check("other",  isSome(SqlGuard.checkIn("SELECT * FROM audit.orders", false, pg, ns)))
+
+    suite: "tablesIn (audit)", () =>
+      test: "resolves, dedupes and skips CTEs", () =>
+        val ns = new Namespace("databricks", "samples", "tpch")
+        checkEquals("qualified",
+          SqlGuard.tablesIn(
+            "WITH x AS (SELECT * FROM orders) SELECT * FROM x JOIN customer JOIN tpch.orders", ns),
+          ["samples.tpch.customer", "samples.tpch.orders"])
+
+      test: "unparseable SQL gives no tables", () =>
+        checkEquals("empty", SqlGuard.tablesIn("SELECT FROM WHERE FROM", new Namespace("", "", "")), [])
+
+    suite: "shortName", () =>
+      test: "shortest name from the default namespace", () =>
+        val ns = new Namespace("databricks", "samples", "tpch")
+        checkEquals("same ns",      ns.shortName(new TableRef("samples", "tpch", "orders")), "orders")
+        checkEquals("other schema", ns.shortName(new TableRef("samples", "nyctaxi", "trips")), "nyctaxi.trips")
+        checkEquals("other catalog", ns.shortName(new TableRef("main", "x", "t")), "main.x.t")
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

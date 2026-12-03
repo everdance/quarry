@@ -218,10 +218,13 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
       return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
 
     val tables = db.schema(dsId).map(s => s.tables).getOrElse([])
-    if DB.validateQuery(sql, tables) is Some(err) then
+    val source = db.listDatasources().find(d => d.id == dsId)
+    val ns     = source.map(d => namespaceOf(d)).getOrElse(new SqlNamespace("", "", ""))
+    if DB.validateQuery(sql, tables, ns) is Some(err) then
       return Response.json(py.dict("type" ~ "error", "message" ~ err))
+    val used   = tablesIn(sql, ns).join(",")
 
-    val dsName = db.listDatasources().find(d => d.id == dsId).map(d => d.name).getOrElse(dsId)
+    val dsName = source.map(d => d.name).getOrElse(dsId)
     val conn = db.open(dsId) rescue Err(msg) =>
       record(dsId, dsName, false, msg)
       return Response.json(py.dict("type" ~ "error", "message" ~ "Connection failed: \{msg}"))
@@ -231,7 +234,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
 
     val result = conn.query(sql, py.list()) rescue Err(msg) =>
       conn.close()
-      AuditLog.logQuery(adminDb, user.userId, "", dsId, sql, 0, false, "Query error: \{msg}")
+      AuditLog.logQuery(adminDb, user.userId, "", dsId, sql, used, 0, false, "Query error: \{msg}")
       return Response.json(py.dict("type" ~ "error", "message" ~ "Query error: \{msg}"))
 
     conn.close()
@@ -239,7 +242,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     for c in result.columns do colArr.append(c)
     val allRows  = result.rows
     val total    = py.module("builtins").len(allRows).asInt
-    AuditLog.logQuery(adminDb, user.userId, "", dsId, sql, total, true, "")
+    AuditLog.logQuery(adminDb, user.userId, "", dsId, sql, used, total, true, "")
     val rowArr   = py.list()
     var rowsSeen = 0
 

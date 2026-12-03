@@ -21,7 +21,7 @@ def auditLogSuite(): Unit receives thisSuite =
 
     test: "logQuery records the data source", () =>
       val dsn = freshAdminDb()
-      AuditLog.logQuery(dsn, 1, "s1", "pg_main", "SELECT 1", 1, true, "")
+      AuditLog.logQuery(dsn, 1, "s1", "pg_main", "SELECT 1", "", 1, true, "")
       checkEquals("datasource", lastDatasource(dsn), "pg_main")
       cleanup(dsn)
 
@@ -35,9 +35,25 @@ def auditLogSuite(): Unit receives thisSuite =
       checkEquals("datasource", lastDatasource(dsn), "dbx")
       cleanup(dsn)
 
+    test: "logTurn records the qualified tables the sandbox reports", () =>
+      val dsn = freshAdminDb()
+      val result = py.dict("type" ~ "table", "sql" ~ "SELECT * FROM customer",
+                           "datasource" ~ "dbx", "tables" ~ "samples.tpch.customer", "rowCount" ~ 3)
+      AuditLog.logTurn(dsn, 1, "s1", py.list(py.dict("steps" ~ py.list(py.dict("result" ~ result)))))
+      checkEquals("tables", lastTables(dsn), "samples.tpch.customer")
+      cleanup(dsn)
+
+    test: "logTurn falls back to the names as written", () =>
+      val dsn = freshAdminDb()
+      val result = py.dict("type" ~ "table", "sql" ~ "SELECT * FROM b JOIN a",
+                           "datasource" ~ "old", "rowCount" ~ 1)
+      AuditLog.logTurn(dsn, 1, "s1", py.list(py.dict("steps" ~ py.list(py.dict("result" ~ result)))))
+      checkEquals("tables", lastTables(dsn), "a,b")
+      cleanup(dsn)
+
     test: "failed queries record the data source too", () =>
       val dsn = freshAdminDb()
-      AuditLog.logQuery(dsn, 1, "", "sf", "SELECT nope", 0, false, "boom")
+      AuditLog.logQuery(dsn, 1, "", "sf", "SELECT nope", "", 0, false, "boom")
       checkEquals("datasource", lastDatasource(dsn), "sf")
       cleanup(dsn)
 
@@ -55,7 +71,7 @@ def auditLogSuite(): Unit receives thisSuite =
       db.commit()
       Bootstrap.ensureAdmin(db, "admin", "pass")
       db.close()
-      AuditLog.logQuery(dsn, 1, "", "mysql1", "SELECT 1", 1, true, "")
+      AuditLog.logQuery(dsn, 1, "", "mysql1", "SELECT 1", "", 1, true, "")
       checkEquals("datasource", lastDatasource(dsn), "mysql1")
       cleanup(dsn)
 
@@ -75,6 +91,12 @@ private def lastDatasource(dsn: String): String =
   val rows = cur.fetchall()
   db.close()
   check("one entry logged", py.module("builtins").len(rows).asInt == 1)
+  rows[0][0].asString
+
+private def lastTables(dsn: String): String =
+  val db   = DB.openSqlite(dsn)
+  val rows = db.execute("SELECT COALESCE(tables_used, '') FROM _sa_audit_log ORDER BY id DESC LIMIT 1", py.list()).fetchall()
+  db.close()
   rows[0][0].asString
 
 private def cleanup(dsn: String): Unit =

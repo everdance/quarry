@@ -19,6 +19,7 @@ import tests.unit.DsHeartbeatTest
 import tests.unit.RateLimiterTest
 import tests.unit.SchemaMetaTest
 import tests.unit.SessionPathTest
+import tests.unit.TableNamesTest
 import tests.unit.UploadHandlerTest
 
 def main(): Unit receives stdout, args =
@@ -33,4 +34,5 @@ private def suites(): Unit receives thisSuite =
     RateLimiterTest.rateLimiterSuite()
     SchemaMetaTest.schemaMetaSuite()
     SessionPathTest.sessionPathSuite()
+    TableNamesTest.tableNamesSuite()
     UploadHandlerTest.uploadHandlerUnitSuite()

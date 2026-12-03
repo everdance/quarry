@@ -237,15 +237,21 @@ How this keeps traditional databases unchanged:
 - Moved to §4 (they need scopes to exist): `listNamespaces()`, per-namespace lazy loading and per-schema refresh.
 - Fixed on the way: SQLite listed `sqlite_sequence` and its `_sa_%` filter treated `_` as a wildcard.
 
-### 3. Qualified names end to end
-- `TableRef` in the server, the sandbox allowlist and `SqlGuard`; sqlglot `Table.catalog` / `.db` / `.name` with the kind's dialect; resolution rules above.
-- `quoteIdentifier` quotes each part.
-- Audit `tables_used` records qualified names.
+### 3. Qualified names end to end ✓
+- Each source has a default namespace, `defaultNamespace(ds)` in `src/db/DbAdapter.jo` (the table above), and a sqlglot dialect, `sqlDialect(kind)`.
+- The sandbox receives allowed tables as `[catalog, schema, name]` triples plus the dialect and default namespace. `SqlGuard.checkIn` parses in the dialect (backtick SQL used to be a parse error), resolves every reference and compares all three levels. Before, it compared only the last part, so `other_catalog.x.customer` passed whenever `customer` was allowed.
+- CTE names are no longer mistaken for tables (`WITH x AS (…) SELECT … FROM x` used to be blocked).
+- `allowedTables()` returns the shortest names; `tableSchema()` accepts bare or qualified names.
+- Direct queries (`DB.validateQuery`) now enforce the same rules. Before, they accepted any table the connection could reach, and parsed without a dialect.
+- The prompt heading names the location: `Datasource: My DBR  id: dbr  (databricks; tables in samples.tpch)`.
+- Audit `tables_used` records qualified names: the sandbox reports what its guard resolved; direct queries resolve server-side.
+- Moved to §4: per-part `quoteIdentifier`. Until a source spans several namespaces, all metadata sits in the connection's default namespace, so bare quoting is enough.
+- Tests: `sandbox/tests/unit/SqlGuardTest.jo` (qualified names, dialects, CTEs), `tests/unit/TableNamesTest.jo`, `tests/integration/AuditLogTest.jo`.
 
 ### 4. Scope instead of a schema field
 - Data source form: replace the database/schema fields with a **Scope** list of include patterns (`samples.*`, `workspace.default`, `public`). Empty = everything visible, minus system namespaces (`information_schema`, `pg_catalog`, `system`, `INFORMATION_SCHEMA`, …).
 - Per-kind migration of existing rows (table above).
-- Adapter `listNamespaces()` and `loadMetadata(namespace)`; metadata stored per namespace, loaded lazily when a namespace is first browsed, searched or queried; refresh per source or per schema (moved from §2).
+- Adapter `listNamespaces()` and `loadMetadata(namespace)`; metadata stored per namespace, loaded lazily when a namespace is first browsed, searched or queried; refresh per source or per schema (moved from §2). `quoteIdentifier` quotes each part (moved from §3).
 - Per-user blocking stays per source for now; per-namespace blocking is a later option. Warehouse grants (Unity Catalog, Snowflake roles) remain the real access control.
 
 ### 5. Discovery tools for the agent
@@ -366,7 +372,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M4.3 | Live testing: MySQL, Redshift, ClickHouse, Snowflake, Databricks | High | Medium | pending |
 | M5.1 | Stop row counts on warehouses | High | Low | ✓ |
 | M5.2 | Metadata store with bulk loading | High | High | ✓ |
-| M5.3 | Qualified names end to end | High | High | pending |
+| M5.3 | Qualified names end to end | High | High | ✓ |
 | M5.4 | Scope instead of a schema field | High | Medium | pending |
 | M5.5 | Discovery tools for the agent | High | Medium | pending |
 | M5.6 | Tree sidebar | Medium | Medium | pending |

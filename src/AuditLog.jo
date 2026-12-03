@@ -7,6 +7,10 @@
   !   logTurn   — scan a completed agent turn's ToolResults for SQL events and
   !               log each one (called from Session.runTurn after Agent.ask)
   !
+  ! tables_used holds fully qualified names (e.g. samples.tpch.customer): the
+  ! sandbox reports the tables its guard resolved; direct queries are resolved
+  ! by the caller with admin.db.tablesIn against the source's namespace.
+  !
   ! Each call opens and closes its own SQLite connection (same pattern as AdminApi)
   ! to avoid sharing connections across threads.
   !
@@ -16,19 +20,21 @@
 namespace admin
 
 import admin.db.DB
+import admin.db.SqlNamespace
+import admin.db.tablesIn
 
 section AuditLog
 
-  //[ Log one SQL execution to _sa_audit_log. //]
+  //[ Log one SQL execution to _sa_audit_log. tablesUsed: comma-separated. //]
   def logQuery(
       dsn: String, userId: Int, sessionId: String, datasource: String,
-      sql: String, rowCount: Int, success: Bool, errorText: String): Unit =
+      sql: String, tablesUsed: String, rowCount: Int, success: Bool, errorText: String): Unit =
     val args = py.list()
     args.append(userId)
     args.append(sessionId)
     args.append(sql)
     args.append(opType(sql))
-    args.append(extractTables(sql))
+    args.append(tablesUsed)
     args.append(if success then 1 else 0)
     args.append(rowCount)
     args.append(errorText)
@@ -59,26 +65,18 @@ section AuditLog
         if sql != "" then
           val t  = result.get("type", "").asString
           val ds = result.get("datasource", "").asString
+          // Results from older sandboxes carry no "tables": fall back to the names as written.
+          val reported = result.get("tables", "").asString
+          val tables   = if reported != "" then reported else tablesIn(sql, new SqlNamespace("", "", "")).join(",")
           if t == "table" then
-            logQuery(dsn, userId, sessionId, ds, sql, result.get("rowCount", 0).asInt, true, "")
+            logQuery(dsn, userId, sessionId, ds, sql, tables, result.get("rowCount", 0).asInt, true, "")
           else if t == "error" then
-            logQuery(dsn, userId, sessionId, ds, sql, 0, false, result.get("message", "").asString)
+            logQuery(dsn, userId, sessionId, ds, sql, tables, 0, false, result.get("message", "").asString)
 
   // ── private ──────────────────────────────────────────────────────────────
 
   private def opType(sql: String): String =
     val first = sql.trim.split(" ")[0].trim.toLower
     if first == "select" then "select" else "dml"
-
-  private def extractTables(sql: String): String =
-    match py.try(py.module("sqlglot").parse_one(sql))
-    case Err(_) => ""
-    case Ok(ast) =>
-      val tableExp = py.module("sqlglot").exp.Table
-      var names: List[String] = []
-      for node in py.iter(ast.find_all(tableExp)) do
-        val name = node.name.asString
-        if name != "" && !names.contains(name) then names = names + name
-      names.join(",")
 
 end

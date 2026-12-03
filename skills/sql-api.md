@@ -11,7 +11,9 @@ val db = dbs["mydb"]   // replace with the actual datasource ID
 ```
 db.allowedTables() → List[String]
 ```
-Returns the list of table names this user may access (read or write).
+Returns the list of table names this user may access (read or write), in their shortest form: bare names for tables in the datasource's default location (shown in the `<datasource-context>` heading, e.g. `tables in samples.tpch`), qualified names otherwise.
+
+Queries may use bare or qualified names (`customer`, `tpch.customer`, `samples.tpch.customer`); a qualified name must point at an allowed table — the same table name in another schema or catalog is a different table and is refused.
 
 ---
 

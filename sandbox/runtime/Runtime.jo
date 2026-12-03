@@ -17,7 +17,11 @@
   !                         warehouse — Snowflake warehouse name
   !                         http_path — Databricks SQL warehouse HTTP path
   !                         dsn       — file-path DSN for SQLite only
-  !                         tables    — comma-separated list of all accessible tables
+  !                         tables    — accessible tables as [catalog, schema, name]
+  !                                     triples ("" = the connection default)
+  !                         dialect   — sqlglot dialect for parsing ("" = generic)
+  !                         default_catalog, default_schema
+  !                                   — where unqualified names resolve
   !                         can_write — true if the user may INSERT/UPDATE
   !
   ! SQL enforcement (Layer 2 — runtime defence in depth):
@@ -40,6 +44,8 @@ import harpe.approvals
 import sandbox.api
 import sandbox.api.*
 import sandbox.guard.SqlGuard
+import sandbox.guard.TableRef
+import sandbox.guard.Namespace
 
 def main(): Unit receives stdout =
   with approvals = BrokerApprovals.connect() in
@@ -77,7 +83,11 @@ private def run(): Unit receives stdout =
     val warehouse = item["warehouse"].asString
     val httpPath  = item["http_path"].asString
     val dsn      = item["dsn"].asString
-    val tables       = item["tables"].asString.split(",").map(t => t.trim).select(t => t != "")
+    var tables: List[TableRef] = []
+    for t in py.iter(item["tables"]) do
+      tables = tables + new TableRef(t[0].asString, t[1].asString, t[2].asString)
+    val ns = new Namespace(item["dialect"].asString,
+                           item["default_catalog"].asString, item["default_schema"].asString)
     val canWrite     = item["can_write"].asBool
     val timeoutSecs  = item["query_timeout"].asInt
     val driver: Driver =
@@ -91,7 +101,7 @@ private def run(): Unit receives stdout =
       case "clickhouse" => new ClickhouseDriver(host, port, user, password, database, timeoutSecs)
       case "databricks" => new DatabricksDriver(host, httpPath, password, schema, timeoutSecs)
       case _            => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
-    val cap: SqlCap = new SqlCapImpl(id, driver, tables, canWrite, maxDisplayRows, maxExportRows, llmSampleRows)
+    val cap: SqlCap = new SqlCapImpl(id, driver, tables, ns, canWrite, maxDisplayRows, maxExportRows, llmSampleRows)
     capsMap = capsMap ++ Map(id ~ cap)
 
   with api.dbs = capsMap in sandbox.api.runTask()
@@ -101,21 +111,32 @@ private def run(): Unit receives stdout =
 private class SqlCapImpl(
     id: String,
     driver: Driver,
-    tables: List[String],
+    tables: List[TableRef],
+    ns: Namespace,
     canWrite: Bool,
     maxDisplayRows: Int,
     maxExportRows: Int,
     llmSampleRows: Int)
   view SqlCap
 
+  //[ Shortest names: bare inside the connection's default namespace. //]
   def allowedTables(): List[String] =
-    tables.sortBy(t => t)
+    tables.map(t => ns.shortName(t)).sortBy(t => t)
 
+  //[ Accepts the name as allowedTables() lists it, or more qualified
+    ! ("tpch.customer", "samples.tpch.customer").
+  //]
   def tableSchema(table: String): String =
-    if !tables.isEmpty && !tables.map(t => t.toLower()).contains(table.toLower()) then
+    val parts = table.split(".").map(p => p.trim)
+    val ref =
+      if parts.size >= 3 then new TableRef(parts[0], parts[1], parts[2])
+      else if parts.size == 2 then new TableRef("", parts[0], parts[1])
+      else new TableRef("", "", table.trim)
+    val full = ns.resolve(ref).qualified.toLower
+    if !tables.isEmpty && !tables.map(t => ns.resolve(t).qualified.toLower).contains(full) then
       "Error: table '" + table + "' is not in your accessible set"
     else
-      match py.try(driver.fetchSchema(table))
+      match py.try(driver.fetchSchema(ref.name))
       case Err(e) => "Error fetching schema: " + e.message
       case Ok(s)  => if s == "" then "Table '" + table + "' not found" else s
 
@@ -152,6 +173,7 @@ private class SqlCapImpl(
         "type"       ~ "table",
         "sql"        ~ stmt,
         "datasource" ~ id,
+        "tables"     ~ SqlGuard.tablesIn(stmt, ns).join(","),
         "columns"    ~ colArr,
         "rows"       ~ rowArr,
         "rowCount"   ~ rowCount)
@@ -193,7 +215,8 @@ private class SqlCapImpl(
       if resultRef != "" then obj.set("resultRef", resultRef)
       println json.dumps(obj).asString
     case SqlErr(message) =>
-      val obj = py.dict("type" ~ "error", "sql" ~ stmt, "datasource" ~ id, "message" ~ message)
+      val obj = py.dict("type" ~ "error", "sql" ~ stmt, "datasource" ~ id,
+                        "tables" ~ SqlGuard.tablesIn(stmt, ns).join(","), "message" ~ message)
       println json.dumps(obj).asString
 
   // ── private ────────────────────────────────────────────────────────────────
@@ -318,7 +341,7 @@ private class SqlCapImpl(
     result
 
   private def runSql(sql: String, isDml: Bool): SqlResult =
-    match SqlGuard.check(sql, isDml, tables)
+    match SqlGuard.checkIn(sql, isDml, tables, ns)
     case Some(err) => SqlErr(err)
     case None =>
       match py.try(driver.executeSql(sql, isDml))
@@ -335,35 +358,39 @@ end
 section Cap
   //[ Construct a SqlCap backed by a SQLite file at dbPath. //]
   def sqlite(id: String, dbPath: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new SqliteDriver(dbPath, 0), tables, canWrite, 200, 0, 50)
+    new SqlCapImpl(id, new SqliteDriver(dbPath, 0), bare(tables), new Namespace("sqlite", "", ""), canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a PostgreSQL connection. //]
   def postgres(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new PostgresDriver(host, port, user, password, database, schema, 0), tables, canWrite, 200, 0, 50)
+    new SqlCapImpl(id, new PostgresDriver(host, port, user, password, database, schema, 0), bare(tables), new Namespace("postgres", "", ""), canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a MySQL connection. //]
   def mysql(id: String, host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new MySqlDriver(host, port, user, password, database, 0), tables, canWrite, 200, 0, 50)
+    new SqlCapImpl(id, new MySqlDriver(host, port, user, password, database, 0), bare(tables), new Namespace("mysql", "", ""), canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a BigQuery project/dataset. //]
   def bigquery(id: String, project: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new BigqueryDriver(project, dataset, 0), tables, canWrite, 200, 0, 50)
+    new SqlCapImpl(id, new BigqueryDriver(project, dataset, 0), bare(tables), new Namespace("bigquery", "", ""), canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a Snowflake connection. //]
   def snowflake(id: String, account: String, user: String, password: String, database: String, warehouse: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new SnowflakeDriver(account, user, password, database, warehouse, schema, 0), tables, canWrite, 200, 0, 50)
+    new SqlCapImpl(id, new SnowflakeDriver(account, user, password, database, warehouse, schema, 0), bare(tables), new Namespace("snowflake", "", ""), canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by an Amazon Redshift connection. //]
   def redshift(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new RedshiftDriver(host, port, user, password, database, schema, 0), tables, canWrite, 200, 0, 50)
+    new SqlCapImpl(id, new RedshiftDriver(host, port, user, password, database, schema, 0), bare(tables), new Namespace("redshift", "", ""), canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a ClickHouse connection. //]
   def clickhouse(id: String, host: String, port: Int, user: String, password: String, database: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new ClickhouseDriver(host, port, user, password, database, 0), tables, canWrite, 200, 0, 50)
+    new SqlCapImpl(id, new ClickhouseDriver(host, port, user, password, database, 0), bare(tables), new Namespace("clickhouse", "", ""), canWrite, 200, 0, 50)
 
   //[ Construct a SqlCap backed by a Databricks SQL Warehouse connection. //]
   def databricks(id: String, host: String, httpPath: String, token: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    new SqlCapImpl(id, new DatabricksDriver(host, httpPath, token, schema, 0), tables, canWrite, 200, 0, 50)
+    new SqlCapImpl(id, new DatabricksDriver(host, httpPath, token, schema, 0), bare(tables), new Namespace("databricks", "", ""), canWrite, 200, 0, 50)
+
+  // Bare table names, all in the connection's default namespace.
+  private def bare(tables: List[String]): List[TableRef] =
+    tables.map(t => new TableRef("", "", t))
 end
 
 // ── audit logger ─────────────────────────────────────────────────────────────
