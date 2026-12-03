@@ -23,6 +23,7 @@ import tests.integration.AuditLogTest
 import tests.integration.AuthTest
 import tests.integration.DatasourceRepoTest
 import tests.integration.DbAdapterTest
+import tests.integration.MetadataStoreTest
 import tests.integration.SavedQueriesTest
 import tests.integration.UploadHandlerTest
 
@@ -36,5 +37,6 @@ private def suites(): Unit receives thisSuite =
     AuthTest.authSuite()
     DatasourceRepoTest.datasourceRepoSuite()
     DbAdapterTest.dbAdapterSuite()
+    MetadataStoreTest.metadataStoreSuite()
     SavedQueriesTest.savedQueriesSuite()
     UploadHandlerTest.uploadHandlerSuite()

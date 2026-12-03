@@ -41,17 +41,23 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
   private val HEARTBEAT_SECS   = 10.0
   private val MAX_BACKOFF_SECS = 300.0
 
-  //[ Populate the schema cache for all datasources on startup, recording the
-    ! outcome as each source's initial status.
+  //[ Populate the schema cache for all datasources on startup.
+    ! - Stored metadata (MetadataStore) is loaded first, without connecting.
+    ! - Warehouses with stored metadata are not re-scanned; the heartbeat
+    !   pings them once, and the admin Test button reloads their schema.
+    ! - Other kinds are re-scanned live (cheap), recording the outcome as the
+    !   source's initial status; stored metadata stays if that fails.
   //]
   def warmUp(): Unit receives stdout =
     for ds in db.listDatasources() do
-      checkedConfig = checkedConfig ++ Map(ds.id ~ connFingerprint(ds))
-      match db.refreshSchema(ds.id)
-      case Err(msg) =>
-        println "  Warning: schema warm-up failed for \{ds.name}: \{msg}"
-        record(ds.id, ds.name, false, msg)
-      case Ok(_)    => record(ds.id, ds.name, true, "")
+      val stored = db.loadStoredSchema(ds.id)
+      if !(isWarehouseKind(ds.kind) && stored) then
+        checkedConfig = checkedConfig ++ Map(ds.id ~ connFingerprint(ds))
+        match db.refreshSchema(ds.id)
+        case Err(msg) =>
+          println "  Warning: schema warm-up failed for \{ds.name}: \{msg}"
+          record(ds.id, ds.name, false, msg)
+        case Ok(_)    => record(ds.id, ds.name, true, "")
 
   //[ Heartbeat tick, called every 10 s from the daemon in Server.jo.
     !
@@ -82,7 +88,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
       if isWarehouseKind(ds.kind) then
         if sourceStatus.getOpt(ds.id) is None then
           checkedConfig = checkedConfig ++ Map(ds.id ~ connFingerprint(ds))
-          val ok ~ err = testConnection(ds.id)
+          val ok ~ err = testConnection(ds.id, false)
           if !ok then
             println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
       else if dueForCheck(ds.id) then
@@ -101,17 +107,19 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
           case Err(msg) => println("[heartbeat] schema refresh failed for '\{ds.name}': " + msg)
         record(ds.id, ds.name, ok, err)
 
-  //[ Check one datasource on demand (admin "Test connection"). Pings it and,
-    ! if reachable but its schema isn't cached, loads the schema too.
+  //[ Check one datasource. Pings it and, if reachable, loads its schema when
+    ! reloadSchema is set or nothing is cached yet. The admin Test button
+    ! reloads (the only way to pick up new tables on a warehouse); the
+    ! heartbeat doesn't, so a restart serves stored metadata without a re-scan.
     ! Works for every kind, including warehouses (this may start the warehouse).
   //]
-  def testConnection(dsId: String): Bool ~ String =
+  def testConnection(dsId: String, reloadSchema: Bool): Bool ~ String =
     val ds = db.listDatasources().find(d => d.id == dsId) rescue None =>
       return false ~ ("Datasource '" + dsId + "' not found")
     val ok ~ err = db.ping(dsId)
     var finalOk  = ok
     var finalErr = err
-    if ok && (db.schema(dsId) is None) then
+    if ok && (reloadSchema || db.schema(dsId) is None) then
       // py.try also catches adapter exceptions, so Test reports them instead of a 500.
       match py.try(db.refreshSchema(dsId))
       case Ok(Ok(_))    => pass
@@ -130,7 +138,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     val id   = body.get("id", "").asString.trim
     if id == "" then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
-    val ok ~ err = testConnection(id)
+    val ok ~ err = testConnection(id, true)
     Response.json(py.dict("ok" ~ ok, "error" ~ err))
 
   //[ Record a check result; counts consecutive failures for the backoff. //]

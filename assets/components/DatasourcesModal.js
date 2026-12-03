@@ -216,7 +216,8 @@ window.AppComponents.DatasourcesModal = {
                                   bad: testResults[ds.id] && testResults[ds.id].ok === false }"
                         :disabled="testResults[ds.id] && testResults[ds.id].busy"
                         :title="ds.kind === 'databricks' || ds.kind === 'snowflake' || ds.kind === 'bigquery'
-                                ? 'Test connection (may start the warehouse)' : 'Test connection'"
+                                ? 'Test connection and reload the schema (may start the warehouse)'
+                                : 'Test connection and reload the schema'"
                         @click="testDs(ds.id)">
                   {{ testResults[ds.id] && testResults[ds.id].busy ? 'Testing…'
                      : testResults[ds.id] && testResults[ds.id].ok === true ? 'Connected'

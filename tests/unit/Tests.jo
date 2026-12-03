@@ -17,6 +17,7 @@ import jtest.thisSuite
 import tests.unit.ConfigInterpTest
 import tests.unit.DsHeartbeatTest
 import tests.unit.RateLimiterTest
+import tests.unit.SchemaMetaTest
 import tests.unit.SessionPathTest
 import tests.unit.UploadHandlerTest
 
@@ -30,5 +31,6 @@ private def suites(): Unit receives thisSuite =
     DsHeartbeatTest.dsHeartbeatSuite()
     DsHeartbeatTest.databricksSchemaSuite()
     RateLimiterTest.rateLimiterSuite()
+    SchemaMetaTest.schemaMetaSuite()
     SessionPathTest.sessionPathSuite()
     UploadHandlerTest.uploadHandlerUnitSuite()

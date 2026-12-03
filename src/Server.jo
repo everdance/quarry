@@ -72,7 +72,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private val rateLimiter     = new RateLimiter(20, 60.0)
   private val savedQueries    = new SavedQueries(adminDb)
   // Load datasources from admin.db; admin can add/remove them at runtime.
-  private val db              = new DbPool(DatasourceRepo.loadAll(adminDb, home))
+  private val db              = new DbPool(DatasourceRepo.loadAll(adminDb, home), adminDb)
   private val admin           = new AdminApi(adminDb, db)
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)

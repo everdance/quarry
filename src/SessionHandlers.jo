@@ -47,6 +47,22 @@ import harpe.transcript.Journal
 import harpe.turns.TurnData
 import harpe.logging.Value
 
+//[ One table's heading line in the schema prompt block, e.g.
+  !   Table: orders  (1200 rows)  -- Customer orders
+  !   Table: lineitem  (~6001215 rows)      (estimate from the database)
+  !   Table: active_users  [view]
+//]
+def tableHeading(name: String, info: Option[TableInfo]): String =
+  match info
+  case None    => "Table: " + name
+  case Some(t) =>
+    val kind  = if t.isView then "  [view]" else ""
+    val count =
+      if t.rowCount < 0 then ""
+      else "  (" + (if t.exact then "" else "~") + t.rowCount.toString + " rows)"
+    val note  = if t.comment != "" then "  -- " + t.comment.replace("\n", " ") else ""
+    "Table: " + name + kind + count + note
+
 class SessionHandlers(
     brain: Model, home: String, adminDb: String,
     config: AppConfig, db: DbPool, runTool: RunCodeTool)
@@ -82,7 +98,14 @@ class SessionHandlers(
     val basePrompt  = Model.userContent(text, attachments)
 
     val isFirstTurn = reqId == "" || Session.load(session.id, user.userId).isEmpty
-    val schemaBlock = if isFirstTurn then buildSchemaBlock(user, session.id) else ""
+    // The schema goes in on the first turn, and again whenever it changes
+    // (a source added, removed, edited or reloaded) so open chats never
+    // keep working from a stale listing.
+    val dsListing   = datasourceSections(user).join("\n\n")
+    val schemaBlock =
+      if isFirstTurn then buildSchemaBlock(dsListing, session.id)
+      else schemaUpdateBlock(dsListing, session.id)
+    File.write(seenSchemaPath(session.id), dsListing)
 
     val uploadsNote =
       if !isFirstTurn then
@@ -292,12 +315,47 @@ class SessionHandlers(
     // Date-stamped  (e.g. orders_20240101, orders_2024_01)
     n is `^.*_\d+$`
 
-  //[ Build a schema block injected once at the start of a session.
+  // The schema block for a chat's first turn: the datasource listing plus
+  // any uploaded tables.
+  private def buildSchemaBlock(dsListing: String, sessionId: String): String receives appHome =
+    val uploadsDbPath = os.path.join(Session.dataDir(sessionId), "uploads.db")
+    val uploadedTbls  = UploadHandler.uploadedTables(uploadsDbPath)
+
+    if dsListing == "" && uploadedTbls.isEmpty then return ""
+
+    var sections: List[String] = if dsListing == "" then [] else [dsListing]
+    if !uploadedTbls.isEmpty then
+      var sec = "Datasource: Uploaded data  id: __uploads__"
+      for tbl in uploadedTbls do
+        sec = sec + "\n\nTable: " + tbl
+      sections = sections + sec
+
+    "<datasource-context>\n" + sections.join("\n\n") + "\n</datasource-context>"
+
+  //[ The schema block for a later turn: empty when the datasource listing is
+    ! what this chat last saw, otherwise the full current listing marked as a
+    ! replacement. Chats from before this file existed count as having seen
+    ! nothing, so they get one refresh.
+  //]
+  private def schemaUpdateBlock(dsListing: String, sessionId: String): String receives appHome =
+    val path = seenSchemaPath(sessionId)
+    val seen = if File.exists(path) then File.read(path) else ""
+    if seen == dsListing then return ""
+    val body =
+      if dsListing == "" then "No database data sources are available now."
+      else dsListing
+    "<datasource-context updated=\"true\">\n" +
+      "The available data sources changed since earlier in this conversation. " +
+      "This listing replaces any earlier one; tables not listed here are no longer available.\n\n" +
+      body + "\n</datasource-context>"
+
+  private def seenSchemaPath(sessionId: String): String receives appHome =
+    os.path.join(Session.dataDir(sessionId), "schema-seen.txt")
+
+  //[ One section per visible datasource, with per-table columns and row
+    ! counts so the LLM can reason about data shape before writing SQL.
     !
-    ! Includes per-table column metadata and row counts so the LLM can reason
-    ! about data shape before writing SQL.
-    !
-    ! Three guards prevent the block from blowing the context window on large schemas:
+    ! Three guards prevent the listing from blowing the context window on large schemas:
     !   Heuristic filter — when tables exceed TABLE_CAP, strip likely temp/staging/backup
     !                      tables by name pattern before applying the cap.
     !   TABLE_CAP (50)   — only the first 50 tables per datasource are shown; a note
@@ -305,13 +363,8 @@ class SessionHandlers(
     !   COL_CAP   (500)  — if the shown tables still exceed 500 total columns, the
     !                      datasource falls back to a names-only listing.
   //]
-  private def buildSchemaBlock(user: UserAuth, sessionId: String): String receives appHome =
-    val schemas       = db.schemas(user.dsBlacklist)
-    val uploadsDbPath = os.path.join(Session.dataDir(sessionId), "uploads.db")
-    val uploadedTbls  = UploadHandler.uploadedTables(uploadsDbPath)
-
-    if schemas.isEmpty && uploadedTbls.isEmpty then return ""
-
+  private def datasourceSections(user: UserAuth): List[String] =
+    val schemas   = db.schemas(user.dsBlacklist)
     val TABLE_CAP = 50
     val COL_CAP   = 500
     var sections: List[String] = []
@@ -346,10 +399,7 @@ class SessionHandlers(
         // Full format with columns and row counts
         var sec = "Datasource: \{s.name}  id: \{s.id}"
         for tbl in shownTables do
-          val countLabel = match s.stats.getOpt(tbl)
-            case None     => ""
-            case Some(st) => "  (" + st.rowCount.toString + " rows)"
-          sec = sec + "\n\nTable: " + tbl + countLabel
+          sec = sec + "\n\n" + tableHeading(tbl, s.info.getOpt(tbl))
           val cols = s.columns.getOpt(tbl).getOrElse([])
           for col in cols do
             val ann =
@@ -361,13 +411,7 @@ class SessionHandlers(
           sec = sec + "\n\n... and " + droppedCount.toString + " more tables not shown (mention specific table names to include them)"
         sections = sections + sec
 
-    if !uploadedTbls.isEmpty then
-      var sec = "Datasource: Uploaded data  id: __uploads__"
-      for tbl in uploadedTbls do
-        sec = sec + "\n\nTable: " + tbl
-      sections = sections + sec
-
-    "<datasource-context>\n" + sections.join("\n\n") + "\n</datasource-context>"
+    sections
 
   private def createSession(user: UserAuth): Session receives appHome =
     val id      = time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)

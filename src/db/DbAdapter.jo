@@ -37,17 +37,60 @@ def isWarehouseKind(kind: String): Bool =
 //]
 class QueryResult(columns: List[String], rows: py.List)
 
-//[ Metadata for a single column returned by tableColumns(). //]
+//[ Metadata for a single column. //]
 class Column(name: String, colType: String, nullable: Bool, pk: Bool)
 
-//[ Row-count statistics for one table, collected lazily during schema refresh. //]
-class TableStats(rowCount: Int)
+//[ Table-level metadata.
+  ! rowCount — -1 when unknown. exact = false when it is the database's own
+  !            estimate (pg_class.reltuples, information_schema.table_rows, …).
+  ! comment  — the table comment, "" when none.
+//]
+class TableInfo(name: String, isView: Bool, rowCount: Int, exact: Bool, comment: String)
 
-//[ Cached schema for one datasource: its display name, table list, per-table columns,
-  ! and per-table row-count stats.
+//[ Everything loadMetadata() learns about one source, in two bulk queries. //]
+class MetaSnapshot(tables: List[TableInfo], columns: Map[String, List[Column]])
+
+//[ Cached schema for one datasource: its display name, table list, per-table
+  ! columns, and per-table info (view flag, row count, comment).
   ! Returned by DbPool.schema(dsId) and DbPool.schemas(blacklist).
 //]
-class DsSchema(id: String, name: String, tables: List[String], columns: Map[String, List[Column]], stats: Map[String, TableStats])
+class DsSchema(id: String, name: String, tables: List[String], columns: Map[String, List[Column]], info: Map[String, TableInfo])
+
+//[ Group (table ~ column) rows, already ordered by table and position, into
+  ! a per-table column list. Used by every adapter's loadMetadata().
+//]
+def groupColumns(rows: List[String ~ Column]): Map[String, List[Column]] =
+  var out: Map[String, List[Column]] = Map()
+  var cur = ""
+  var cols: List[Column] = []
+  for tbl ~ col in rows do
+    if tbl != cur then
+      if cur != "" then out = out ++ Map(cur ~ cols)
+      cur  = tbl
+      cols = []
+    cols = cols + col
+  if cur != "" then out = out ++ Map(cur ~ cols)
+  out
+
+//[ Table names from loadMetadata(), sorted. //]
+def tableNames(conn: DbAdapter): Result[List[String], String] =
+  val snap = conn.loadMetadata() rescue Err(msg) => return Err(msg)
+  Ok(snap.tables.map(t => t.name).sortBy(t => t))
+
+//[ Columns of one table from loadMetadata(); empty if the table is absent. //]
+def columnsOf(conn: DbAdapter, table: String): Result[List[Column], String] =
+  val snap = conn.loadMetadata() rescue Err(msg) => return Err(msg)
+  Ok(snap.columns.getOpt(table).getOrElse([]))
+
+//[ Parse a nullable driver value into a row count; -1 when NULL or not a number. //]
+def rowCountOf(v: py.Dynamic): Int =
+  match py.try(py.module("builtins").int(v))
+  case Ok(n)  => if n.asInt < 0 then -1 else n.asInt
+  case Err(_) => -1
+
+//[ A nullable driver value as a string; "" when NULL. //]
+def strOf(v: py.Dynamic): String =
+  if py.module("builtins").isinstance(v, py.module("builtins").str).asBool then v.asString else ""
 
 //[ Abstraction over a live SQL database connection. //]
 interface DbAdapter
@@ -61,13 +104,13 @@ interface DbAdapter
   //]
   def exec(sql: String, params: py.List): Result[Int, String]
 
-  //[ List all non-app user tables. Excludes _sa_* and any driver system tables. //]
-  def tables(): Result[List[String], String]
-
-  //[ Return structured column info for the named table.
-    ! Returns an empty list if the table is not found.
+  //[ Load tables, views and their columns for the configured scope in bulk
+    ! (one query for tables, one for all columns — never one per table).
+    ! Excludes _sa_* and driver system tables. Row counts are the database's
+    ! own estimates where it keeps them (-1 otherwise); never a COUNT(*),
+    ! except SQLite, which counts exactly because it is local.
   //]
-  def tableColumns(name: String): Result[List[Column], String]
+  def loadMetadata(): Result[MetaSnapshot, String]
 
   //[ Test liveness of this connection. Returns true ~ "" if the connection
     ! is healthy, or false ~ errorMessage if it has gone stale.
@@ -112,8 +155,7 @@ private class PooledAdapter(inner: DbAdapter, pool: ConnPool)
   view DbAdapter
   def query(sql: String, params: py.List): Result[QueryResult, String] = inner.query(sql, params)
   def exec(sql: String, params: py.List): Result[Int, String]           = inner.exec(sql, params)
-  def tables(): Result[List[String], String]                            = inner.tables()
-  def tableColumns(name: String): Result[List[Column], String]          = inner.tableColumns(name)
+  def loadMetadata(): Result[MetaSnapshot, String]                      = inner.loadMetadata()
   def ping(): Bool ~ String                                             = inner.ping()
   def close(): Unit                                                     = pool.release(inner)
   def quoteIdentifier(name: String): String                            = inner.quoteIdentifier(name)
@@ -169,16 +211,17 @@ end
   ! pool_size > 0 are pooled; all other drivers open a fresh connection.
   !
   ! Pool state is fully encapsulated — callers use open(dsId) and ping(dsId).
-  ! Obtain via: val db = new DbPool(initialDatasources)
+  ! Obtain via: val db = new DbPool(initialDatasources, adminDsn)
+  ! metaDsn — admin DB where schema metadata is persisted ("" = memory only).
   !
   ! Datasources may be replaced at runtime with setDatasources(); this
   ! is used by the admin API to add or remove datasources without restart.
 //]
-class DbPool(initialDatasources: List[DataSource])
+class DbPool(initialDatasources: List[DataSource], metaDsn: String)
   private var activeDatasources: List[DataSource] = initialDatasources
   private var poolRegistry: Map[String, ConnPool] = Map()
   private val poolLock     = threading.Lock()
-  private val schemaCache  = new SchemaCache(300)
+  private val schemaCache  = new SchemaCache()
 
   //[ The current active (non-deleted) datasource list. //]
   def listDatasources(): List[DataSource] =
@@ -214,38 +257,47 @@ class DbPool(initialDatasources: List[DataSource])
       conn.close()
       result
 
-  //[ Fetch tables and column metadata from the live database and update the schema cache.
-    ! For pooled drivers (Snowflake, Databricks) this also warms up the connection pool.
+  //[ Load metadata from the live database (adapter.loadMetadata: bulk, no
+    ! per-table queries), fill the schema cache and persist it to the
+    ! metadata store. Tables whose row count the database doesn't estimate are
+    ! counted exactly, except on warehouses (a COUNT(*) bills warehouse time).
+    ! For pooled drivers (Snowflake, Databricks) this also warms up the pool.
   //]
   def refreshSchema(dsId: String): Result[Unit, String] =
     val ds = activeDatasources.find(d => d.id == dsId) rescue None =>
       return Err("Datasource '" + dsId + "' not found")
     val conn = open(dsId) rescue Err(msg) => return Err(msg)
-    val tables = conn.tables() rescue Err(msg) =>
+    val snap = conn.loadMetadata() rescue Err(msg) =>
       conn.close()
       return Err(msg)
-    var colMap: Map[String, List[Column]] = Map()
-    for tbl in tables do
-      val cols = conn.tableColumns(tbl) rescue Err(_) => []
-      colMap = colMap ++ Map(tbl ~ cols)
 
-    // Collect row counts (best-effort; individual failures are silently skipped).
-    // Not on warehouses: COUNT(*) scans every table and bills warehouse time.
-    var statsMap: Map[String, TableStats] = Map()
-    val countTables = if isWarehouseKind(ds.kind) then [] else tables
-    for tbl in countTables do
-      val qtbl = conn.quoteIdentifier(tbl)
-      match conn.query("SELECT COUNT(*) FROM " + qtbl, py.list())
-      case Err(_) => pass
-      case Ok(r) =>
-        var rowCount = 0
-        for pyRow in py.iter(r.rows) do
-          for cell in py.iter(pyRow) do
-            rowCount = cell.asInt
-        statsMap = statsMap ++ Map(tbl ~ new TableStats(rowCount))
-
+    var infos: List[TableInfo] = []
+    for t in snap.tables do
+      if t.rowCount < 0 && !t.isView && !isWarehouseKind(ds.kind) then
+        val n = countRows(conn, t.name)
+        infos = infos + new TableInfo(t.name, t.isView, n, n >= 0, t.comment)
+      else
+        infos = infos + t
     conn.close()
-    Ok(schemaCache.update(dsId, ds.name, tables, colMap, statsMap))
+
+    val full = new MetaSnapshot(infos, snap.columns)
+    if metaDsn != "" then
+      match py.try(MetadataStore.save(metaDsn, dsId, full))
+      case Err(e) => py.module("builtins").print("  Warning: could not store schema metadata for \{ds.name}: \{e.message}")
+      case Ok(_)  => pass
+    Ok(schemaCache.update(dsId, ds.name, full))
+
+  //[ Fill the schema cache from the metadata store, without connecting.
+    ! Returns true if stored metadata was found.
+  //]
+  def loadStoredSchema(dsId: String): Bool =
+    if metaDsn == "" then return false
+    val ds = activeDatasources.find(d => d.id == dsId) rescue None => return false
+    match py.try(MetadataStore.load(metaDsn, dsId))
+    case Ok(Some(snap)) =>
+      schemaCache.update(dsId, ds.name, snap)
+      true
+    case _ => false
 
   //[ Refresh schema for all datasources. Per-datasource errors are silently ignored. //]
   def refreshAllSchemas(): Unit =
@@ -262,9 +314,21 @@ class DbPool(initialDatasources: List[DataSource])
   def schemas(blacklist: List[String]): List[DsSchema] =
     schemaCache.getAll(activeDatasources, blacklist)
 
-  //[ Evict the schema cache entry for a deleted datasource. //]
+  //[ Forget a datasource's schema, cached and stored (deleted or edited source). //]
   def evictSchema(dsId: String): Unit =
     schemaCache.evict(dsId)
+    if metaDsn != "" then
+      val _ = py.try(MetadataStore.remove(metaDsn, dsId))
+
+  private def countRows(conn: DbAdapter, table: String): Int =
+    match conn.query("SELECT COUNT(*) FROM " + conn.quoteIdentifier(table), py.list())
+    case Err(_) => -1
+    case Ok(r)  =>
+      var n = -1
+      for pyRow in py.iter(r.rows) do
+        for cell in py.iter(pyRow) do
+          n = cell.asInt
+      n
 
   private def pool(ds: DataSource): ConnPool =
     poolLock.acquire()
@@ -319,6 +383,10 @@ section DB
       case Err(e) => Err("Cannot connect to ClickHouse: " + e.message)
       case Ok(a)  => Ok(a)
     case "databricks" =>
+      // Without a token the connector falls back to browser OAuth and opens
+      // a Databricks login page on the server's machine — never do that.
+      if ds.password == "" then
+        return Err("Databricks access token is not set for datasource '" + ds.id + "'")
       match py.try(new DatabricksAdapter(ds))
       case Err(e) => Err("Cannot connect to Databricks: " + e.message)
       case Ok(a)  => Ok(a)

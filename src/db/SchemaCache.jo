@@ -3,30 +3,30 @@
   ! Private in-memory store for per-datasource table and column metadata.
   ! Thread-safe. Owned exclusively by DbPool — not visible to callers.
   !
-  ! Writes go through DbPool.refreshSchema(dsId), which opens a live connection
-  ! and calls update(). Reads are served via DbPool.schema(dsId) and
+  ! Filled by DbPool.refreshSchema(dsId) (live load) and DbPool.loadStoredSchema
+  ! (from MetadataStore). Reads are served via DbPool.schema(dsId) and
   ! DbPool.schemas(blacklist).
 //]
 
 namespace admin.db
 
-import harpe.util.Clock
 import harpe.ffi.threading
 import admin.DataSource
 
 private class CachedEntry(
-  name:      String,
-  tables:    List[String],
-  columns:   Map[String, List[Column]],
-  stats:     Map[String, TableStats],
-  fetchedAt: Float)
+  name:    String,
+  tables:  List[String],
+  columns: Map[String, List[Column]],
+  info:    Map[String, TableInfo])
 
-private class SchemaCache(ttlSeconds: Int)
+private class SchemaCache
   private var cache: Map[String, CachedEntry] = Map()
   private val lock = threading.Lock()
 
-  def update(dsId: String, name: String, tables: List[String], columns: Map[String, List[Column]], stats: Map[String, TableStats]): Unit =
-    val entry = new CachedEntry(name, tables, columns, stats, Clock.now())
+  def update(dsId: String, name: String, snap: MetaSnapshot): Unit =
+    var info: Map[String, TableInfo] = Map()
+    for t in snap.tables do info = info ++ Map(t.name ~ t)
+    val entry = new CachedEntry(name, snap.tables.map(t => t.name), snap.columns, info)
     lock.acquire()
     cache = cache ++ Map(dsId ~ entry)
     lock.release()
@@ -34,7 +34,7 @@ private class SchemaCache(ttlSeconds: Int)
   //[ Return the cached schema for one datasource, or None if not yet cached. //]
   def get(dsId: String): Option[DsSchema] =
     lock.acquire()
-    val result = cache.getOpt(dsId).map(e => new DsSchema(dsId, e.name, e.tables, e.columns, e.stats))
+    val result = cache.getOpt(dsId).map(e => new DsSchema(dsId, e.name, e.tables, e.columns, e.info))
     lock.release()
     result
 
@@ -49,7 +49,7 @@ private class SchemaCache(ttlSeconds: Int)
       match cache.getOpt(ds.id)
       case None    => pass
       case Some(e) =>
-        result = result + new DsSchema(ds.id, e.name, e.tables, e.columns, e.stats)
+        result = result + new DsSchema(ds.id, e.name, e.tables, e.columns, e.info)
     lock.release()
     result
 
@@ -58,13 +58,4 @@ private class SchemaCache(ttlSeconds: Int)
     lock.acquire()
     cache = cache.remove(dsId)
     lock.release()
-
-  //[ Return true if the entry is absent or older than ttlSeconds. //]
-  def isStale(dsId: String): Bool =
-    lock.acquire()
-    val result = match cache.getOpt(dsId)
-      case None    => true
-      case Some(e) => Clock.now() - e.fetchedAt > ttlSeconds.toFloat
-    lock.release()
-    result
 end

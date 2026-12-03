@@ -9,8 +9,8 @@
   !
   ! Placeholder style: clickhouse-connect uses named {param:Type} style — incompatible
   ! with the ? placeholder convention. query() and exec() abort if called with a
-  ! non-empty params list. In practice this is only reached via tables() and
-  ! tableColumns() which build queries with inline literal values.
+  ! non-empty params list. loadMetadata() builds its queries with inline,
+  ! escaped literal values.
   !
   ! Transaction model: ClickHouse has no traditional transactions. Every statement
   ! is auto-committed. exec() returns 0 as affected row count (the HTTP interface
@@ -57,40 +57,36 @@ class ClickhouseAdapter(ds: DataSource)
     case Err(e) => Err(e.message)
     case Ok(_)  => Ok(0)
 
-  def tables(): Result[List[String], String] =
-    val sql = "SELECT name FROM system.tables WHERE database = '" +
-              database.replace("'", "\\'") + "' AND engine NOT LIKE 'System%'" +
-              " AND name NOT LIKE '\\_sa\\_%' ORDER BY name"
-    match py.try(client.query(sql))
-    case Err(e)   => Err(e.message)
-    case Ok(res)  =>
-      var result: List[String] = []
-      for row in py.iter(res.result_rows) do
-        result = result + row[0].asString
-      Ok(result)
-
-  //[ Uses system.columns for metadata. ClickHouse PKs are part of the
-    ! ORDER BY ENGINE clause, not constraints; is_in_primary_key reflects
-    ! columns declared in the table's primary key tuple.
-    ! Nullable columns have type wrapped as Nullable(T).
+  //[ Tables and views of the database from system.tables / system.columns.
+    ! Row counts are system.tables.total_rows (exact for MergeTree; NULL for
+    ! views and engines that don't track it). ClickHouse PKs are the ORDER BY
+    ! key; is_in_primary_key reflects that. Nullable types look like Nullable(T).
   //]
-  def tableColumns(name: String): Result[List[Column], String] =
-    val sql = "SELECT name, type, is_in_primary_key FROM system.columns" +
-              " WHERE database = '" + database.replace("'", "\\'") + "'" +
-              " AND table = '" + name.replace("'", "\\'") + "'" +
-              " ORDER BY position"
-    match py.try(client.query(sql))
-    case Err(e)  => Err(e.message)
-    case Ok(res) =>
-      var result: List[Column] = []
-      for row in py.iter(res.result_rows) do
-        val colType = row[1].asString
-        result = result + new Column(
-          name     = row[0].asString,
-          colType  = colType,
-          nullable = colType.startsWith("Nullable("),
-          pk       = row[2].asInt != 0)
-      Ok(result)
+  def loadMetadata(): Result[MetaSnapshot, String] =
+    val db = "'" + database.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    val tres = py.try(client.query(
+      "SELECT name, engine, total_rows, comment FROM system.tables" +
+      " WHERE database = " + db + " AND engine NOT LIKE 'System%'" +
+      " AND NOT is_temporary AND NOT startsWith(name, '_sa_') ORDER BY name")) rescue Err(e) => return Err(e.message)
+    var infos: List[TableInfo] = []
+    for row in py.iter(tres.result_rows) do
+      val isView = strOf(row[1]).endsWith("View")
+      val count  = if isView then -1 else rowCountOf(row[2])
+      infos = infos + new TableInfo(row[0].asString, isView, count, count >= 0, strOf(row[3]))
+
+    val cres = py.try(client.query(
+      "SELECT table, name, type, is_in_primary_key FROM system.columns" +
+      " WHERE database = " + db + " AND NOT startsWith(table, '_sa_')" +
+      " ORDER BY table, position")) rescue Err(e) => return Err(e.message)
+    var rows: List[String ~ Column] = []
+    for row in py.iter(cres.result_rows) do
+      val colType = row[2].asString
+      rows = rows + (row[0].asString ~ new Column(
+        name     = row[1].asString,
+        colType  = colType,
+        nullable = colType.startsWith("Nullable("),
+        pk       = row[3].asInt != 0))
+    Ok(new MetaSnapshot(infos, groupColumns(rows)))
 
   def ping(): Bool ~ String =
     match py.try(client.query("SELECT 1"))

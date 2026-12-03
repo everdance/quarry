@@ -228,11 +228,14 @@ How this keeps traditional databases unchanged:
 - `DbPool.refreshSchema` skips `SELECT COUNT(*)` for warehouse kinds (Databricks, Snowflake, BigQuery); those tables have no row count in the prompt. `isWarehouseKind` moved to `src/db/DbAdapter.jo`, shared with the heartbeat.
 - Other kinds still count; catalog estimates replace that in §2.
 
-### 2. Metadata store with bulk loading
-- Row counts from catalog estimates instead of `COUNT(*)`: Postgres/Redshift `pg_class.reltuples` / `svv_table_info`; MySQL `information_schema.tables.table_rows`; ClickHouse `system.tables.total_rows`; Snowflake `information_schema.tables.row_count`; BigQuery `__TABLES__.row_count`; Databricks none (or `DESCRIBE DETAIL` on demand). SQLite keeps `COUNT(*)` (local, cheap).
-- Adapter interface: replace `tables()` + per-table `tableColumns(name)` with `listNamespaces()` (catalogs/schemas) and `loadMetadata(namespace): List[TableMeta]` — one bulk `information_schema.columns` query per namespace. `TableMeta(ref, kind, comment, rowEstimate, columns)`.
-- Persist metadata in `admin.db` (`_sa_meta_tables`, `_sa_meta_columns`) with `fetched_at`; survives restarts.
-- Lazy: namespaces load when first browsed, searched or queried; a refresh per source / per schema; a background refresh only for non-warehouse kinds.
+### 2. Metadata store with bulk loading ✓ (single namespace)
+- `DbAdapter.loadMetadata(): MetaSnapshot` replaces `tables()` + per-table `tableColumns(name)` in every adapter: one query for tables/views, one for all columns (SQLite uses `pragma_table_info`). `TableInfo(name, isView, rowCount, exact, comment)`.
+- Views are included everywhere (Postgres, MySQL, Redshift, Snowflake and BigQuery used to filter on `BASE TABLE`) and shown as `[view]` in the prompt.
+- Row counts from catalog estimates: Postgres `pg_class.reltuples`; Redshift `svv_table_info.tbl_rows`; MySQL `table_rows`; ClickHouse `system.tables.total_rows`; Snowflake `row_count`; BigQuery `__TABLES__`; Databricks none. SQLite counts exactly. A table with no estimate is counted exactly on non-warehouse kinds. Estimates show as `~N rows` in the prompt; table comments are included.
+- Persisted in `admin.db` (`_sa_meta_sources`, `_sa_meta_tables`, `_sa_meta_columns`, `src/db/MetadataStore.jo`). Startup loads stored metadata first; warehouses with stored metadata are not re-scanned (the admin **Test** button reloads them); other kinds are re-scanned live and keep the stored copy if that fails. Saving or deleting a source drops its stored metadata.
+- Tests: `tests/integration/MetadataStoreTest.jo`, SQLite metadata details in `DbAdapterTest.jo`, `tests/unit/SchemaMetaTest.jo`. Postgres/MySQL view tests run with M4.3's live env vars.
+- Moved to §4 (they need scopes to exist): `listNamespaces()`, per-namespace lazy loading and per-schema refresh.
+- Fixed on the way: SQLite listed `sqlite_sequence` and its `_sa_%` filter treated `_` as a wildcard.
 
 ### 3. Qualified names end to end
 - `TableRef` in the server, the sandbox allowlist and `SqlGuard`; sqlglot `Table.catalog` / `.db` / `.name` with the kind's dialect; resolution rules above.
@@ -242,6 +245,7 @@ How this keeps traditional databases unchanged:
 ### 4. Scope instead of a schema field
 - Data source form: replace the database/schema fields with a **Scope** list of include patterns (`samples.*`, `workspace.default`, `public`). Empty = everything visible, minus system namespaces (`information_schema`, `pg_catalog`, `system`, `INFORMATION_SCHEMA`, …).
 - Per-kind migration of existing rows (table above).
+- Adapter `listNamespaces()` and `loadMetadata(namespace)`; metadata stored per namespace, loaded lazily when a namespace is first browsed, searched or queried; refresh per source or per schema (moved from §2).
 - Per-user blocking stays per source for now; per-namespace blocking is a later option. Warehouse grants (Unity Catalog, Snowflake roles) remain the real access control.
 
 ### 5. Discovery tools for the agent
@@ -361,7 +365,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
 | M4.3 | Live testing: MySQL, Redshift, ClickHouse, Snowflake, Databricks | High | Medium | pending |
 | M5.1 | Stop row counts on warehouses | High | Low | ✓ |
-| M5.2 | Metadata store with bulk loading | High | High | pending |
+| M5.2 | Metadata store with bulk loading | High | High | ✓ |
 | M5.3 | Qualified names end to end | High | High | pending |
 | M5.4 | Scope instead of a schema field | High | Medium | pending |
 | M5.5 | Discovery tools for the agent | High | Medium | pending |

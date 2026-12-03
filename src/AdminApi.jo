@@ -190,8 +190,14 @@ class AdminApi(dsn: String, db: DbPool)
     val hostRaw  = body.get("host", "").asString
     val port     = body.get("port", 0).asInt
     val username = body.get("username", "").asString
-    val password = body.get("password", "").asString
-    val dbName   = body.get("database_name", "").asString
+    // The edit form never prefills secrets: blank means "keep the stored one".
+    val rawPass  = body.get("password", "").asString
+    val password =
+      if rawPass != "" then rawPass
+      else match db.listDatasources().find(d => d.id == id)
+        case Some(old) => old.password
+        case None      => ""
+    val dbName  = body.get("database_name", "").asString
     val schName  = body.get("schema_name", "").asString
     val poolSize = body.get("pool_size", 0).asInt
     val qTimeout = body.get("query_timeout", 0).asInt
@@ -233,6 +239,8 @@ class AdminApi(dsn: String, db: DbPool)
     DatasourceRepo.save(dsn, ds)
     val newList = DatasourceRepo.loadAll(dsn, appHome)
     db.setDatasources(newList)
+    // Settings may point elsewhere now: drop the old metadata before reloading.
+    db.evictSchema(id)
     val _ = db.refreshSchema(id)
     Response.json(py.dict("ok" ~ true, "id" ~ id))
 

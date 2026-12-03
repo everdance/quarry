@@ -1,0 +1,131 @@
+//[ MetadataStore.jo
+  !
+  ! Persists each datasource's schema metadata (tables, views, columns, row
+  ! counts, comments) in the admin DB, so a restart serves the last known
+  ! schema without re-scanning the source. Warehouses in particular are only
+  ! re-scanned when an admin saves or tests the source.
+  !
+  !   _sa_meta_sources  one row per loaded datasource (fetched_at, epoch secs);
+  !                     its presence distinguishes "loaded, no tables" from
+  !                     "never loaded"
+  !   _sa_meta_tables   one row per table/view
+  !   _sa_meta_columns  one row per column, in ordinal order
+  !
+  ! Each call opens and closes its own SQLite connection (same pattern as
+  ! AuditLog) so it is safe from any thread.
+//]
+
+namespace admin.db
+
+import harpe.util.Clock
+
+section MetadataStore
+
+  //[ Create the metadata tables (called from Bootstrap). //]
+  def createTables(db: SqliteConn): Unit =
+    val _ = db.execute("""
+      CREATE TABLE IF NOT EXISTS _sa_meta_sources (
+        ds_id      TEXT PRIMARY KEY,
+        fetched_at REAL NOT NULL
+      )
+    """, py.list())
+    val _ = db.execute("""
+      CREATE TABLE IF NOT EXISTS _sa_meta_tables (
+        ds_id     TEXT NOT NULL,
+        name      TEXT NOT NULL,
+        is_view   INTEGER NOT NULL,
+        row_count INTEGER NOT NULL,
+        row_exact INTEGER NOT NULL,
+        comment   TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (ds_id, name)
+      )
+    """, py.list())
+    val _ = db.execute("""
+      CREATE TABLE IF NOT EXISTS _sa_meta_columns (
+        ds_id      TEXT NOT NULL,
+        table_name TEXT NOT NULL,
+        ordinal    INTEGER NOT NULL,
+        name       TEXT NOT NULL,
+        col_type   TEXT NOT NULL,
+        nullable   INTEGER NOT NULL,
+        pk         INTEGER NOT NULL,
+        PRIMARY KEY (ds_id, table_name, ordinal)
+      )
+    """, py.list())
+
+  //[ Replace the stored metadata of one datasource, in one transaction. //]
+  def save(dsn: String, dsId: String, snap: MetaSnapshot): Unit =
+    val conn = DB.openSqlite(dsn)
+    val dyn  = py.dynamic(conn)
+    deleteRows(conn, dsId)
+
+    val tableRows = py.list()
+    for t in snap.tables do
+      tableRows.append(py.tuple(dsId, t.name, if t.isView then 1 else 0, t.rowCount,
+                                if t.exact then 1 else 0, t.comment))
+    dyn.executemany("""
+      INSERT INTO _sa_meta_tables (ds_id, name, is_view, row_count, row_exact, comment)
+      VALUES (?, ?, ?, ?, ?, ?)
+    """, tableRows)
+
+    val colRows = py.list()
+    for tbl ~ cols in snap.columns do
+      var i = 0
+      for c in cols do
+        colRows.append(py.tuple(dsId, tbl, i, c.name, c.colType,
+                                if c.nullable then 1 else 0, if c.pk then 1 else 0))
+        i = i + 1
+    dyn.executemany("""
+      INSERT INTO _sa_meta_columns (ds_id, table_name, ordinal, name, col_type, nullable, pk)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, colRows)
+
+    val _ = conn.execute("INSERT INTO _sa_meta_sources (ds_id, fetched_at) VALUES (?, ?)",
+                         py.list(dsId, Clock.now()))
+    conn.commit()
+    conn.close()
+
+  //[ The stored metadata of one datasource, or None if it was never loaded. //]
+  def load(dsn: String, dsId: String): Option[MetaSnapshot] =
+    val conn = DB.openSqlite(dsn)
+    val src  = conn.execute("SELECT 1 FROM _sa_meta_sources WHERE ds_id = ?", py.list(dsId)).fetchall()
+    if py.module("builtins").len(src).asInt == 0 then
+      conn.close()
+      return None
+
+    var infos: List[TableInfo] = []
+    val tcur = conn.execute("""
+      SELECT name, is_view, row_count, row_exact, comment
+      FROM _sa_meta_tables WHERE ds_id = ? ORDER BY name
+    """, py.list(dsId))
+    for row in py.iter(tcur.fetchall()) do
+      infos = infos + new TableInfo(row[0].asString, row[1].asInt != 0, row[2].asInt,
+                                    row[3].asInt != 0, row[4].asString)
+
+    var rows: List[String ~ Column] = []
+    val ccur = conn.execute("""
+      SELECT table_name, name, col_type, nullable, pk
+      FROM _sa_meta_columns WHERE ds_id = ? ORDER BY table_name, ordinal
+    """, py.list(dsId))
+    for row in py.iter(ccur.fetchall()) do
+      rows = rows + (row[0].asString ~ new Column(
+        name     = row[1].asString,
+        colType  = row[2].asString,
+        nullable = row[3].asInt != 0,
+        pk       = row[4].asInt != 0))
+    conn.close()
+    Some(new MetaSnapshot(infos, groupColumns(rows)))
+
+  //[ Forget a datasource's stored metadata (deleted or edited source). //]
+  def remove(dsn: String, dsId: String): Unit =
+    val conn = DB.openSqlite(dsn)
+    deleteRows(conn, dsId)
+    conn.commit()
+    conn.close()
+
+  private def deleteRows(conn: SqliteConn, dsId: String): Unit =
+    val _ = conn.execute("DELETE FROM _sa_meta_columns WHERE ds_id = ?", py.list(dsId))
+    val _ = conn.execute("DELETE FROM _sa_meta_tables  WHERE ds_id = ?", py.list(dsId))
+    val _ = conn.execute("DELETE FROM _sa_meta_sources WHERE ds_id = ?", py.list(dsId))
+
+end

@@ -13,6 +13,7 @@
 namespace admin
 
 import admin.db.SqliteConn
+import admin.db.MetadataStore
 
 section Bootstrap
 
@@ -88,6 +89,7 @@ section Bootstrap
         created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
       )
     """, py.list())
+    MetadataStore.createTables(db)
     db.commit()
 
   private def seedAdmin(db: SqliteConn, username: String, password: String): Unit =

@@ -1,0 +1,147 @@
+//[ MetadataStoreTest.jo
+  !
+  ! Integration tests for schema metadata persistence:
+  !   - MetadataStore save / load / remove round-trips
+  !   - DbPool.refreshSchema persists, and a new DbPool (a restart) serves
+  !     the stored schema without connecting to the source
+  !   - evictSchema forgets both cached and stored metadata
+  !
+  ! Uses real (temporary) SQLite files; each test cleans up after itself.
+//]
+
+namespace tests.integration.MetadataStoreTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.*
+import admin.db.*
+
+def metadataStoreSuite(): Unit receives thisSuite =
+  suite: "MetadataStore", () =>
+
+    test: "load is None for a source never loaded", () =>
+      val dsn = freshAdminDb()
+      check("none", MetadataStore.load(dsn, "nope") is None)
+      cleanup(dsn)
+
+    test: "save and load round-trip tables, columns and counts", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "pg", sampleSnapshot())
+      val snap = MetadataStore.load(dsn, "pg") rescue None => abort("not stored")
+      checkEquals("tables", snap.tables.map(t => t.name), ["orders", "recent_orders"])
+      val o = snap.tables[0]
+      checkEquals("orders count", o.rowCount, 1200)
+      check("orders estimate", !o.exact)
+      checkEquals("orders comment", o.comment, "Customer orders")
+      check("view flag", snap.tables[1].isView)
+      val cols = snap.columns.getOpt("orders").getOrElse([])
+      checkEquals("column order", cols.map(c => c.name), ["id", "total"])
+      check("id pk", cols[0].pk)
+      check("total nullable", cols[1].nullable)
+      cleanup(dsn)
+
+    test: "a source with no tables loads as empty, not None", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "empty", new MetaSnapshot([], Map()))
+      val snap = MetadataStore.load(dsn, "empty") rescue None => abort("not stored")
+      checkEquals("no tables", snap.tables.size, 0)
+      cleanup(dsn)
+
+    test: "save replaces the previous snapshot", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "pg", sampleSnapshot())
+      MetadataStore.save(dsn, "pg", new MetaSnapshot(
+        [new TableInfo("only", false, 1, true, "")],
+        Map("only" ~ [new Column("x", "int", true, false)])))
+      val snap = MetadataStore.load(dsn, "pg") rescue None => abort("not stored")
+      checkEquals("replaced", snap.tables.map(t => t.name), ["only"])
+      cleanup(dsn)
+
+    test: "remove forgets one source only", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "a", sampleSnapshot())
+      MetadataStore.save(dsn, "b", sampleSnapshot())
+      MetadataStore.remove(dsn, "a")
+      check("a gone",  MetadataStore.load(dsn, "a") is None)
+      check("b kept",  MetadataStore.load(dsn, "b") is Some(_))
+      cleanup(dsn)
+
+  suite: "DbPool schema persistence", () =>
+
+    test: "refreshSchema stores metadata a restarted pool can serve offline", () =>
+      val dsn = freshAdminDb()
+      val dataPath = tempSqliteWith("CREATE TABLE fruits (id INTEGER PRIMARY KEY, name TEXT)")
+      val ds = sqliteDs("fruit", dataPath)
+
+      val pool1 = new DbPool([ds], dsn)
+      val _ = pool1.refreshSchema("fruit") rescue Err(msg) => abort(msg)
+
+      // Simulate a restart with the source unreachable.
+      removeFile(dataPath)
+      val pool2 = new DbPool([ds], dsn)
+      check("loaded from store", pool2.loadStoredSchema("fruit"))
+      val s = pool2.schema("fruit") rescue None => abort("not cached")
+      checkEquals("tables", s.tables, ["fruits"])
+      checkEquals("columns", s.columns.getOpt("fruits").getOrElse([]).size, 2)
+      cleanup(dsn)
+
+    test: "evictSchema forgets cached and stored metadata", () =>
+      val dsn = freshAdminDb()
+      val dataPath = tempSqliteWith("CREATE TABLE t (id INTEGER)")
+      val pool = new DbPool([sqliteDs("s", dataPath)], dsn)
+      val _ = pool.refreshSchema("s") rescue Err(msg) => abort(msg)
+      pool.evictSchema("s")
+      check("cache cleared", pool.schema("s") is None)
+      check("store cleared", MetadataStore.load(dsn, "s") is None)
+      removeFile(dataPath)
+      cleanup(dsn)
+
+    test: "an empty metaDsn keeps metadata in memory only", () =>
+      val dataPath = tempSqliteWith("CREATE TABLE t (id INTEGER)")
+      val pool = new DbPool([sqliteDs("s", dataPath)], "")
+      val _ = pool.refreshSchema("s") rescue Err(msg) => abort(msg)
+      check("cached", pool.schema("s") is Some(_))
+      check("nothing stored", !pool.loadStoredSchema("s"))
+      removeFile(dataPath)
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+private def sampleSnapshot(): MetaSnapshot =
+  new MetaSnapshot(
+    [ new TableInfo("orders", false, 1200, false, "Customer orders"),
+      new TableInfo("recent_orders", true, -1, false, "") ],
+    Map(
+      "orders"        ~ [ new Column("id", "integer", false, true),
+                          new Column("total", "numeric", true, false) ],
+      "recent_orders" ~ [ new Column("id", "integer", true, false) ]))
+
+private def freshAdminDb(): String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
+  val dsn = "sqlite:///" + ret[1].asString
+  val db  = DB.openSqlite(dsn)
+  Bootstrap.ensureAdmin(db, "admin", "pass")
+  db.close()
+  dsn
+
+private def tempSqliteWith(ddl: String): String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
+  val path = ret[1].asString
+  val conn = py.module("sqlite3").connect(path)
+  conn.execute(ddl)
+  conn.commit()
+  conn.close()
+  path
+
+private def sqliteDs(id: String, path: String): DataSource =
+  new DataSource(id = id, name = id, kind = "sqlite", dsn = "sqlite:///" + path,
+    host = "", port = 0, user = "", password = "", database = "",
+    schema = "", warehouse = "", httpPath = "", poolSize = 0, queryTimeout = 0)
+
+private def removeFile(path: String): Unit =
+  val _ = py.try(py.module("os").remove(path))
+
+private def cleanup(dsn: String): Unit =
+  removeFile(dsn.split("///")[1])

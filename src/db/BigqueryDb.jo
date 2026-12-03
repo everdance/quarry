@@ -13,8 +13,8 @@
   ! type annotations — incompatible with the ? placeholder convention.
   ! query() and exec() abort if called with a non-empty params list.
   ! In practice this is never reached: user-datasource adapters are only
-  ! called through tables() and tableColumns() from the server, both of
-  ! which use the BigQuery client API directly and require no parameters.
+  ! called through loadMetadata() from the server, which inlines its few
+  ! values and needs no parameters.
   !
   ! Transaction model: BigQuery has no transactions. Every DML statement is
   ! an auto-committed background job. exec() returns num_dml_affected_rows.
@@ -72,36 +72,41 @@ class BigqueryAdapter(ds: DataSource)
       case Ok(n)  => Ok(n)
       case Err(_) => Ok(0)
 
-  def tables(): Result[List[String], String] =
-    val sql = "SELECT table_name FROM `" + project + "." + dataset +
-              ".INFORMATION_SCHEMA.TABLES` WHERE table_type = 'BASE TABLE' ORDER BY table_name"
-    match py.try(client.query(sql).result())
-    case Err(e)    => Err(e.message)
-    case Ok(iter)  =>
-      var result: List[String] = []
-      for row in py.iter(iter) do
-        val name = row[0].asString
-        if !name.startsWith("_sa_") then
-          result = result + name
-      Ok(result)
-
-  //[ Uses client.get_table() for column metadata. BigQuery does not enforce
-    ! primary keys on most tables, so pk is always false.
-    ! REPEATED fields are surfaced with nullable=true (they are array-typed).
+  //[ Tables and views of the dataset from INFORMATION_SCHEMA (two small
+    ! metadata queries). Row counts come from the free __TABLES__ meta-table;
+    ! -1 for views or when it can't be read. BigQuery has no enforced primary
+    ! keys, so pk is always false.
   //]
-  def tableColumns(name: String): Result[List[Column], String] =
-    val tableRef = project + "." + dataset + "." + name
-    match py.try(client.get_table(tableRef))
-    case Err(e)  => Err(e.message)
-    case Ok(tbl) =>
-      var result: List[Column] = []
-      for field in py.iter(tbl.schema) do
-        result = result + new Column(
-          name     = field.name.asString,
-          colType  = field.field_type.asString,
-          nullable = field.mode.asString != "REQUIRED",
-          pk       = false)
-      Ok(result)
+  def loadMetadata(): Result[MetaSnapshot, String] =
+    val prefix = "`" + project + "." + dataset + "."
+    var counts: Map[String, Int] = Map()
+    match py.try(client.query("SELECT table_id, row_count FROM " + prefix + "__TABLES__`").result())
+    case Err(_)   => pass
+    case Ok(iter) =>
+      for row in py.iter(iter) do
+        counts = counts ++ Map(row[0].asString ~ rowCountOf(row[1]))
+
+    val titer = py.try(client.query(
+      "SELECT table_name, table_type FROM " + prefix + "INFORMATION_SCHEMA.TABLES`" +
+      " WHERE LEFT(table_name, 4) != '_sa_' ORDER BY table_name").result()) rescue Err(e) => return Err(e.message)
+    var infos: List[TableInfo] = []
+    for row in py.iter(titer) do
+      val name   = row[0].asString
+      val isView = strOf(row[1]).endsWith("VIEW")
+      val count  = if isView then -1 else counts.getOpt(name).getOrElse(-1)
+      infos = infos + new TableInfo(name, isView, count, count >= 0, "")
+
+    val citer = py.try(client.query(
+      "SELECT table_name, column_name, data_type, is_nullable FROM " + prefix + "INFORMATION_SCHEMA.COLUMNS`" +
+      " WHERE LEFT(table_name, 4) != '_sa_' ORDER BY table_name, ordinal_position").result()) rescue Err(e) => return Err(e.message)
+    var rows: List[String ~ Column] = []
+    for row in py.iter(citer) do
+      rows = rows + (row[0].asString ~ new Column(
+        name     = row[1].asString,
+        colType  = row[2].asString,
+        nullable = row[3].asString == "YES",
+        pk       = false))
+    Ok(new MetaSnapshot(infos, groupColumns(rows)))
 
   def ping(): Bool ~ String =
     match py.try(client.query("SELECT 1", job_config=jobCfg).result())
