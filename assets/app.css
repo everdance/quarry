@@ -838,6 +838,20 @@ body.collapsed .opener { display: grid; }
   background: none; color: var(--muted); cursor: pointer; transition: all .15s;
 }
 .admin-edit-btn svg { width: 13px; height: 13px; }
+.admin-test-btn {
+  height: 26px; padding: 0 9px; font: inherit; font-size: 12px; color: var(--muted);
+  background: none; border: 1px solid var(--line); border-radius: var(--radius);
+  cursor: pointer; white-space: nowrap; transition: all .15s;
+}
+.admin-test-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.admin-test-btn:disabled { opacity: .6; cursor: default; }
+.admin-test-btn.ok  { color: var(--success); border-color: var(--success); }
+.admin-test-btn.bad { color: var(--error); border-color: var(--error); }
+.admin-ds-test-err {
+  margin: -2px 4px 8px; padding: 6px 8px; font-size: 12px; line-height: 1.4;
+  color: var(--error); background: rgba(192,57,43,.06); border-radius: var(--radius);
+  word-break: break-word;
+}
 .admin-edit-btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(76,99,182,.06); }
 .admin-ds-edit-form {
   padding: 10px; margin: 6px 0; border: 1px solid var(--line);

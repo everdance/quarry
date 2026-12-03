@@ -20,6 +20,7 @@ import jtest.Runner
 import jtest.suite
 import jtest.thisSuite
 import tests.integration.AuthTest
+import tests.integration.DatasourceRepoTest
 import tests.integration.DbAdapterTest
 import tests.integration.SavedQueriesTest
 import tests.integration.UploadHandlerTest
@@ -31,6 +32,7 @@ def main(): Unit receives stdout, args =
 private def suites(): Unit receives thisSuite =
   suite: "integration", () =>
     AuthTest.authSuite()
+    DatasourceRepoTest.datasourceRepoSuite()
     DbAdapterTest.dbAdapterSuite()
     SavedQueriesTest.savedQueriesSuite()
     UploadHandlerTest.uploadHandlerSuite()

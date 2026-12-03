@@ -770,6 +770,22 @@
     }).then(function (r) { return r.json(); });
   }
 
+  // Check one datasource on demand. Resolves to { ok, error }; refreshes the
+  // cached status and table list so the chips and sidebar update right away.
+  function testAdminDatasource(id) {
+    return apiFetch('/admin/datasources/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ id: id })
+    }).then(function (r) { return r.json(); })
+      .then(function (data) {
+        checkDsStatus();
+        if (data.ok) loadTableList();
+        return data;
+      });
+  }
+
   // ── Display helpers ───────────────────────────────────────────────────────────
 
   var DS_DISPLAY_NAMES = { '__uploads__': 'Uploads' };
@@ -872,6 +888,7 @@
     loadAdminDatasources: loadAdminDatasources,
     saveAdminDatasource: saveAdminDatasource,
     deleteAdminDatasource: deleteAdminDatasource,
+    testAdminDatasource: testAdminDatasource,
     clearDataPane: clearDataPane,
     navigateResult: navigateResult,
     selectMessage: selectMessage,

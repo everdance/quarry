@@ -108,6 +108,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/admin/datasources")                  => withAdmin(u => admin.listDatasources())
     case Request.Post("/admin/datasources")                 => withAdmin(u => admin.saveDatasource())
     case Request.Post("/admin/datasources/delete")          => withAdmin(u => admin.deleteDatasource())
+    case Request.Post("/admin/datasources/test")            => withAdmin(u => dsHandlers.handleTestConnection())
 
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                           => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))

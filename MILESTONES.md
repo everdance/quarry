@@ -152,6 +152,109 @@ Add and remove datasources at runtime via the admin API without restarting the s
 ### 2. Admin DB as PostgreSQL (optional)
 Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres instead of SQLite. Low priority — SQLite is fine for individual use; this matters only if someone deploys for a small team.
 
+### 3. Live Testing of Other Data Sources
+PostgreSQL, SQLite and BigQuery are already covered. The remaining five kinds have adapters and integration tests, but the tests skip unless their env vars are set, so none of them has been run end-to-end against a real instance.
+
+| Kind | Integration test env vars | Live setup needed | Status |
+|---|---|---|---|
+| Databricks | `_DA_TEST_DB_HOST`, `_HTTP_PATH`, `_TOKEN`, `_SCHEMA` | SQL warehouse + personal access token | pending |
+| Snowflake | `_DA_TEST_SF_ACCOUNT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA`, `_WAREHOUSE` | Trial account + warehouse | pending |
+| Redshift | `_DA_TEST_RS_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA` | Serverless workgroup or cluster, network access | pending |
+| ClickHouse | `_DA_TEST_CH_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse Cloud trial or local container | pending |
+| MySQL | `_DA_TEST_MY_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | Local container | pending |
+
+For each kind:
+- Run `jo exec test-integration` with its env vars set; the suite must report passes, not "skipped".
+- Add, edit and delete it in the Data Sources panel; tables appear without a restart.
+- Schema loads: table list, column types, row counts (quoting via `quoteIdentifier`).
+- A plain-English question returns correct rows and a chart.
+- A multi-step question joins this source with an uploaded CSV.
+- A write (UPDATE/INSERT) is allowed for editors and blocked for viewers.
+- `query_timeout` stops a long query.
+- Large result: display cap, CSV download, sample rows sent to the LLM.
+- Blocking the source for a user hides it from that user.
+
+Record findings (driver quirks, required permissions) for the M5.4 "Data sources" doc page.
+
+Findings so far:
+- ✓ **Saving Databricks/Snowflake crashed** (`TypeError: Object of type jo_Map1 is not JSON serializable`): `DatasourceRepo.buildExtra` passed a Jo `Map` to `json.dumps`. Fixed (Python dict); regression test `tests/integration/DatasourceRepoTest.jo`.
+- ✓ **Heartbeat kept cloud warehouses awake.** It opened a new connection and ran `SELECT 1` every 10 s on every source (pool_size defaults to 0), so Databricks/Snowflake warehouses never auto-suspended and Databricks saw ~8,600 new sessions/day. Fixed: warehouse kinds (Databricks, Snowflake, BigQuery) are checked once when added or edited, then only by real queries or the new **Test** button in the Data Sources panel; other kinds back off after failures (10 s → 5 min). Tests: `tests/unit/DsHeartbeatTest.jo`.
+- Databricks `BAD_REQUEST: Cannot create the resource, please try again later` on connect: auth succeeded; the SQL warehouse could not start a session (stopped warehouse, workspace capacity/quota, or session throttling). Re-test after the heartbeat fix.
+- Databricks: `query_timeout` is not applied by the adapter (set statement timeout on the warehouse instead); `catalog.schema` only filters on the schema part in `tables()` / `tableColumns()`.
+
+---
+
+## Milestone 5 — Packaging, Release & Documentation
+
+**Goal:** a new user runs Quarry with one command, from a published, versioned image with docs to match. Depends on M4.3 (live data source testing) for the first tagged release.
+
+### Constraints that shape packaging
+
+| Constraint | Where | Consequence |
+|---|---|---|
+| LLM-written Jo code is compiled at runtime | `RunCodeTool` in `src/Server.jo` | Runtime needs Python 3.12+, JDK 17 and Jo 0.14 (~185 MB). No pip package or single binary → Docker is the primary distribution. |
+| State lives under the code folder | `data/admin.db`, `data/<session>/`, `logs/` | Containers need one mountable data directory, separate from code. |
+| Server binds `127.0.0.1` by default | `config.yml` `server.host` | Unreachable from outside a container without an env override. |
+| First run has no data sources | `src/Bootstrap.jo` seeds only the admin user | New users land in an empty app. |
+| JS vendor files fetched at setup; Vue unpinned (`vue@3`) | `Makefile` `vendor` target | Builds can drift silently; releases must bundle pinned copies. |
+| All 7 DB drivers always installed | `requirements.txt` | Large image; a slim variant is possible later. |
+
+### 1. Docker Image
+Exit gate: a fresh machine with only Docker runs Quarry, survives a container restart with users and data sources intact, and answers a question against the demo database. Re-run the M4.3 checklist from the image for at least one cloud source (network access, credential files).
+
+- **Code changes**
+  - `QUARRY_DATA_DIR` env: `admin.db`, session folders, uploads and logs all live under it (default `./data`, image `/data`).
+  - `QUARRY_HOST` / `QUARRY_PORT` env override `config.yml` (image default `0.0.0.0:8765`).
+  - `QUARRY_MODEL`, `QUARRY_PROVIDER`, `QUARRY_API_KEY` env, so no config file mount is needed.
+  - `GET /healthz` for container health checks.
+  - Optional: register `data/local.db` as a "Demo" data source on first run (`QUARRY_DEMO=1`).
+- **`Dockerfile`**: Python 3.12 + JDK 17 runtime, pinned Jo 0.14.x; `pip install -r requirements.txt`; pre-build agent, sandbox runtime and guest at image build; bundle pinned Vue / Chart.js / markdown-it; non-root user, `VOLUME /data`, `HEALTHCHECK` on `/healthz`.
+- **`docker-compose.yml`**: `.env` for secrets, named volume for `/data`, port 8765, commented example mounting a BigQuery service-account JSON.
+
+### 2. Release & Versioning
+- On tag `v*`: GitHub Actions builds amd64 + arm64 and pushes `ghcr.io/everdance/quarry:<version>` and `:latest`. Verify the Jo installer works on linux/arm64 before enabling arm64.
+- GitHub Release with notes from `CHANGELOG.md`.
+- `VERSION` file, shown in the startup banner and sidebar footer.
+
+### 3. Native Install (contributors)
+- `make doctor`: checks Python 3.12+, Java 17, Jo 0.14.x and sqlite3, and prints the fix for each miss.
+- Pin Vue, Chart.js and markdown-it versions in the `Makefile`; treat all three vendor files the same in `.gitignore` (today only Vue is committed).
+- Later: a slim image without the BigQuery, Snowflake and Databricks drivers.
+
+### 4. Documentation
+Markdown under `docs/` (GitHub renders it); a docs site only if needed later.
+
+| Page | Covers |
+|---|---|
+| Getting started | One Docker command; native install |
+| Configuration | Moved out of the README |
+| Data sources | Per kind: connection fields, required permissions, BigQuery credentials in Docker |
+| Users & access | Roles, per-user data source blocking |
+| Security & privacy | Sandbox model, SQL validation, which query results are sent to the LLM provider |
+| Architecture | Diagram: browser → server → LLM / sandbox → databases |
+| Troubleshooting / FAQ | Common setup failures |
+| Contributing | Build, tests, project layout |
+
+Visual assets (`docs/assets/`):
+- Screenshots: login, chat with a result, chart tab, Data Sources panel, Users panel.
+- ~20 s GIF: question → SQL → chart, for the top of the README.
+- Quarry wordmark and favicon (`index.html` has none today).
+- `make screenshots`: Playwright script against the seeded demo data, so images are regenerated when the UI changes.
+
+README rewrite: hero GIF, Docker quick start in under 5 lines, features with screenshots, links into `docs/`.
+
+### 5. Cleanup Found While Planning
+- **CI silently skips Postgres/MySQL/BigQuery tests.** `.github/workflows/ci.yml` starts Postgres and MySQL service containers but sets `_DA_TEST_PG_DSN` / `_DA_TEST_MY_DSN` / `_DA_TEST_BQ_DSN`; the tests read `_DA_TEST_PG_HOST`, `_DA_TEST_MY_HOST`, `_DA_TEST_BQ_PROJECT` etc., so they all report "skipped".
+- `.env.example` still lists per-database credentials nothing reads, and leads with `ANTHROPIC_API_KEY` while `config.yml` uses OpenAI.
+- `src/Config.jo:59` tells users to copy `config.yml.example`, which doesn't exist.
+- This file: section bodies for query timeout (4b), starter questions and Copy as Markdown don't match the ✓ in the summary table; Milestone 3 numbering jumps from 4 to 7.
+
+### Open Questions
+- Main audience: individuals on a laptop, or small teams on a shared server? Teams would need HTTPS, reverse-proxy and backup docs.
+- Docker-only for end users, native install for contributors only?
+- Publish images to GHCR under `everdance/quarry`?
+- Register the demo data source on first run by default?
+
 ---
 
 ## Summary
@@ -180,6 +283,12 @@ Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres i
 | M3.6 | Drag & drop + Excel upload | Medium | Low | ✓ |
 | M4.1 | Dynamic datasource add/remove | Medium | Medium | ✓ |
 | M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
+| M4.3 | Live testing: MySQL, Redshift, ClickHouse, Snowflake, Databricks | High | Medium | pending |
+| M5.1 | Docker image | High | Medium | pending |
+| M5.2 | Release & versioning | Medium | Low | pending |
+| M5.3 | Native install (contributors) | Low | Low | pending |
+| M5.4 | Documentation & visual assets | High | Medium | pending |
+| M5.5 | Cleanup found while planning | Medium | Low | pending |
 
 ---
 

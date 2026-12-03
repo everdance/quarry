@@ -116,9 +116,11 @@ section DatasourceRepo
       queryTimeout = row[11].asInt)
 
   private def buildExtra(ds: DataSource): String =
-    var extra: Map[String, String] = Map()
-    if ds.warehouse != "" then extra = extra.add("warehouse", ds.warehouse)
-    if ds.httpPath  != "" then extra = extra.add("http_path",  ds.httpPath)
-    if extra.size == 0 then ""
-    else json.dumps(extra)
+    // Build a Python dict, not a Jo Map: json.dumps can't serialize Jo maps.
+    val hasWh = ds.warehouse != ""
+    val hasHp = ds.httpPath  != ""
+    if !hasWh && !hasHp then ""
+    else if hasWh && hasHp then json.dumps(py.dict("warehouse" ~ ds.warehouse, "http_path" ~ ds.httpPath))
+    else if hasWh then json.dumps(py.dict("warehouse" ~ ds.warehouse))
+    else json.dumps(py.dict("http_path" ~ ds.httpPath))
 end

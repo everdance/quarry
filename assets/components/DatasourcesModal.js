@@ -143,6 +143,21 @@ window.AppComponents.DatasourcesModal = {
         .catch(function () {});
     }
 
+    // ── Test connection ──────────────────────────────────────────────────────
+    // Per-row result: { busy: bool, ok: bool|null, error: string }
+    var testResults = reactive({});
+
+    function testDs(id) {
+      testResults[id] = { busy: true, ok: null, error: '' };
+      AppStore.testAdminDatasource(id)
+        .then(function (data) {
+          testResults[id] = { busy: false, ok: !!data.ok, error: data.ok ? '' : (data.error || 'Connection failed') };
+        })
+        .catch(function () {
+          testResults[id] = { busy: false, ok: false, error: 'Request failed.' };
+        });
+    }
+
     // Field visibility helpers — take a kind string directly (works for both new + edit forms)
     function showPort(kind)      { return ['postgres','mysql','redshift','clickhouse'].indexOf(kind) !== -1; }
     function showCreds(kind)     { return kind !== 'sqlite' && kind !== 'bigquery'; }
@@ -164,6 +179,7 @@ window.AppComponents.DatasourcesModal = {
       newDs: newDs, KINDS: KINDS, editingDsId: editingDsId, editForms: editForms,
       startEdit: startEdit, cancelEdit: cancelEdit, saveEdit: saveEdit,
       saveDs: saveDs, deleteDs: deleteDs,
+      testResults: testResults, testDs: testDs,
       showPort: showPort, showCreds: showCreds, showDatabase: showDatabase,
       showSchema: showSchema, showWarehouse: showWarehouse, showHttpPath: showHttpPath,
       hostLabel: hostLabel, schemaLabel: schemaLabel, passwordLabel: passwordLabel,
@@ -195,6 +211,18 @@ window.AppComponents.DatasourcesModal = {
                 <span class="admin-ds-host-label">{{ ds.host || '' }}</span>
               </div>
               <div class="admin-ds-row-actions">
+                <button class="admin-test-btn"
+                        :class="{ ok: testResults[ds.id] && testResults[ds.id].ok === true,
+                                  bad: testResults[ds.id] && testResults[ds.id].ok === false }"
+                        :disabled="testResults[ds.id] && testResults[ds.id].busy"
+                        :title="ds.kind === 'databricks' || ds.kind === 'snowflake' || ds.kind === 'bigquery'
+                                ? 'Test connection (may start the warehouse)' : 'Test connection'"
+                        @click="testDs(ds.id)">
+                  {{ testResults[ds.id] && testResults[ds.id].busy ? 'Testing…'
+                     : testResults[ds.id] && testResults[ds.id].ok === true ? 'Connected'
+                     : testResults[ds.id] && testResults[ds.id].ok === false ? 'Failed'
+                     : 'Test' }}
+                </button>
                 <button class="admin-edit-btn" title="Edit" @click="startEdit(ds)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
@@ -262,6 +290,9 @@ window.AppComponents.DatasourcesModal = {
                 <button class="admin-ds-save-btn" @click="saveEdit(ds.id)">Save</button>
               </div>
             </div>
+
+            <div v-if="editingDsId !== ds.id && testResults[ds.id] && testResults[ds.id].ok === false"
+                 class="admin-ds-test-err">{{ testResults[ds.id].error }}</div>
           </template>
         </div>
 
