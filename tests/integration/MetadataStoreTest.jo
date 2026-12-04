@@ -1,9 +1,11 @@
 //[ MetadataStoreTest.jo
   !
   ! Integration tests for schema metadata persistence:
-  !   - MetadataStore save / load / remove round-trips
+  !   - MetadataStore save / load / remove round-trips, per namespace
+  !   - the M5.2 layout (no catalog/schema columns) is rebuilt on startup
   !   - DbPool.refreshSchema persists, and a new DbPool (a restart) serves
   !     the stored schema without connecting to the source
+  !   - stored tables from several namespaces get shortest-name keys
   !   - evictSchema forgets both cached and stored metadata
   !
   ! Uses real (temporary) SQLite files; each test cleans up after itself.
@@ -29,44 +31,71 @@ def metadataStoreSuite(): Unit receives thisSuite =
 
     test: "save and load round-trip tables, columns and counts", () =>
       val dsn = freshAdminDb()
-      MetadataStore.save(dsn, "pg", sampleSnapshot())
-      val snap = MetadataStore.load(dsn, "pg") rescue None => abort("not stored")
-      checkEquals("tables", snap.tables.map(t => t.name), ["orders", "recent_orders"])
-      val o = snap.tables[0]
-      checkEquals("orders count", o.rowCount, 1200)
-      check("orders estimate", !o.exact)
-      checkEquals("orders comment", o.comment, "Customer orders")
-      check("view flag", snap.tables[1].isView)
-      val cols = snap.columns.getOpt("orders").getOrElse([])
-      checkEquals("column order", cols.map(c => c.name), ["id", "total"])
-      check("id pk", cols[0].pk)
-      check("total nullable", cols[1].nullable)
+      MetadataStore.save(dsn, "pg", sampleEntries())
+      val entries = MetadataStore.load(dsn, "pg") rescue None => abort("not stored")
+      checkEquals("tables", entries.map(e => e.info.name), ["orders", "recent_orders"])
+      val o = entries[0]
+      checkEquals("orders schema", o.schema, "public")
+      checkEquals("orders count", o.info.rowCount, 1200)
+      check("orders estimate", !o.info.exact)
+      checkEquals("orders comment", o.info.comment, "Customer orders")
+      check("view flag", entries[1].info.isView)
+      checkEquals("column order", o.columns.map(c => c.name), ["id", "total"])
+      check("id pk", o.columns[0].pk)
+      check("total nullable", o.columns[1].nullable)
+      cleanup(dsn)
+
+    test: "same table name in two namespaces is kept apart", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "dbx", [
+        entry("samples", "tpch", "customer", ["c_custkey"]),
+        entry("samples", "tpch_sf1", "customer", ["c_custkey", "c_name"]) ])
+      val entries = MetadataStore.load(dsn, "dbx") rescue None => abort("not stored")
+      checkEquals("schemas", entries.map(e => e.schema), ["tpch", "tpch_sf1"])
+      checkEquals("own columns", entries[1].columns.size, 2)
       cleanup(dsn)
 
     test: "a source with no tables loads as empty, not None", () =>
       val dsn = freshAdminDb()
-      MetadataStore.save(dsn, "empty", new MetaSnapshot([], Map()))
-      val snap = MetadataStore.load(dsn, "empty") rescue None => abort("not stored")
-      checkEquals("no tables", snap.tables.size, 0)
+      MetadataStore.save(dsn, "empty", [])
+      val entries = MetadataStore.load(dsn, "empty") rescue None => abort("not stored")
+      checkEquals("no tables", entries.size, 0)
       cleanup(dsn)
 
     test: "save replaces the previous snapshot", () =>
       val dsn = freshAdminDb()
-      MetadataStore.save(dsn, "pg", sampleSnapshot())
-      MetadataStore.save(dsn, "pg", new MetaSnapshot(
-        [new TableInfo("only", false, 1, true, "")],
-        Map("only" ~ [new Column("x", "int", true, false)])))
-      val snap = MetadataStore.load(dsn, "pg") rescue None => abort("not stored")
-      checkEquals("replaced", snap.tables.map(t => t.name), ["only"])
+      MetadataStore.save(dsn, "pg", sampleEntries())
+      MetadataStore.save(dsn, "pg", [entry("", "public", "only", ["x"])])
+      val entries = MetadataStore.load(dsn, "pg") rescue None => abort("not stored")
+      checkEquals("replaced", entries.map(e => e.info.name), ["only"])
       cleanup(dsn)
 
     test: "remove forgets one source only", () =>
       val dsn = freshAdminDb()
-      MetadataStore.save(dsn, "a", sampleSnapshot())
-      MetadataStore.save(dsn, "b", sampleSnapshot())
+      MetadataStore.save(dsn, "a", sampleEntries())
+      MetadataStore.save(dsn, "b", sampleEntries())
       MetadataStore.remove(dsn, "a")
       check("a gone",  MetadataStore.load(dsn, "a") is None)
       check("b kept",  MetadataStore.load(dsn, "b") is Some(_))
+      cleanup(dsn)
+
+    test: "the M5.2 layout is rebuilt on startup", () =>
+      val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
+      val dsn = "sqlite:///" + ret[1].asString
+      val db  = DB.openSqlite(dsn)
+      val _ = db.execute("CREATE TABLE _sa_meta_sources (ds_id TEXT PRIMARY KEY, fetched_at REAL NOT NULL)", py.list())
+      val _ = db.execute("""
+        CREATE TABLE _sa_meta_tables (ds_id TEXT, name TEXT, is_view INTEGER, row_count INTEGER,
+          row_exact INTEGER, comment TEXT, PRIMARY KEY (ds_id, name))
+      """, py.list())
+      val _ = db.execute("CREATE TABLE _sa_meta_columns (ds_id TEXT, table_name TEXT, ordinal INTEGER, name TEXT, col_type TEXT, nullable INTEGER, pk INTEGER)", py.list())
+      val _ = db.execute("INSERT INTO _sa_meta_sources VALUES ('old', 1.0)", py.list())
+      db.commit()
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      db.close()
+      check("old metadata dropped", MetadataStore.load(dsn, "old") is None)
+      MetadataStore.save(dsn, "new", sampleEntries())
+      check("new layout works", MetadataStore.load(dsn, "new") is Some(_))
       cleanup(dsn)
 
   suite: "DbPool schema persistence", () =>
@@ -86,6 +115,24 @@ def metadataStoreSuite(): Unit receives thisSuite =
       val s = pool2.schema("fruit") rescue None => abort("not cached")
       checkEquals("tables", s.tables, ["fruits"])
       checkEquals("columns", s.columns.getOpt("fruits").getOrElse([]).size, 2)
+      val r = s.refs.getOpt("fruits") rescue None => abort("no ref")
+      checkEquals("namespace", r.schema, "main")
+      cleanup(dsn)
+
+    test: "tables outside the default namespace get qualified keys", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "dbx", [
+        entry("samples", "tpch", "customer", ["c_custkey"]),
+        entry("samples", "nyctaxi", "trips", ["fare"]),
+        entry("samples", "tpch_sf1", "customer", ["c_custkey"]) ])
+      val ds   = withKind(sqliteDs("dbx", "/nonexistent.db"), "databricks", "samples.tpch")
+      val pool = new DbPool([ds], dsn)
+      check("loaded", pool.loadStoredSchema("dbx"))
+      val s = pool.schema("dbx") rescue None => abort("not cached")
+      checkEquals("keys", s.tables, ["customer", "nyctaxi.trips", "tpch_sf1.customer"])
+      checkEquals("columns by key", s.columns.getOpt("nyctaxi.trips").getOrElse([]).map(c => c.name), ["fare"])
+      val r = s.refs.getOpt("tpch_sf1.customer") rescue None => abort("no ref")
+      checkEquals("ref", r.qualified, "samples.tpch_sf1.customer")
       cleanup(dsn)
 
     test: "evictSchema forgets cached and stored metadata", () =>
@@ -109,14 +156,16 @@ def metadataStoreSuite(): Unit receives thisSuite =
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
-private def sampleSnapshot(): MetaSnapshot =
-  new MetaSnapshot(
-    [ new TableInfo("orders", false, 1200, false, "Customer orders"),
-      new TableInfo("recent_orders", true, -1, false, "") ],
-    Map(
-      "orders"        ~ [ new Column("id", "integer", false, true),
-                          new Column("total", "numeric", true, false) ],
-      "recent_orders" ~ [ new Column("id", "integer", true, false) ]))
+private def sampleEntries(): List[TableEntry] =
+  [ new TableEntry("", "public", new TableInfo("orders", false, 1200, false, "Customer orders"),
+      [ new Column("id", "integer", false, true),
+        new Column("total", "numeric", true, false) ]),
+    new TableEntry("", "public", new TableInfo("recent_orders", true, -1, false, ""),
+      [ new Column("id", "integer", true, false) ]) ]
+
+private def entry(catalog: String, schema: String, name: String, cols: List[String]): TableEntry =
+  new TableEntry(catalog, schema, new TableInfo(name, false, -1, false, ""),
+                 cols.map(c => new Column(c, "string", true, false)))
 
 private def freshAdminDb(): String =
   val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
@@ -138,7 +187,13 @@ private def tempSqliteWith(ddl: String): String =
 private def sqliteDs(id: String, path: String): DataSource =
   new DataSource(id = id, name = id, kind = "sqlite", dsn = "sqlite:///" + path,
     host = "", port = 0, user = "", password = "", database = "",
-    schema = "", warehouse = "", httpPath = "", poolSize = 0, queryTimeout = 0)
+    schema = "", warehouse = "", httpPath = "", scope = "", poolSize = 0, queryTimeout = 0)
+
+private def withKind(d: DataSource, kind: String, schema: String): DataSource =
+  new DataSource(id = d.id, name = d.name, kind = kind, dsn = d.dsn,
+    host = d.host, port = d.port, user = d.user, password = d.password, database = d.database,
+    schema = schema, warehouse = d.warehouse, httpPath = d.httpPath, scope = d.scope,
+    poolSize = d.poolSize, queryTimeout = d.queryTimeout)
 
 private def removeFile(path: String): Unit =
   val _ = py.try(py.module("os").remove(path))

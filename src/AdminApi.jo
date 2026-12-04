@@ -23,7 +23,8 @@ import harpe.server.request
 import harpe.server.Response
 import admin.db.*
 
-class AdminApi(dsn: String, db: DbPool)
+// onSaved(dsId): called after a datasource is saved, to check it in the background.
+class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
 
   def listUsers(): Response receives request =
     val conn = DB.openSqlite(dsn)
@@ -168,7 +169,7 @@ class AdminApi(dsn: String, db: DbPool)
     ! Body (all fields that differ between drivers):
     !   id, name, kind (required)
     !   host, port, username, password, database_name, schema_name (optional)
-    !   extra (JSON object, optional — warehouse for Snowflake, http_path for Databricks)
+    !   extra (JSON object, optional — warehouse for Snowflake, http_path for Databricks, scope)
     !   pool_size, query_timeout (optional, default 0)
     !
     ! On success reloads the in-memory datasource list and triggers schema refresh.
@@ -219,6 +220,12 @@ class AdminApi(dsn: String, db: DbPool)
     val httpPath = match py.try(extraObj["http_path"])
       case Ok(v) => v.asString
       case Err(_) => ""
+    // Scope replaces the schema field; a client still sending schema_name
+    // alone gets it as the scope. The schema the adapters connect with is
+    // the scope's default (first exact entry).
+    val scope = scopeOf(schName, match py.try(extraObj["scope"])
+      case Ok(v) => v.asString
+      case Err(_) => "")
 
     val ds = new DataSource(
       id           = id,
@@ -230,18 +237,21 @@ class AdminApi(dsn: String, db: DbPool)
       user         = username,
       password     = password,
       database     = dbName,
-      schema       = schName,
+      schema       = scopeDefault(scope),
       warehouse    = warehouse,
       httpPath     = httpPath,
+      scope        = scope,
       poolSize     = poolSize,
       queryTimeout = qTimeout)
 
     DatasourceRepo.save(dsn, ds)
     val newList = DatasourceRepo.loadAll(dsn, appHome)
     db.setDatasources(newList)
-    // Settings may point elsewhere now: drop the old metadata before reloading.
+    // Settings may point elsewhere now: drop the old metadata. Connecting and
+    // loading the schema happen in the background (onSaved), so saving never
+    // waits on the source; the status endpoint reports it as checking.
     db.evictSchema(id)
-    val _ = db.refreshSchema(id)
+    onSaved(id)
     Response.json(py.dict("ok" ~ true, "id" ~ id))
 
   //[ POST /admin/datasources/delete — soft-delete a datasource by id.

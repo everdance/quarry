@@ -8,8 +8,13 @@
   !   _sa_meta_sources  one row per loaded datasource (fetched_at, epoch secs);
   !                     its presence distinguishes "loaded, no tables" from
   !                     "never loaded"
-  !   _sa_meta_tables   one row per table/view
+  !   _sa_meta_tables   one row per table/view, with its catalog and schema
+  !                     ("" for levels the kind doesn't have)
   !   _sa_meta_columns  one row per column, in ordinal order
+  !
+  ! The tables are a cache: when an older layout (before catalog/schema
+  ! columns) is found, they are dropped and rebuilt empty, and the next load
+  ! (startup for SQL databases, Test for warehouses) fills them again.
   !
   ! Each call opens and closes its own SQLite connection (same pattern as
   ! AuditLog) so it is safe from any thread.
@@ -23,6 +28,10 @@ section MetadataStore
 
   //[ Create the metadata tables (called from Bootstrap). //]
   def createTables(db: SqliteConn): Unit =
+    if hasOldLayout(db) then
+      val _ = db.execute("DROP TABLE _sa_meta_columns", py.list())
+      val _ = db.execute("DROP TABLE _sa_meta_tables", py.list())
+      val _ = db.execute("DELETE FROM _sa_meta_sources", py.list())
     val _ = db.execute("""
       CREATE TABLE IF NOT EXISTS _sa_meta_sources (
         ds_id      TEXT PRIMARY KEY,
@@ -31,53 +40,58 @@ section MetadataStore
     """, py.list())
     val _ = db.execute("""
       CREATE TABLE IF NOT EXISTS _sa_meta_tables (
-        ds_id     TEXT NOT NULL,
-        name      TEXT NOT NULL,
-        is_view   INTEGER NOT NULL,
-        row_count INTEGER NOT NULL,
-        row_exact INTEGER NOT NULL,
-        comment   TEXT NOT NULL DEFAULT '',
-        PRIMARY KEY (ds_id, name)
+        ds_id      TEXT NOT NULL,
+        catalog    TEXT NOT NULL,
+        schema     TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        is_view    INTEGER NOT NULL,
+        row_count  INTEGER NOT NULL,
+        row_exact  INTEGER NOT NULL,
+        comment    TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (ds_id, catalog, schema, name)
       )
     """, py.list())
     val _ = db.execute("""
       CREATE TABLE IF NOT EXISTS _sa_meta_columns (
         ds_id      TEXT NOT NULL,
+        catalog    TEXT NOT NULL,
+        schema     TEXT NOT NULL,
         table_name TEXT NOT NULL,
         ordinal    INTEGER NOT NULL,
         name       TEXT NOT NULL,
         col_type   TEXT NOT NULL,
         nullable   INTEGER NOT NULL,
         pk         INTEGER NOT NULL,
-        PRIMARY KEY (ds_id, table_name, ordinal)
+        PRIMARY KEY (ds_id, catalog, schema, table_name, ordinal)
       )
     """, py.list())
 
   //[ Replace the stored metadata of one datasource, in one transaction. //]
-  def save(dsn: String, dsId: String, snap: MetaSnapshot): Unit =
+  def save(dsn: String, dsId: String, entries: List[TableEntry]): Unit =
     val conn = DB.openSqlite(dsn)
     val dyn  = py.dynamic(conn)
     deleteRows(conn, dsId)
 
     val tableRows = py.list()
-    for t in snap.tables do
-      tableRows.append(py.tuple(dsId, t.name, if t.isView then 1 else 0, t.rowCount,
-                                if t.exact then 1 else 0, t.comment))
-    dyn.executemany("""
-      INSERT INTO _sa_meta_tables (ds_id, name, is_view, row_count, row_exact, comment)
-      VALUES (?, ?, ?, ?, ?, ?)
-    """, tableRows)
-
-    val colRows = py.list()
-    for tbl ~ cols in snap.columns do
+    val colRows   = py.list()
+    for e in entries do
+      val t = e.info
+      tableRows.append(py.tuple(dsId, e.catalog, e.schema, t.name, if t.isView then 1 else 0,
+                                t.rowCount, if t.exact then 1 else 0, t.comment))
       var i = 0
-      for c in cols do
-        colRows.append(py.tuple(dsId, tbl, i, c.name, c.colType,
+      for c in e.columns do
+        colRows.append(py.tuple(dsId, e.catalog, e.schema, t.name, i, c.name, c.colType,
                                 if c.nullable then 1 else 0, if c.pk then 1 else 0))
         i = i + 1
     dyn.executemany("""
-      INSERT INTO _sa_meta_columns (ds_id, table_name, ordinal, name, col_type, nullable, pk)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO _sa_meta_tables
+        (ds_id, catalog, schema, name, is_view, row_count, row_exact, comment)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, tableRows)
+    dyn.executemany("""
+      INSERT INTO _sa_meta_columns
+        (ds_id, catalog, schema, table_name, ordinal, name, col_type, nullable, pk)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, colRows)
 
     val _ = conn.execute("INSERT INTO _sa_meta_sources (ds_id, fetched_at) VALUES (?, ?)",
@@ -86,35 +100,42 @@ section MetadataStore
     conn.close()
 
   //[ The stored metadata of one datasource, or None if it was never loaded. //]
-  def load(dsn: String, dsId: String): Option[MetaSnapshot] =
+  def load(dsn: String, dsId: String): Option[List[TableEntry]] =
     val conn = DB.openSqlite(dsn)
     val src  = conn.execute("SELECT 1 FROM _sa_meta_sources WHERE ds_id = ?", py.list(dsId)).fetchall()
     if py.module("builtins").len(src).asInt == 0 then
       conn.close()
       return None
 
-    var infos: List[TableInfo] = []
-    val tcur = conn.execute("""
-      SELECT name, is_view, row_count, row_exact, comment
-      FROM _sa_meta_tables WHERE ds_id = ? ORDER BY name
-    """, py.list(dsId))
-    for row in py.iter(tcur.fetchall()) do
-      infos = infos + new TableInfo(row[0].asString, row[1].asInt != 0, row[2].asInt,
-                                    row[3].asInt != 0, row[4].asString)
-
-    var rows: List[String ~ Column] = []
+    // Columns per catalog/schema/table, in ordinal order.
+    var cols: Map[String, List[Column]] = Map()
     val ccur = conn.execute("""
-      SELECT table_name, name, col_type, nullable, pk
-      FROM _sa_meta_columns WHERE ds_id = ? ORDER BY table_name, ordinal
+      SELECT catalog, schema, table_name, name, col_type, nullable, pk
+      FROM _sa_meta_columns WHERE ds_id = ?
+      ORDER BY catalog, schema, table_name, ordinal
     """, py.list(dsId))
     for row in py.iter(ccur.fetchall()) do
-      rows = rows + (row[0].asString ~ new Column(
-        name     = row[1].asString,
-        colType  = row[2].asString,
-        nullable = row[3].asInt != 0,
-        pk       = row[4].asInt != 0))
+      val k = key(row[0].asString, row[1].asString, row[2].asString)
+      val c = new Column(
+        name     = row[3].asString,
+        colType  = row[4].asString,
+        nullable = row[5].asInt != 0,
+        pk       = row[6].asInt != 0)
+      cols = cols ++ Map(k ~ (cols.getOpt(k).getOrElse([]) + c))
+
+    var entries: List[TableEntry] = []
+    val tcur = conn.execute("""
+      SELECT catalog, schema, name, is_view, row_count, row_exact, comment
+      FROM _sa_meta_tables WHERE ds_id = ? ORDER BY catalog, schema, name
+    """, py.list(dsId))
+    for row in py.iter(tcur.fetchall()) do
+      val c    = row[0].asString
+      val s    = row[1].asString
+      val name = row[2].asString
+      val info = new TableInfo(name, row[3].asInt != 0, row[4].asInt, row[5].asInt != 0, row[6].asString)
+      entries = entries + new TableEntry(c, s, info, cols.getOpt(key(c, s, name)).getOrElse([]))
     conn.close()
-    Some(new MetaSnapshot(infos, groupColumns(rows)))
+    Some(entries)
 
   //[ Forget a datasource's stored metadata (deleted or edited source). //]
   def remove(dsn: String, dsId: String): Unit =
@@ -127,5 +148,15 @@ section MetadataStore
     val _ = conn.execute("DELETE FROM _sa_meta_columns WHERE ds_id = ?", py.list(dsId))
     val _ = conn.execute("DELETE FROM _sa_meta_tables  WHERE ds_id = ?", py.list(dsId))
     val _ = conn.execute("DELETE FROM _sa_meta_sources WHERE ds_id = ?", py.list(dsId))
+
+  private def key(catalog: String, schema: String, table: String): String =
+    catalog + "\u{1}" + schema + "\u{1}" + table
+
+  // _sa_meta_tables exists without a catalog column (the M5.2 layout).
+  private def hasOldLayout(db: SqliteConn): Bool =
+    val rows = db.execute("SELECT name FROM pragma_table_info('_sa_meta_tables')", py.list()).fetchall()
+    var names: List[String] = []
+    for r in py.iter(rows) do names = names + r[0].asString
+    !names.isEmpty && !names.contains("catalog")
 
 end

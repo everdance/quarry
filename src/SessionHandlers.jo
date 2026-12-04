@@ -269,7 +269,10 @@ class SessionHandlers(
       case Some(ds) =>
         val catalog ~ schema = defaultNamespace(ds)
         val refs = py.list()
-        for t in s.tables do refs.append(py.list(catalog, schema, t))
+        for t in s.tables do
+          match s.refs.getOpt(t)
+          case Some(r) => refs.append(py.list(r.catalog, r.schema, r.name))
+          case None    => refs.append(py.list(catalog, schema, t))
         dsArr.append(py.dict:
           "id"            ~ ds.id
           "kind"          ~ ds.kind

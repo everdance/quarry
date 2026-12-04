@@ -753,6 +753,14 @@
       .catch(function () { return []; });
   }
 
+  // Raw per-source status: [{ id, available, checking, error, last_checked }].
+  function loadDsStatus() {
+    return apiFetch('/api/datasources/status', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { return data.datasources || []; })
+      .catch(function () { return []; });
+  }
+
   function saveAdminDatasource(ds) {
     return apiFetch('/admin/datasources', {
       method: 'POST',
@@ -888,6 +896,8 @@
     setUserDsBlacklist: setUserDsBlacklist,
     loadAdminDatasources: loadAdminDatasources,
     saveAdminDatasource: saveAdminDatasource,
+    loadDsStatus: loadDsStatus,
+    checkDsStatus: checkDsStatus,
     deleteAdminDatasource: deleteAdminDatasource,
     testAdminDatasource: testAdminDatasource,
     clearDataPane: clearDataPane,

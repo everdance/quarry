@@ -16,11 +16,14 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sandbox.guard.TableRef
 
 class RedshiftDriver(host: String, port: Int, user: String, password: String, database: String, schema: String, timeoutSecs: Int)
   view Driver
 
-  def fetchSchema(table: String): String =
+  def fetchSchema(ref: TableRef): String =
+    val table = ref.name
+    val sch   = if ref.schema != "" then ref.schema else schema
     val conn = connect()
     val cur  = conn.cursor()
 
@@ -40,7 +43,7 @@ class RedshiftDriver(host: String, port: Int, user: String, password: String, da
       ) pk ON c.column_name = pk.column_name
       WHERE c.table_schema = %s AND c.table_name = %s
       ORDER BY c.ordinal_position
-    """, py.list(schema, table, schema, table))
+    """, py.list(sch, table, sch, table))
     val colRows = cur.fetchall()
 
     if py.len(colRows) == 0 then

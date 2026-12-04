@@ -136,7 +136,7 @@ private class SqlCapImpl(
     if !tables.isEmpty && !tables.map(t => ns.resolve(t).qualified.toLower).contains(full) then
       "Error: table '" + table + "' is not in your accessible set"
     else
-      match py.try(driver.fetchSchema(ref.name))
+      match py.try(driver.fetchSchema(ns.resolve(ref)))
       case Err(e) => "Error fetching schema: " + e.message
       case Ok(s)  => if s == "" then "Table '" + table + "' not found" else s
 

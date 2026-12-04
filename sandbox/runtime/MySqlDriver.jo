@@ -17,14 +17,17 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sandbox.guard.TableRef
 
 class MySqlDriver(host: String, port: Int, user: String, password: String, database: String, timeoutSecs: Int)
   view Driver
 
-  def fetchSchema(table: String): String =
+  def fetchSchema(ref: TableRef): String =
+    val table = ref.name
     val conn   = connect()
     val cur    = conn.cursor()
-    val quoted = "`" + table.replace("`", "``") + "`"
+    val bare   = "`" + table.replace("`", "``") + "`"
+    val quoted = if ref.schema == "" then bare else "`" + ref.schema.replace("`", "``") + "`." + bare
     match py.try(cur.execute("SHOW CREATE TABLE " + quoted))
     case Err(_) =>
       conn.close()

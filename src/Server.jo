@@ -73,12 +73,12 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private val savedQueries    = new SavedQueries(adminDb)
   // Load datasources from admin.db; admin can add/remove them at runtime.
   private val db              = new DbPool(DatasourceRepo.loadAll(adminDb, home), adminDb)
-  private val admin           = new AdminApi(adminDb, db)
+  private val dsHandlers      = new DataSourceHandlers(db, adminDb)
+  private val admin           = new AdminApi(adminDb, db, id => dsHandlers.checkInBackground(id))
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
   private val authRoutes      = new AuthRoutes(auth)
-  private val dsHandlers      = new DataSourceHandlers(db, adminDb)
   private val sessionHandlers = new SessionHandlers(brain, home, adminDb, config, db, runTool)
   private val csp = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'"
 

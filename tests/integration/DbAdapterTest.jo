@@ -78,7 +78,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       val adapter ~ path = openTempSqlite()
       val _ = adapter.exec("CREATE TABLE t (id INTEGER)", py.list()) rescue Err(msg) => abort(msg)
       val _ = adapter.exec("CREATE VIEW v AS SELECT id FROM t", py.list()) rescue Err(msg) => abort(msg)
-      val snap = adapter.loadMetadata() rescue Err(msg) => abort(msg)
+      val snap = adapter.loadMetadata("", "") rescue Err(msg) => abort(msg)
       adapter.close()
       val v = snap.tables.find(t => t.name == "v") rescue None => abort("view missing")
       val t = snap.tables.find(t => t.name == "t") rescue None => abort("table missing")
@@ -92,7 +92,7 @@ private def sqliteSuite(): Unit receives thisSuite =
       val _ = adapter.exec("CREATE TABLE t (id INTEGER)", py.list()) rescue Err(msg) => abort(msg)
       val _ = adapter.exec("INSERT INTO t VALUES (1), (2), (3)", py.list()) rescue Err(msg) => abort(msg)
       val _ = adapter.exec("CREATE VIEW v AS SELECT id FROM t", py.list()) rescue Err(msg) => abort(msg)
-      val snap = adapter.loadMetadata() rescue Err(msg) => abort(msg)
+      val snap = adapter.loadMetadata("", "") rescue Err(msg) => abort(msg)
       adapter.close()
       val t = snap.tables.find(t => t.name == "t") rescue None => abort("table missing")
       val v = snap.tables.find(t => t.name == "v") rescue None => abort("view missing")
@@ -221,7 +221,7 @@ private def pgSuite(): Unit receives thisSuite =
       test: "includes views, flagged as views", () =>
         val adapter = openPg(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema)
         val _ = adapter.exec("CREATE OR REPLACE VIEW " + tbl + "_v AS SELECT 1 AS x", py.list()) rescue Err(msg) => abort(msg)
-        val snap = adapter.loadMetadata() rescue Err(msg) => abort(msg)
+        val snap = adapter.loadMetadata("", "") rescue Err(msg) => abort(msg)
         adapter.close()
         val v = snap.tables.find(t => t.name == tbl + "_v") rescue None => abort("view missing")
         check("view flagged", v.isView)
@@ -289,7 +289,7 @@ private def mysqlSuite(): Unit receives thisSuite =
       test: "includes views, flagged as views", () =>
         val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
         val _ = adapter.exec("CREATE OR REPLACE VIEW " + tbl + "_v AS SELECT 1 AS x", py.list()) rescue Err(msg) => abort(msg)
-        val snap = adapter.loadMetadata() rescue Err(msg) => abort(msg)
+        val snap = adapter.loadMetadata("", "") rescue Err(msg) => abort(msg)
         adapter.close()
         val v = snap.tables.find(t => t.name == tbl + "_v") rescue None => abort("view missing")
         check("view flagged", v.isView)
@@ -803,14 +803,14 @@ private def openTempSqlite(): DbAdapter ~ String =
   val path = ret[1].asString
   val ds = new DataSource(id="test", name="test", kind="sqlite", dsn="sqlite:///" + path,
     host="", port=0, user="", password="", database="",
-    schema="", warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+    schema="", warehouse="", httpPath="", scope = "", poolSize=0, queryTimeout=0)
   val adapter = new SqliteAdapter(ds)
   adapter ~ path
 
 private def openPg(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="postgres", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema=schema, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+    schema=schema, warehouse="", httpPath="", scope = "", poolSize=0, queryTimeout=0)
   match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
@@ -818,7 +818,7 @@ private def openPg(host: String, port: Int, user: String, password: String, data
 private def openMysql(host: String, port: Int, user: String, password: String, database: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="mysql", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema="", warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+    schema="", warehouse="", httpPath="", scope = "", poolSize=0, queryTimeout=0)
   match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
@@ -826,7 +826,7 @@ private def openMysql(host: String, port: Int, user: String, password: String, d
 private def openBigquery(project: String, dataset: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="bigquery", dsn="",
     host=project, port=0, user="", password="", database="",
-    schema=dataset, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+    schema=dataset, warehouse="", httpPath="", scope = "", poolSize=0, queryTimeout=0)
   match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
@@ -834,7 +834,7 @@ private def openBigquery(project: String, dataset: String): DbAdapter =
 private def openSnowflake(account: String, user: String, password: String, database: String, warehouse: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="snowflake", dsn="",
     host=account, port=0, user=user, password=password, database=database,
-    schema=schema, warehouse=warehouse, httpPath="", poolSize=0, queryTimeout=0)
+    schema=schema, warehouse=warehouse, httpPath="", scope = "", poolSize=0, queryTimeout=0)
   match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
@@ -842,7 +842,7 @@ private def openSnowflake(account: String, user: String, password: String, datab
 private def openRedshift(host: String, port: Int, user: String, password: String, database: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="redshift", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema=schema, warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+    schema=schema, warehouse="", httpPath="", scope = "", poolSize=0, queryTimeout=0)
   match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
@@ -850,7 +850,7 @@ private def openRedshift(host: String, port: Int, user: String, password: String
 private def openClickhouse(host: String, port: Int, user: String, password: String, database: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="clickhouse", dsn="",
     host=host, port=port, user=user, password=password, database=database,
-    schema="", warehouse="", httpPath="", poolSize=0, queryTimeout=0)
+    schema="", warehouse="", httpPath="", scope = "", poolSize=0, queryTimeout=0)
   match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
@@ -858,7 +858,7 @@ private def openClickhouse(host: String, port: Int, user: String, password: Stri
 private def openDatabricks(host: String, httpPath: String, token: String, schema: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="databricks", dsn="",
     host=host, port=0, user="", password=token, database="",
-    schema=schema, warehouse="", httpPath=httpPath, poolSize=0, queryTimeout=0)
+    schema=schema, warehouse="", httpPath=httpPath, scope = "", poolSize=0, queryTimeout=0)
   match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db

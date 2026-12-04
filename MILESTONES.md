@@ -248,10 +248,18 @@ How this keeps traditional databases unchanged:
 - Moved to §4: per-part `quoteIdentifier`. Until a source spans several namespaces, all metadata sits in the connection's default namespace, so bare quoting is enough.
 - Tests: `sandbox/tests/unit/SqlGuardTest.jo` (qualified names, dialects, CTEs), `tests/unit/TableNamesTest.jo`, `tests/integration/AuditLogTest.jo`.
 
-### 4. Scope instead of a schema field
-- Data source form: replace the database/schema fields with a **Scope** list of include patterns (`samples.*`, `workspace.default`, `public`). Empty = everything visible, minus system namespaces (`information_schema`, `pg_catalog`, `system`, `INFORMATION_SCHEMA`, …).
-- Per-kind migration of existing rows (table above).
-- Adapter `listNamespaces()` and `loadMetadata(namespace)`; metadata stored per namespace, loaded lazily when a namespace is first browsed, searched or queried; refresh per source or per schema (moved from §2). `quoteIdentifier` quotes each part (moved from §3).
+### 4. Scope instead of a schema field ✓
+- The schema field is replaced by **Scope**, a list of patterns: `samples.tpch, samples.*`. The first entry, if it has no wildcard, is the *default namespace*: where bare names resolve and the connection's session schema. It is derived into `DataSource.schema` on save (`scopeDefault`), so adapters and drivers connect as before. Existing sources migrate on load: a stored schema with no scope becomes the scope (`scopeOf`). MySQL/ClickHouse keep their Database field (needed to connect) as the default; their scope lists other databases.
+- **Changed from the plan:** an empty scope means the kind's own default (Postgres `public`, otherwise nothing), not "everything visible". Without lazy loading, "everything" would eagerly load a whole workspace. A wildcard-only scope has no default (Postgres still defaults to `public`), so its tables are named qualified.
+- Exact entries are taken as written; the database's namespace list is only queried when a pattern has a wildcard, so a one-schema scope costs no extra query.
+- Pattern rules (`scopePatterns`, `inScope`, `namespacesToLoad` in `src/db/DbAdapter.jo`): comma- or newline-separated, `*`/`?` wildcards, case-insensitive. A pattern is written like a name: `catalog.schema`, or a schema alone in the default catalog. System namespaces (`information_schema`, `pg_*`, `mysql`, `sys`, Databricks `system`, …) match only a pattern without wildcards. At most 100 namespaces per source.
+- Stored in the `extra` JSON column beside `warehouse`/`http_path` (no table change); the admin form has a Scope input for every kind but SQLite.
+- Adapters: `listNamespaces()` (Postgres/Redshift `pg_namespace`; MySQL `information_schema.schemata`; ClickHouse `system.databases`; Snowflake schemata of the connection's database; BigQuery datasets of the project; Databricks `system.information_schema.schemata`, all catalogs) and `loadMetadata(catalog, schema)`. Listing is skipped when the scope is empty.
+- `DbPool.refreshSchema` loads the default namespace plus every listed namespace the scope matches. A failing extra namespace is skipped with a warning; a failing default fails the refresh.
+- Tables are stored per namespace (`_sa_meta_tables`/`_sa_meta_columns` gain `catalog`, `schema`; the M5.2 layout is dropped and rebuilt on startup, since it only caches). The schema cache keys tables by shortest name (`customer`, `nyctaxi.trips`) and keeps each key's full reference (`DsSchema.refs`). Default-namespace tables sort first, so prompt caps cut extra namespaces first.
+- The sandbox receives each table's full reference. `tableSchema()` and the drivers' `fetchSchema(ref)` look a table up in its own namespace. Direct queries check against the same references. Exact row counts quote `schema.table`.
+- Tests: `tests/unit/TableNamesTest.jo` (scope matching, shortest names), `tests/integration/MetadataStoreTest.jo` (per-namespace storage, layout rebuild, qualified keys), `DatasourceRepoTest.jo` (scope round-trip).
+- **Deferred to §5/§6:** lazy per-namespace loading and per-schema refresh (they need browsing or search to trigger them); a wide scope is loaded eagerly, two queries per namespace.
 - Per-user blocking stays per source for now; per-namespace blocking is a later option. Warehouse grants (Unity Catalog, Snowflake roles) remain the real access control.
 
 ### 5. Discovery tools for the agent
@@ -373,7 +381,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.1 | Stop row counts on warehouses | High | Low | ✓ |
 | M5.2 | Metadata store with bulk loading | High | High | ✓ |
 | M5.3 | Qualified names end to end | High | High | ✓ |
-| M5.4 | Scope instead of a schema field | High | Medium | pending |
+| M5.4 | Scope instead of a schema field | High | Medium | ✓ |
 | M5.5 | Discovery tools for the agent | High | Medium | pending |
 | M5.6 | Tree sidebar | Medium | Medium | pending |
 | M6.1 | Docker image | High | Medium | pending |

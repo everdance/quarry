@@ -41,7 +41,10 @@ class SqliteAdapter(ds: DataSource)
     ! file), columns via the pragma_table_info table-valued function.
     ! Excludes _sa_* app tables and sqlite_* internals (e.g. sqlite_sequence).
   //]
-  def loadMetadata(): Result[MetaSnapshot, String] =
+  def listNamespaces(): Result[List[String ~ String], String] = Ok(["" ~ "main"])
+
+  // A SQLite file has one namespace ("main"); the arguments are ignored.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
     val filter = "m.type IN ('table', 'view')" +
                  " AND m.name NOT LIKE '\\_sa\\_%' ESCAPE '\\'" +
                  " AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"

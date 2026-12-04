@@ -50,11 +50,17 @@ def tableNamesSuite(): Unit receives thisSuite =
 
     suite: "validateQuery", () =>
       val dbx    = new SqlNamespace("databricks", "samples", "tpch")
-      val tables = ["customer", "orders"]
+      val tables = [new SqlTableRef("samples", "tpch", "customer"),
+                    new SqlTableRef("samples", "tpch", "orders"),
+                    new SqlTableRef("samples", "nyctaxi", "trips")]
 
       test: "bare and qualified names inside the source pass", () =>
         check("bare", DB.validateQuery("SELECT * FROM customer", tables, dbx) is None)
         check("full", DB.validateQuery("SELECT * FROM samples.tpch.orders", tables, dbx) is None)
+
+      test: "a scoped table in another schema passes qualified, not bare", () =>
+        check("qualified", DB.validateQuery("SELECT * FROM nyctaxi.trips", tables, dbx) is None)
+        check("bare",      DB.validateQuery("SELECT * FROM trips", tables, dbx) is Some(_))
 
       test: "a table in another schema is blocked", () =>
         val err = DB.validateQuery("SELECT * FROM samples.tpch_sf1000.customer", tables, dbx)
@@ -70,6 +76,65 @@ def tableNamesSuite(): Unit receives thisSuite =
       test: "no metadata yet skips the table check", () =>
         check("allowed", DB.validateQuery("SELECT * FROM anything", [], dbx) is None)
 
+    suite: "shortName", () =>
+      test: "shortest name from the default namespace", () =>
+        val ns = new SqlNamespace("databricks", "samples", "tpch")
+        checkEquals("same",    shortName(ns, new SqlTableRef("samples", "tpch", "orders")), "orders")
+        checkEquals("schema",  shortName(ns, new SqlTableRef("samples", "nyctaxi", "trips")), "nyctaxi.trips")
+        checkEquals("catalog", shortName(ns, new SqlTableRef("main", "x", "t")), "main.x.t")
+
+      test: "two-level kinds", () =>
+        val ns = new SqlNamespace("postgres", "app", "public")
+        checkEquals("same",  shortName(ns, new SqlTableRef("app", "public", "orders")), "orders")
+        checkEquals("other", shortName(ns, new SqlTableRef("app", "sales", "orders")), "sales.orders")
+
+    suite: "scope", () =>
+      val dbx    = ds("databricks", "", "", "samples.tpch")
+      val listed = ["samples" ~ "tpch", "samples" ~ "nyctaxi", "samples" ~ "information_schema",
+                    "system" ~ "billing", "workspace" ~ "default", "workspace" ~ "sales_eu"]
+
+      test: "the first exact entry is the default", () =>
+        checkEquals("exact first", scopeDefault("samples.tpch, samples.*"), "samples.tpch")
+        checkEquals("wild first",  scopeDefault("samples.*, samples.tpch"), "")
+        checkEquals("empty",       scopeDefault(""), "")
+
+      test: "a legacy schema becomes the scope", () =>
+        checkEquals("legacy", scopeOf("samples.tpch", ""), "samples.tpch")
+        checkEquals("scope wins", scopeOf("old", " samples.* "), "samples.*")
+
+      test: "exact entries need no listing", () =>
+        checkEquals("exact", names(exactNamespaces(["samples.tpch", "nyctaxi", "x.*"], "samples" ~ "tpch")),
+          ["samples.tpch", "samples.nyctaxi"])
+
+      test: "patterns split on commas and newlines", () =>
+        checkEquals("patterns", scopePatterns(" samples.* ,\nworkspace.default,, "), ["samples.*", "workspace.default"])
+
+      test: "empty scope loads the default namespace only", () =>
+        checkEquals("default", names(namespacesToLoad(dbx, listed)), ["samples.tpch"])
+
+      test: "a catalog wildcard adds its schemas, minus system ones", () =>
+        checkEquals("samples.*", names(namespacesToLoad(withScope(dbx, "samples.*"), listed)),
+          ["samples.tpch", "samples.nyctaxi"])
+
+      test: "a schema-only pattern stays in the default catalog", () =>
+        checkEquals("nyctaxi", names(namespacesToLoad(withScope(dbx, "nyc*"), listed)),
+          ["samples.tpch", "samples.nyctaxi"])
+
+      test: "several patterns, case-insensitive", () =>
+        checkEquals("multi", names(namespacesToLoad(withScope(dbx, "WORKSPACE.default, workspace.sales_*"), listed)),
+          ["samples.tpch", "workspace.default", "workspace.sales_eu"])
+
+      test: "system namespaces need an exact pattern", () =>
+        checkEquals("wild",  names(namespacesToLoad(withScope(dbx, "*.*"), listed)),
+          ["samples.tpch", "samples.nyctaxi", "workspace.default", "workspace.sales_eu"])
+        checkEquals("exact", names(namespacesToLoad(withScope(dbx, "system.billing"), listed)),
+          ["samples.tpch", "system.billing"])
+
+      test: "two-level kinds match schemas of the connection database", () =>
+        val pg = withScope(ds("postgres", "", "app", ""), "sales, stg_*")
+        checkEquals("pg", names(namespacesToLoad(pg, ["app" ~ "public", "app" ~ "sales", "app" ~ "stg_1", "app" ~ "hr"])),
+          ["app.public", "app.sales", "app.stg_1"])
+
     suite: "datasourceHeading", () =>
       test: "names where unqualified tables live", () =>
         checkEquals("dbx", datasourceHeading(ds("databricks", "", "", "samples.tpch"), "My DBR"),
@@ -79,6 +144,17 @@ def tableNamesSuite(): Unit receives thisSuite =
         checkEquals("sqlite", datasourceHeading(ds("sqlite", "", "", ""), "Local"),
           "Datasource: Local  id: x  (sqlite)")
 
+private def names(nss: List[String ~ String]): List[String] =
+  var out: List[String] = []
+  for c ~ s in nss do out = out + [c, s].select(x => x != "").join(".")
+  out
+
+private def withScope(d: DataSource, scope: String): DataSource =
+  new DataSource(id = d.id, name = d.name, kind = d.kind, dsn = d.dsn,
+    host = d.host, port = d.port, user = d.user, password = d.password, database = d.database,
+    schema = d.schema, warehouse = d.warehouse, httpPath = d.httpPath, scope = scope,
+    poolSize = d.poolSize, queryTimeout = d.queryTimeout)
+
 // catalog|schema, since pairs have no equality.
 private def nsOf(kind: String, host: String, database: String, schema: String): String =
   val c ~ s = defaultNamespace(ds(kind, host, database, schema))
@@ -87,4 +163,4 @@ private def nsOf(kind: String, host: String, database: String, schema: String): 
 private def ds(kind: String, host: String, database: String, schema: String): DataSource =
   new DataSource(id = "x", name = "x", kind = kind, dsn = "",
     host = host, port = 0, user = "", password = "", database = database,
-    schema = schema, warehouse = "", httpPath = "", poolSize = 0, queryTimeout = 0)
+    schema = schema, warehouse = "", httpPath = "", scope = "", poolSize = 0, queryTimeout = 0)

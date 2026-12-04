@@ -12,12 +12,14 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sandbox.guard.TableRef
 
 interface Driver
-  //[ Return a CREATE TABLE–style schema description for the named table,
-    ! or "" if the table does not exist.
+  //[ Return a CREATE TABLE–style schema description for the table, or "" if
+    ! it does not exist. ref's empty catalog/schema mean the driver's
+    ! configured default; other values name another namespace of the source.
   //]
-  def fetchSchema(table: String): String
+  def fetchSchema(ref: TableRef): String
 
   //[ Execute a pre-validated SQL statement.
     ! isDml = true  → INSERT / UPDATE: commits and returns affected row count

@@ -77,8 +77,21 @@ class BigqueryAdapter(ds: DataSource)
     ! -1 for views or when it can't be read. BigQuery has no enforced primary
     ! keys, so pk is always false.
   //]
-  def loadMetadata(): Result[MetaSnapshot, String] =
-    val prefix = "`" + project + "." + dataset + "."
+  //[ Datasets of the project (other projects are not browsed). //]
+  def listNamespaces(): Result[List[String ~ String], String] =
+    match py.try(py.module("builtins").list(client.list_datasets(project)))
+    case Err(e)  => Err(e.message)
+    case Ok(dss) =>
+      var out: List[String ~ String] = []
+      for d in py.iter(dss) do
+        out = out + (project ~ d.dataset_id.asString)
+      Ok(out)
+
+  // inCatalog/inSchema "" = the configured project/dataset.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val prj    = if inCatalog != "" then inCatalog else project
+    val dset   = if inSchema  != "" then inSchema  else dataset
+    val prefix = "`" + prj.replace("`", "") + "." + dset.replace("`", "") + "."
     var counts: Map[String, Int] = Map()
     match py.try(client.query("SELECT table_id, row_count FROM " + prefix + "__TABLES__`").result())
     case Err(_)   => pass

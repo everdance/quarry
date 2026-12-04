@@ -12,7 +12,7 @@ namespace admin.db
 import admin.DataSource
 
 class MysqlAdapter(ds: DataSource)
-  private val database = ds.database
+  private val defaultDatabase = ds.database
   private val conn     =
     val port = if ds.port != 0 then ds.port else 3306
     val c = py.module("mysql.connector").connect(host=ds.host, user=ds.user, password=ds.password,
@@ -45,7 +45,24 @@ class MysqlAdapter(ds: DataSource)
   //[ Tables and views of the database from information_schema. Row counts are
     ! information_schema.tables.table_rows (an estimate for InnoDB; NULL for views).
   //]
-  def loadMetadata(): Result[MetaSnapshot, String] =
+  //[ Databases on the server, minus MySQL's own. //]
+  def listNamespaces(): Result[List[String ~ String], String] =
+    val cur = conn.cursor()
+    match py.try(cur.execute("""
+      SELECT schema_name FROM information_schema.schemata
+      WHERE schema_name NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
+      ORDER BY schema_name
+    """))
+    case Err(e) => Err(e.message)
+    case Ok(_) =>
+      var out: List[String ~ String] = []
+      for row in py.iter(cur.fetchall()) do
+        out = out + ("" ~ row[0].asString)
+      Ok(out)
+
+  // inSchema = a database name; "" = the connection's database.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val database = if inSchema != "" then inSchema else defaultDatabase
     val cur = conn.cursor()
     val _ = py.try(cur.execute("""
       SELECT table_name, table_type, table_rows, table_comment

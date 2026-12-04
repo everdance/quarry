@@ -24,39 +24,50 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sandbox.guard.TableRef
 
 class DatabricksDriver(host: String, httpPath: String, token: String, schema: String, timeoutSecs: Int)
   view Driver
 
-  def fetchSchema(table: String): String =
+  def fetchSchema(ref: TableRef): String =
+    val table = ref.name
     val conn = connect()
     val cur  = conn.cursor()
-    val _ ~ dbSchema = splitLocation()
-    match py.try(cur.execute("""
-      SELECT column_name, full_data_type, is_nullable
-      FROM information_schema.columns
-      WHERE table_schema = ? AND table_name = ?
-      ORDER BY ordinal_position
-    """, py.list(dbSchema, table)))
-    case Err(_) =>
-      conn.close()
-      ""
+    val cfgCatalog ~ cfgSchema = splitLocation()
+    val catalog  = if ref.catalog != "" then ref.catalog else cfgCatalog
+    val dbSchema = if ref.schema  != "" then ref.schema  else cfgSchema
+    val infoSchema =
+      if catalog == "" then "information_schema"
+      else "`" + catalog.replace("`", "``") + "`.information_schema"
+    var lines: List[String] = []
+    match py.try(cur.execute(
+      "SELECT column_name, full_data_type, is_nullable FROM " + infoSchema + ".columns" +
+      " WHERE table_schema = ? AND table_name = ? ORDER BY ordinal_position",
+      py.list(dbSchema, table)))
+    case Err(_) => pass
     case Ok(_) =>
-      val rows = cur.fetchall()
-      if py.len(rows) == 0 then
-        conn.close()
-        ""
-      else
-        var lines: List[String] = []
-        for row in py.iter(rows) do
-          val colName  = row[0].asString
-          val dataType = row[1].asString
-          val nullable = row[2].asString == "YES"
-          var colDef   = "  " + colName + " " + dataType
-          if !nullable then colDef = colDef + " NOT NULL"
-          lines = lines + colDef
-        conn.close()
-        "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
+      for row in py.iter(cur.fetchall()) do
+        var colDef = "  " + row[0].asString + " " + row[1].asString
+        if row[2].asString != "YES" then colDef = colDef + " NOT NULL"
+        lines = lines + colDef
+    // information_schema.columns can be empty for a table nobody has touched
+    // yet (Databricks fills it lazily, e.g. in the samples catalog):
+    // DESCRIBE TABLE always answers.
+    if lines.isEmpty then
+      val target = [catalog, dbSchema, table].select(p => p != "")
+                     .map(p => "`" + p.replace("`", "``") + "`").join(".")
+      match py.try(cur.execute("DESCRIBE TABLE " + target))
+      case Err(_) => pass
+      case Ok(_)  =>
+        var done = false
+        for row in py.iter(cur.fetchall()) do
+          // Columns come first; a blank row or "# Partition Information" ends them.
+          val name = strOrEmpty(row[0])
+          if name == "" || name.startsWith("#") then done = true
+          if !done then lines = lines + ("  " + name + " " + strOrEmpty(row[1]))
+    conn.close()
+    if lines.isEmpty then ""
+    else "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
     val conn = connect()
@@ -83,6 +94,9 @@ class DatabricksDriver(host: String, httpPath: String, token: String, schema: St
       SqlOk(cols, rows, rows.size)
 
   // ── private ─────────────────────────────────────────────────────────────────
+
+  private def strOrEmpty(v: py.Dynamic): String =
+    if py.module("builtins").isinstance(v, py.module("builtins").str).asBool then v.asString else ""
 
   // catalog ~ schema from the schema field ("samples.tpch" or "tpch").
   private def splitLocation(): String ~ String =

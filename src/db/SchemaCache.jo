@@ -6,6 +6,10 @@
   ! Filled by DbPool.refreshSchema(dsId) (live load) and DbPool.loadStoredSchema
   ! (from MetadataStore). Reads are served via DbPool.schema(dsId) and
   ! DbPool.schemas(blacklist).
+  !
+  ! Tables are keyed by their shortest name from the source's default
+  ! namespace (see shortName), so a single-schema source looks exactly as it
+  ! did before scopes: bare names.
 //]
 
 namespace admin.db
@@ -17,16 +21,28 @@ private class CachedEntry(
   name:    String,
   tables:  List[String],
   columns: Map[String, List[Column]],
-  info:    Map[String, TableInfo])
+  info:    Map[String, TableInfo],
+  refs:    Map[String, SqlTableRef])
 
 private class SchemaCache
   private var cache: Map[String, CachedEntry] = Map()
   private val lock = threading.Lock()
 
-  def update(dsId: String, name: String, snap: MetaSnapshot): Unit =
+  def update(dsId: String, name: String, entries: List[TableEntry], ns: SqlNamespace): Unit =
+    var keys: List[String] = []
+    var columns: Map[String, List[Column]] = Map()
     var info: Map[String, TableInfo] = Map()
-    for t in snap.tables do info = info ++ Map(t.name ~ t)
-    val entry = new CachedEntry(name, snap.tables.map(t => t.name), snap.columns, info)
+    var refs: Map[String, SqlTableRef] = Map()
+    for e in entries do
+      val key = shortName(ns, e.ref)
+      keys    = keys + key
+      columns = columns ++ Map(key ~ e.columns)
+      info    = info ++ Map(key ~ e.info)
+      refs    = refs ++ Map(key ~ e.ref)
+    // Default-namespace tables (bare keys) first, so prompt caps cut the
+    // extra namespaces before them.
+    val ordered = keys.sortBy(k => (if k.contains(".") then "1" else "0") + k)
+    val entry = new CachedEntry(name, ordered, columns, info, refs)
     lock.acquire()
     cache = cache ++ Map(dsId ~ entry)
     lock.release()
@@ -34,7 +50,7 @@ private class SchemaCache
   //[ Return the cached schema for one datasource, or None if not yet cached. //]
   def get(dsId: String): Option[DsSchema] =
     lock.acquire()
-    val result = cache.getOpt(dsId).map(e => new DsSchema(dsId, e.name, e.tables, e.columns, e.info))
+    val result = cache.getOpt(dsId).map(e => toSchema(dsId, e))
     lock.release()
     result
 
@@ -48,8 +64,7 @@ private class SchemaCache
     for ds in datasources if !blacklist.contains(ds.id) do
       match cache.getOpt(ds.id)
       case None    => pass
-      case Some(e) =>
-        result = result + new DsSchema(ds.id, e.name, e.tables, e.columns, e.info)
+      case Some(e) => result = result + toSchema(ds.id, e)
     lock.release()
     result
 
@@ -58,4 +73,7 @@ private class SchemaCache
     lock.acquire()
     cache = cache.remove(dsId)
     lock.release()
+
+  private def toSchema(dsId: String, e: CachedEntry): DsSchema =
+    new DsSchema(dsId, e.name, e.tables, e.columns, e.info, e.refs)
 end

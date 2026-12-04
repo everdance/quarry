@@ -9,11 +9,13 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sandbox.guard.TableRef
 
 class SqliteDriver(path: String, timeoutSecs: Int)
   view Driver
 
-  def fetchSchema(table: String): String =
+  def fetchSchema(ref: TableRef): String =
+    val table = ref.name
     val conn = connect()
     val cur = conn.execute(
       "SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)", py.list(table))

@@ -20,7 +20,7 @@ namespace admin.db
 import admin.DataSource
 
 class RedshiftAdapter(ds: DataSource)
-  private val schema = if ds.schema != "" then ds.schema else "public"
+  private val defaultSchema = if ds.schema != "" then ds.schema else "public"
   private val conn   =
     val port = if ds.port != 0 then ds.port else 5439
     val c = py.module("redshift_connector").connect(host=ds.host, database=ds.database, user=ds.user,
@@ -55,7 +55,26 @@ class RedshiftAdapter(ds: DataSource)
     ! from svv_table_info.tbl_rows, which only lists tables the user may see
     ! stats for; anything missing gets -1 (DbPool then counts it exactly).
   //]
-  def loadMetadata(): Result[MetaSnapshot, String] =
+  def listNamespaces(): Result[List[String ~ String], String] =
+    val cur = conn.cursor()
+    match py.try(cur.execute("""
+      SELECT nspname FROM pg_catalog.pg_namespace
+      WHERE left(nspname, 3) <> 'pg_' AND nspname <> 'information_schema'
+        AND nspname <> 'catalog_history'
+      ORDER BY nspname
+    """))
+    case Err(e) =>
+      conn.rollback()
+      Err(e.message)
+    case Ok(_) =>
+      var out: List[String ~ String] = []
+      for row in py.iter(cur.fetchall()) do
+        out = out + (ds.database ~ row[0].asString)
+      Ok(out)
+
+  // inSchema "" = the configured schema. The catalog is the connection's database.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val schema = if inSchema != "" then inSchema else defaultSchema
     val cur = conn.cursor()
     var estimates: Map[String, Int] = Map()
     match py.try(cur.execute("""

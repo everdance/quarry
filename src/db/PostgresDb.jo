@@ -14,12 +14,12 @@ import admin.DataSource
 
 class PostgresAdapter(ds: DataSource)
   private val port   = if ds.port != 0 then ds.port else 5432
-  private val schema = if ds.schema != "" then ds.schema else "public"
+  private val defaultSchema = if ds.schema != "" then ds.schema else "public"
   private val conn   =
     val c = py.module("psycopg2").connect(host=ds.host, user=ds.user, password=ds.password,
                                           dbname=ds.database, port=port)
     val cur = c.cursor()
-    cur.execute("SET search_path TO " + schema)
+    cur.execute("SET search_path TO " + defaultSchema)
     if ds.queryTimeout > 0 then
       cur.execute("SET statement_timeout = " + (ds.queryTimeout * 1000).toString)
     c.commit()
@@ -50,7 +50,25 @@ class PostgresAdapter(ds: DataSource)
     ! has never been analyzed (DbPool then counts it exactly). Partitions are
     ! listed through their parent only.
   //]
-  def loadMetadata(): Result[MetaSnapshot, String] =
+  def listNamespaces(): Result[List[String ~ String], String] =
+    val cur = conn.cursor()
+    match py.try(cur.execute("""
+      SELECT nspname FROM pg_catalog.pg_namespace
+      WHERE left(nspname, 3) <> 'pg_' AND nspname <> 'information_schema'
+      ORDER BY nspname
+    """))
+    case Err(e) =>
+      conn.rollback()
+      Err(e.message)
+    case Ok(_) =>
+      var out: List[String ~ String] = []
+      for row in py.iter(cur.fetchall()) do
+        out = out + (ds.database ~ row[0].asString)
+      Ok(out)
+
+  // inSchema "" = the configured schema. The catalog is the connection's database.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val schema = if inSchema != "" then inSchema else defaultSchema
     val cur = conn.cursor()
     match py.try(cur.execute("""
       SELECT c.relname,

@@ -4,6 +4,7 @@
   ! the kind-specific fields stored in the `extra` JSON column:
   !   - Databricks: http_path
   !   - Snowflake:  warehouse
+  !   - any kind:   scope (extra namespaces, M5.4)
   !
   ! Regression: saving a Databricks or Snowflake source used to crash with
   ! "TypeError: Object of type jo_Map1 is not JSON serializable".
@@ -59,6 +60,27 @@ def datasourceRepoSuite(): Unit receives thisSuite =
       checkEquals("extra column", rawExtra(dsn, "pg"), "")
       cleanup(dsn)
 
+    test: "scope round-trips beside http_path", () =>
+      val dsn = freshAdminDb()
+      val base = makeDs("dbs", "databricks", warehouse = "", httpPath = "/p")
+      DatasourceRepo.save(dsn, new DataSource(id = base.id, name = base.name, kind = base.kind,
+        dsn = base.dsn, host = base.host, port = base.port, user = base.user,
+        password = base.password, database = base.database, schema = "samples.tpch",
+        warehouse = base.warehouse, httpPath = base.httpPath, scope = "samples.*, workspace.default",
+        poolSize = 0, queryTimeout = 0))
+      val ds = loadOne(dsn, "dbs")
+      checkEquals("scope", ds.scope, "samples.*, workspace.default")
+      checkEquals("http_path", ds.httpPath, "/p")
+      cleanup(dsn)
+
+    test: "a source saved with only a schema loads it as its scope", () =>
+      val dsn = freshAdminDb()
+      DatasourceRepo.save(dsn, makeDs("legacy", "postgres", warehouse = "", httpPath = ""))
+      val ds = loadOne(dsn, "legacy")
+      checkEquals("scope", ds.scope, "s")
+      checkEquals("schema kept", ds.schema, "s")
+      cleanup(dsn)
+
     test: "re-saving with the field cleared removes it", () =>
       val dsn = freshAdminDb()
       DatasourceRepo.save(dsn, makeDs("sf2", "snowflake", warehouse = "OLD_WH", httpPath = ""))
@@ -83,6 +105,7 @@ private def makeDs(id: String, kind: String, warehouse: String, httpPath: String
     schema       = "s",
     warehouse    = warehouse,
     httpPath     = httpPath,
+    scope        = "",
     poolSize     = 0,
     queryTimeout = 0)
 

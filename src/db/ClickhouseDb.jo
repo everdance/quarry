@@ -22,7 +22,7 @@ namespace admin.db
 import admin.DataSource
 
 class ClickhouseAdapter(ds: DataSource)
-  private val database = ds.database
+  private val defaultDatabase = ds.database
   private val client   =
     val port     = if ds.port != 0 then ds.port else 8123
     val settings =
@@ -62,7 +62,21 @@ class ClickhouseAdapter(ds: DataSource)
     ! views and engines that don't track it). ClickHouse PKs are the ORDER BY
     ! key; is_in_primary_key reflects that. Nullable types look like Nullable(T).
   //]
-  def loadMetadata(): Result[MetaSnapshot, String] =
+  //[ Databases on the server, minus ClickHouse's own. //]
+  def listNamespaces(): Result[List[String ~ String], String] =
+    match py.try(client.query(
+      "SELECT name FROM system.databases" +
+      " WHERE name NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema') ORDER BY name"))
+    case Err(e)  => Err(e.message)
+    case Ok(res) =>
+      var out: List[String ~ String] = []
+      for row in py.iter(res.result_rows) do
+        out = out + ("" ~ row[0].asString)
+      Ok(out)
+
+  // inSchema = a database name; "" = the connection's database.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val database = if inSchema != "" then inSchema else defaultDatabase
     val db = "'" + database.replace("\\", "\\\\").replace("'", "\\'") + "'"
     val tres = py.try(client.query(
       "SELECT name, engine, total_rows, comment FROM system.tables" +

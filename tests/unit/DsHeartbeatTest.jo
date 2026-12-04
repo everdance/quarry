@@ -63,4 +63,4 @@ private def ds(httpPath: String, warehouse: String, password: String): DataSourc
     id = "x", name = "X", kind = "databricks", dsn = "",
     host = "h.cloud.databricks.com", port = 0, user = "", password = password,
     database = "", schema = "main.default", warehouse = warehouse, httpPath = httpPath,
-    poolSize = 0, queryTimeout = 0)
+    scope = "", poolSize = 0, queryTimeout = 0)

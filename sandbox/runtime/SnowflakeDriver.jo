@@ -22,19 +22,23 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sandbox.guard.TableRef
 
 class SnowflakeDriver(account: String, user: String, password: String, database: String, warehouse: String, schema: String, timeoutSecs: Int)
   view Driver
 
-  def fetchSchema(table: String): String =
+  def fetchSchema(ref: TableRef): String =
+    val table = ref.name
     val conn = connect()
     val cur  = conn.cursor()
-    match py.try(cur.execute("""
-      SELECT column_name, data_type, is_nullable
-      FROM information_schema.columns
-      WHERE table_schema = %s AND table_name = %s
-      ORDER BY ordinal_position
-    """, py.list(schema.toUpper(), table.toUpper())))
+    val sch = if ref.schema != "" then ref.schema else schema
+    val infoSchema =
+      if ref.catalog == "" then "information_schema"
+      else "\"" + ref.catalog.replace("\"", "\"\"") + "\".information_schema"
+    match py.try(cur.execute(
+      "SELECT column_name, data_type, is_nullable FROM " + infoSchema + ".columns" +
+      " WHERE table_schema = %s AND table_name = %s ORDER BY ordinal_position",
+      py.list(sch.toUpper(), table.toUpper())))
     case Err(_) =>
       conn.close()
       ""

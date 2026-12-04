@@ -14,6 +14,7 @@ namespace admin
 
 import jo.IO.stdout
 import harpe.util.Clock
+import harpe.util.Process
 import harpe.ffi.json
 import harpe.server.Http.Status
 import harpe.server.Http.Mime
@@ -37,6 +38,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
   private var sourceStatus: Map[String, DsStatus] = Map()
   private var starterCache: Map[String, py.List]  = Map()
   private var checkedConfig: Map[String, String]  = Map()   // dsId → fingerprint last checked
+  private var checking: List[String]             = []      // dsIds with a background check running
 
   private val HEARTBEAT_SECS   = 10.0
   private val MAX_BACKOFF_SECS = 300.0
@@ -132,6 +134,26 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     record(dsId, ds.name, finalOk, finalErr)
     finalOk ~ finalErr
 
+  //[ Check a just-saved datasource on a background thread: connect and load
+    ! its schema (testConnection with reload), so saving never waits on the
+    ! source. Until it finishes, the status endpoint reports it as checking.
+    ! Its fingerprint is recorded first so the heartbeat doesn't check it again.
+  //]
+  def checkInBackground(dsId: String): Unit =
+    match db.listDatasources().find(d => d.id == dsId)
+    case None     => pass
+    case Some(ds) =>
+      checkedConfig = checkedConfig ++ Map(dsId ~ connFingerprint(ds))
+      sourceStatus  = sourceStatus.remove(dsId)
+      checking      = checking + dsId
+      Process.daemon(() => backgroundCheck(ds)).start()
+
+  private def backgroundCheck(ds: DataSource): Unit =
+    match py.try(testConnection(ds.id, true))
+    case Ok(_)  => pass
+    case Err(e) => record(ds.id, ds.name, false, e.message)
+    checking = checking.select(c => c != ds.id)
+
   //[ POST /admin/datasources/test — Body: { "id": "dsId" }. Returns { ok, error }. //]
   def handleTestConnection(): Response receives request =
     val body = request.json().getOrElse(py.dict())
@@ -163,16 +185,31 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
         if wait > MAX_BACKOFF_SECS then wait = MAX_BACKOFF_SECS
         Clock.now() - s.lastChecked >= wait
 
-  //[ GET /api/datasources/status — cached liveness for each datasource. //]
+  //[ GET /api/datasources/status — cached liveness for each datasource.
+    ! checking = a background check (after a save) is still running; such a
+    ! source has no result yet and is reported available so clients don't
+    ! flag it as down.
+  //]
   def handleSourceStatus(): Response =
     val arr = py.list()
-    for _ ~ s in sourceStatus do
+    val busy = checking
+    for _ ~ s in sourceStatus if !busy.contains(s.id) do
       arr.append(py.dict:
         "id"           ~ s.id
         "name"         ~ s.name
         "available"    ~ s.available
+        "checking"     ~ false
         "error"        ~ s.error
         "last_checked" ~ s.lastChecked)
+    for id in busy do
+      val name = db.listDatasources().find(d => d.id == id).map(d => d.name).getOrElse(id)
+      arr.append(py.dict:
+        "id"           ~ id
+        "name"         ~ name
+        "available"    ~ true
+        "checking"     ~ true
+        "error"        ~ ""
+        "last_checked" ~ 0.0)
     Response.json(py.dict("datasources" ~ arr))
 
   //[ GET /api/tables — all data tables across all datasources with column info. //]
@@ -217,10 +254,10 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     if user.dsBlacklist.contains(dsId) then
       return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
 
-    val tables = db.schema(dsId).map(s => s.tables).getOrElse([])
+    val allowed = db.schema(dsId).map(s => s.tables.map(t => s.refs.getOpt(t).getOrElse(new SqlTableRef("", "", t)))).getOrElse([])
     val source = db.listDatasources().find(d => d.id == dsId)
     val ns     = source.map(d => namespaceOf(d)).getOrElse(new SqlNamespace("", "", ""))
-    if DB.validateQuery(sql, tables, ns) is Some(err) then
+    if DB.validateQuery(sql, allowed, ns) is Some(err) then
       return Response.json(py.dict("type" ~ "error", "message" ~ err))
     val used   = tablesIn(sql, ns).join(",")
 

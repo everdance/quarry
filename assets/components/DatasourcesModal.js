@@ -1,4 +1,14 @@
-// DatasourcesModal — admin panel for managing data sources
+// DatasourcesModal — admin panel for managing data sources.
+//
+// Two views:
+//   list — every source with its status, Test / Edit / Remove, and an
+//          "Add data source" button
+//   form — one form for adding or editing a source; replaces the list
+//
+// Saving returns at once: the server checks the connection and loads the
+// schema in the background, and reports the source as "checking" on
+// /api/datasources/status. While any source is checking, this modal polls
+// that endpoint and shows the outcome on the row.
 window.AppComponents = window.AppComponents || {};
 window.AppComponents.DatasourcesModal = {
   setup: function () {
@@ -8,189 +18,267 @@ window.AppComponents.DatasourcesModal = {
 
     var store = AppStore.store;
 
-    var datasources = ref([]);
-    var dsError = ref('');
-    var dsFlash = ref('');
-    var editingDsId = ref(null);   // id of the row currently being edited, or null
-
     var KINDS = ['postgres', 'mysql', 'sqlite', 'bigquery', 'snowflake',
                  'redshift', 'clickhouse', 'databricks'];
-
     var DEFAULT_PORTS = { postgres: 5432, redshift: 5439, mysql: 3306, clickhouse: 8123 };
 
-    function emptyDs() {
+    var view        = ref('list');     // 'list' | 'form'
+    var datasources = ref([]);
+    var flash       = ref('');
+    var status      = reactive({});    // dsId → { available, checking, error }
+    var testResults = reactive({});    // dsId → { busy, ok, error }
+
+    function emptyForm() {
       return {
         id: '', name: '', kind: 'postgres',
         host: '', port: 5432,
         username: '', password: '',
-        database_name: '', schema_name: '',
-        warehouse: '', http_path: '',
+        database_name: '',
+        warehouse: '', http_path: '', scope: '',
         pool_size: 0, query_timeout: 0,
-        _isNew: true,
       };
     }
+    var form      = reactive(emptyForm());
+    var formIsNew = ref(true);
+    var formError = ref('');
+    var saving    = ref(false);
 
-    var newDs = reactive(emptyDs());
-
-    watch(function () { return newDs.kind; }, function (k) {
-      newDs.port = DEFAULT_PORTS[k] || 0;
-      newDs.warehouse = '';
-      newDs.http_path = '';
+    // A new source's kind decides its default port.
+    watch(function () { return form.kind; }, function (k) {
+      if (formIsNew.value) form.port = DEFAULT_PORTS[k] || 0;
     });
 
-    function refreshDs() {
-      AppStore.loadAdminDatasources().then(function (list) {
+    // ── list ─────────────────────────────────────────────────────────────────
+
+    function refreshList() {
+      return AppStore.loadAdminDatasources().then(function (list) {
         datasources.value = list;
-        // Keep editingDsId in sync — clear if the row was removed
-        if (editingDsId.value && !list.find(function(d){ return d.id === editingDsId.value; })) {
-          editingDsId.value = null;
-        }
       });
     }
 
-    // Per-row edit state: reactive map keyed by ds.id
-    var editForms = reactive({});
+    var pollTimer = null;
 
-    function startEdit(ds) {
-      // Parse extra JSON for warehouse / http_path
-      var extra = {};
-      try { extra = ds.extra ? JSON.parse(ds.extra) : {}; } catch(e) {}
-      editForms[ds.id] = {
-        id: ds.id,
-        name: ds.name,
-        kind: ds.kind,
-        host: ds.host,
-        port: ds.port,
-        username: ds.username,
-        password: '',           // never prefill password
-        database_name: ds.database_name,
-        schema_name: ds.schema_name,
-        warehouse: extra.warehouse || '',
-        http_path: extra.http_path || '',
-        pool_size: ds.pool_size,
-        query_timeout: ds.query_timeout,
-      };
-      editingDsId.value = ds.id;
-    }
-
-    function cancelEdit() {
-      editingDsId.value = null;
-    }
-
-    function buildPayload(form) {
-      var payload = {
-        id: form.id.trim(), name: form.name.trim(), kind: form.kind,
-        host: form.host, port: form.port,
-        username: form.username, password: form.password,
-        database_name: form.database_name, schema_name: form.schema_name,
-        pool_size: form.pool_size, query_timeout: form.query_timeout,
-      };
-      var extra = {};
-      if (form.warehouse) extra.warehouse = form.warehouse;
-      if (form.http_path) extra.http_path = form.http_path;
-      if (Object.keys(extra).length) payload.extra = extra;
-      return payload;
-    }
-
-    function saveEdit(dsId) {
-      dsError.value = '';
-      var form = editForms[dsId];
-      if (!form.name.trim()) { dsError.value = 'Name is required.'; return; }
-      AppStore.saveAdminDatasource(buildPayload(form))
-        .then(function (data) {
-          if (data.error) { dsError.value = data.error; return; }
-          editingDsId.value = null;
-          dsFlash.value = 'Saved!';
-          setTimeout(function () { dsFlash.value = ''; }, 2000);
+    //[ Load statuses; keep polling while a background check is running. When
+    //  one finishes, the sidebar's table list and status dots are refreshed.
+    //]
+    function refreshStatus() {
+      return AppStore.loadDsStatus().then(function (list) {
+        var finished = false;
+        var anyChecking = false;
+        list.forEach(function (s) {
+          var prev = status[s.id];
+          if (prev && prev.checking && !s.checking) finished = true;
+          if (s.checking) anyChecking = true;
+          status[s.id] = { available: !!s.available, checking: !!s.checking, error: s.error || '' };
+        });
+        if (finished) {
           AppStore.loadTableList();
-          refreshDs();
-        })
-        .catch(function () { dsError.value = 'Request failed.'; });
+          AppStore.checkDsStatus();
+        }
+        clearTimeout(pollTimer);
+        pollTimer = null;
+        if (anyChecking && store.datasourcesOpen) pollTimer = setTimeout(refreshStatus, 1500);
+      });
     }
 
-    function resetDsForm() {
-      Object.assign(newDs, emptyDs());
-    }
-
-    function saveDs() {
-      dsError.value = '';
-      if (!newDs.id.trim() || !newDs.name.trim() || !newDs.kind) {
-        dsError.value = 'ID, name, and kind are required.';
-        return;
+    watch(function () { return store.datasourcesOpen; }, function (open) {
+      if (open) {
+        view.value = 'list';
+        refreshList();
+        refreshStatus();
+      } else {
+        clearTimeout(pollTimer);
+        pollTimer = null;
       }
-      AppStore.saveAdminDatasource(buildPayload(newDs))
-        .then(function (data) {
-          if (data.error) { dsError.value = data.error; return; }
-          resetDsForm();
-          dsFlash.value = 'Added!';
-          setTimeout(function () { dsFlash.value = ''; }, 2000);
-          AppStore.loadTableList();
-          refreshDs();
-        })
-        .catch(function () { dsError.value = 'Request failed.'; });
-    }
+    });
 
-    function deleteDs(id, name) {
-      if (!confirm('Remove datasource "' + name + '"?\nActive sessions will not be affected until reloaded.')) return;
-      AppStore.deleteAdminDatasource(id)
-        .then(function (data) {
-          if (data.ok) {
-            if (editingDsId.value === id) editingDsId.value = null;
-            AppStore.loadTableList();
-            refreshDs();
-          }
-        })
-        .catch(function () {});
+    function statusOf(ds) {
+      var t = testResults[ds.id];
+      if (t && t.busy) return { cls: 'busy', text: 'Testing…', error: '' };
+      var s = status[ds.id];
+      if (s && s.checking) return { cls: 'busy', text: 'Checking…', error: '' };
+      if (t && t.ok === false) return { cls: 'bad', text: 'Failed', error: t.error };
+      if (t && t.ok === true) return { cls: 'ok', text: 'Connected', error: '' };
+      if (!s) return { cls: '', text: '', error: '' };
+      return s.available ? { cls: 'ok', text: 'Connected', error: '' }
+                         : { cls: 'bad', text: 'Unreachable', error: s.error };
     }
-
-    // ── Test connection ──────────────────────────────────────────────────────
-    // Per-row result: { busy: bool, ok: bool|null, error: string }
-    var testResults = reactive({});
 
     function testDs(id) {
       testResults[id] = { busy: true, ok: null, error: '' };
       AppStore.testAdminDatasource(id)
         .then(function (data) {
           testResults[id] = { busy: false, ok: !!data.ok, error: data.ok ? '' : (data.error || 'Connection failed') };
+          refreshStatus();
         })
         .catch(function () {
           testResults[id] = { busy: false, ok: false, error: 'Request failed.' };
         });
     }
 
-    // Field visibility helpers — take a kind string directly (works for both new + edit forms)
+    function deleteDs(ds) {
+      if (!confirm('Remove data source "' + ds.name + '"?\nActive sessions will not be affected until reloaded.')) return;
+      AppStore.deleteAdminDatasource(ds.id)
+        .then(function (data) {
+          if (data.ok) {
+            delete status[ds.id];
+            delete testResults[ds.id];
+            AppStore.loadTableList();
+            refreshList();
+          }
+        })
+        .catch(function () {});
+    }
+
+    function showFlash(text) {
+      flash.value = text;
+      setTimeout(function () { if (flash.value === text) flash.value = ''; }, 4000);
+    }
+
+    // ── form ─────────────────────────────────────────────────────────────────
+
+    function openAdd() {
+      formIsNew.value = true;
+      Object.assign(form, emptyForm());
+      formError.value = '';
+      view.value = 'form';
+    }
+
+    function openEdit(ds) {
+      var extra = {};
+      try { extra = ds.extra ? JSON.parse(ds.extra) : {}; } catch (e) {}
+      formIsNew.value = false;
+      Object.assign(form, {
+        id: ds.id, name: ds.name, kind: ds.kind,
+        host: ds.host, port: ds.port,
+        username: ds.username,
+        password: '',                                   // never prefilled; blank = keep
+        database_name: ds.database_name,
+        warehouse: extra.warehouse || '',
+        http_path: extra.http_path || '',
+        scope: extra.scope || ds.schema_name || '',      // legacy: schema → scope
+        pool_size: ds.pool_size, query_timeout: ds.query_timeout,
+      });
+      formError.value = '';
+      view.value = 'form';
+    }
+
+    function closeForm() {
+      view.value = 'list';
+      formError.value = '';
+    }
+
+    function buildPayload() {
+      var payload = {
+        id: form.id.trim(), name: form.name.trim(), kind: form.kind,
+        host: form.host, port: form.port,
+        username: form.username, password: form.password,
+        database_name: form.database_name,
+        pool_size: form.pool_size, query_timeout: form.query_timeout,
+      };
+      var extra = {};
+      if (form.warehouse) extra.warehouse = form.warehouse;
+      if (form.http_path) extra.http_path = form.http_path;
+      if (form.scope && form.scope.trim()) extra.scope = form.scope.trim();
+      if (Object.keys(extra).length) payload.extra = extra;
+      return payload;
+    }
+
+    function save() {
+      formError.value = '';
+      if (!form.id.trim() || !form.name.trim()) {
+        formError.value = 'ID and name are required.';
+        return;
+      }
+      if (formIsNew.value && datasources.value.some(function (d) { return d.id === form.id.trim(); })) {
+        formError.value = 'A data source with ID "' + form.id.trim() + '" already exists.';
+        return;
+      }
+      saving.value = true;
+      var payload = buildPayload();
+      AppStore.saveAdminDatasource(payload)
+        .then(function (data) {
+          saving.value = false;
+          if (data.error) { formError.value = data.error; return; }
+          // The server now checks the source in the background.
+          delete testResults[payload.id];
+          status[payload.id] = { available: true, checking: true, error: '' };
+          showFlash((formIsNew.value ? 'Added' : 'Saved') + ' “' + payload.name + '”. Checking the connection…');
+          view.value = 'list';
+          refreshList();
+          refreshStatus();
+        })
+        .catch(function () {
+          saving.value = false;
+          formError.value = 'Request failed.';
+        });
+    }
+
+    // ── field helpers (by kind) ──────────────────────────────────────────────
+
     function showPort(kind)      { return ['postgres','mysql','redshift','clickhouse'].indexOf(kind) !== -1; }
     function showCreds(kind)     { return kind !== 'sqlite' && kind !== 'bigquery'; }
     function showDatabase(kind)  { return ['postgres','mysql','redshift','snowflake','clickhouse'].indexOf(kind) !== -1; }
-    function showSchema(kind)    { return kind !== 'sqlite'; }
     function showWarehouse(kind) { return kind === 'snowflake'; }
     function showHttpPath(kind)  { return kind === 'databricks'; }
     function hostLabel(kind)     { return kind === 'sqlite' ? 'File path' : kind === 'bigquery' ? 'Project ID' : 'Host'; }
-    function schemaLabel(kind)   { return kind === 'bigquery' ? 'Dataset' : 'Schema'; }
     function passwordLabel(kind) { return kind === 'databricks' ? 'Token' : 'Password'; }
 
-    watch(function () { return store.datasourcesOpen; }, function (open) {
-      if (open) refreshDs();
-    });
+    // Scope: the namespaces a source covers. The first exact entry is the
+    // default where bare table names resolve. MySQL/ClickHouse: the Database
+    // field is the default; scope adds other databases.
+    function extraDatabasesOnly(kind) { return kind === 'mysql' || kind === 'clickhouse'; }
+    function showScope(kind)     { return kind !== 'sqlite'; }
+    function scopeLabel(kind) {
+      if (extraDatabasesOnly(kind)) return 'Other databases';
+      if (kind === 'bigquery') return 'Datasets';
+      return 'Schemas';
+    }
+    function scopePlaceholder(kind) {
+      if (kind === 'databricks') return 'samples.tpch, samples.*';
+      if (extraDatabasesOnly(kind)) return 'optional, e.g. sales, staging_*';
+      if (kind === 'bigquery') return 'sales, analytics_*';
+      if (kind === 'snowflake') return 'PUBLIC, STAGING_*';
+      return 'public, sales_*';
+    }
+    function scopeHelp(kind) {
+      if (extraDatabasesOnly(kind)) {
+        return 'Comma-separated; * and ? wildcards. Tables in the Database above keep bare names; ' +
+               'others are named database.table.';
+      }
+      var unit = kind === 'databricks' ? 'catalog.schema' : kind === 'bigquery' ? 'dataset' : 'schema';
+      return 'Comma-separated ' + unit + ' names; * and ? wildcards. The first entry is the default: ' +
+             'its tables keep bare names, others are qualified.' +
+             (kind === 'postgres' || kind === 'redshift' ? ' Empty = public.' : '');
+    }
 
     return {
-      store: store,
-      datasources: datasources, dsError: dsError, dsFlash: dsFlash,
-      newDs: newDs, KINDS: KINDS, editingDsId: editingDsId, editForms: editForms,
-      startEdit: startEdit, cancelEdit: cancelEdit, saveEdit: saveEdit,
-      saveDs: saveDs, deleteDs: deleteDs,
-      testResults: testResults, testDs: testDs,
+      store: store, KINDS: KINDS,
+      view: view, datasources: datasources, flash: flash,
+      statusOf: statusOf, testResults: testResults, testDs: testDs, deleteDs: deleteDs,
+      form: form, formIsNew: formIsNew, formError: formError, saving: saving,
+      openAdd: openAdd, openEdit: openEdit, closeForm: closeForm, save: save,
       showPort: showPort, showCreds: showCreds, showDatabase: showDatabase,
-      showSchema: showSchema, showWarehouse: showWarehouse, showHttpPath: showHttpPath,
-      hostLabel: hostLabel, schemaLabel: schemaLabel, passwordLabel: passwordLabel,
+      showWarehouse: showWarehouse, showHttpPath: showHttpPath,
+      hostLabel: hostLabel, passwordLabel: passwordLabel,
+      showScope: showScope, scopeLabel: scopeLabel, scopePlaceholder: scopePlaceholder,
+      scopeHelp: scopeHelp,
     };
   },
   template: `
     <div class="admin-modal" v-show="store.datasourcesOpen" @click.self="store.datasourcesOpen = false">
-      <div class="admin-box">
+      <div class="admin-box admin-box-resizable">
+
+        <!-- Header: title in the list, back + title in the form -->
         <div class="admin-head">
-          <span class="admin-title">Data Sources</span>
-          <span v-if="dsFlash" class="admin-head-flash">{{ dsFlash }}</span>
+          <button v-if="view === 'form'" class="icon-btn admin-back-btn" title="Back to the list" @click="closeForm()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+          <span class="admin-title">
+            {{ view === 'list' ? 'Data Sources' : formIsNew ? 'Add data source' : 'Edit ' + form.name }}
+          </span>
           <button class="icon-btn" title="Close" @click="store.datasourcesOpen = false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line>
@@ -198,170 +286,120 @@ window.AppComponents.DatasourcesModal = {
           </button>
         </div>
 
-        <div class="admin-scroll">
-          <div v-if="!datasources.length" class="admin-empty">No data sources yet. Add one below.</div>
-          <template v-for="ds in datasources" :key="ds.id">
-
-            <!-- Normal row -->
-            <div v-if="editingDsId !== ds.id" class="admin-ds-row">
-              <div class="admin-ds-row-main">
-                <span class="admin-ds-kind">{{ ds.kind }}</span>
-                <span class="admin-ds-name">{{ ds.name }}</span>
-                <span class="admin-ds-id-label">{{ ds.id }}</span>
-                <span class="admin-ds-host-label">{{ ds.host || '' }}</span>
+        <!-- ── List view ── -->
+        <template v-if="view === 'list'">
+          <div class="admin-ds-toolbar">
+            <span class="admin-ds-flash">{{ flash }}</span>
+            <button class="admin-ds-add-btn" @click="openAdd()">+ Add data source</button>
+          </div>
+          <div class="admin-scroll">
+            <div v-if="!datasources.length" class="admin-empty">No data sources yet.</div>
+            <template v-for="ds in datasources" :key="ds.id">
+              <div class="admin-ds-row">
+                <div class="admin-ds-row-main">
+                  <span class="admin-ds-kind">{{ ds.kind }}</span>
+                  <span class="admin-ds-name" :title="ds.name">{{ ds.name }}</span>
+                  <span class="admin-ds-id-label" :title="ds.id">{{ ds.id }}</span>
+                  <span class="admin-ds-host-label" :title="ds.host">{{ ds.host || '' }}</span>
+                </div>
+                <span v-if="statusOf(ds).text" class="admin-ds-status" :class="statusOf(ds).cls"
+                      :title="statusOf(ds).error">{{ statusOf(ds).text }}</span>
+                <div class="admin-ds-row-actions">
+                  <button class="admin-test-btn"
+                          :disabled="(testResults[ds.id] && testResults[ds.id].busy) || statusOf(ds).text === 'Checking…'"
+                          :title="ds.kind === 'databricks' || ds.kind === 'snowflake' || ds.kind === 'bigquery'
+                                  ? 'Test connection and reload the schema (may start the warehouse)'
+                                  : 'Test connection and reload the schema'"
+                          @click="testDs(ds.id)">Test</button>
+                  <button class="admin-edit-btn" title="Edit" @click="openEdit(ds)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                    </svg>
+                  </button>
+                  <button class="admin-del-btn" title="Remove" @click="deleteDs(ds)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path d="M19 6l-1 14H6L5 6"></path>
+                      <path d="M10 11v6"></path><path d="M14 11v6"></path>
+                    </svg>
+                  </button>
+                </div>
               </div>
-              <div class="admin-ds-row-actions">
-                <button class="admin-test-btn"
-                        :class="{ ok: testResults[ds.id] && testResults[ds.id].ok === true,
-                                  bad: testResults[ds.id] && testResults[ds.id].ok === false }"
-                        :disabled="testResults[ds.id] && testResults[ds.id].busy"
-                        :title="ds.kind === 'databricks' || ds.kind === 'snowflake' || ds.kind === 'bigquery'
-                                ? 'Test connection and reload the schema (may start the warehouse)'
-                                : 'Test connection and reload the schema'"
-                        @click="testDs(ds.id)">
-                  {{ testResults[ds.id] && testResults[ds.id].busy ? 'Testing…'
-                     : testResults[ds.id] && testResults[ds.id].ok === true ? 'Connected'
-                     : testResults[ds.id] && testResults[ds.id].ok === false ? 'Failed'
-                     : 'Test' }}
-                </button>
-                <button class="admin-edit-btn" title="Edit" @click="startEdit(ds)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                  </svg>
-                </button>
-                <button class="admin-del-btn" title="Remove" @click="deleteDs(ds.id, ds.name)">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="3 6 5 6 21 6"></polyline>
-                    <path d="M19 6l-1 14H6L5 6"></path>
-                    <path d="M10 11v6"></path><path d="M14 11v6"></path>
-                  </svg>
-                </button>
-              </div>
-            </div>
+              <div v-if="statusOf(ds).error" class="admin-ds-test-err">{{ statusOf(ds).error }}</div>
+            </template>
+          </div>
+        </template>
 
-            <!-- Inline edit form -->
-            <div v-else class="admin-ds-edit-form">
-              <div class="admin-ds-form">
-                <div class="admin-ds-fields2">
-                  <label class="admin-ds-field">
-                    <span>Name</span>
-                    <input type="text" autocomplete="off" v-model="editForms[ds.id].name">
-                  </label>
-                  <label class="admin-ds-field">
-                    <span>{{ hostLabel(editForms[ds.id].kind) }}</span>
-                    <input type="text" autocomplete="off" v-model="editForms[ds.id].host">
-                  </label>
-                </div>
-                <div class="admin-ds-fields2">
-                  <label v-if="showPort(editForms[ds.id].kind)" class="admin-ds-field">
-                    <span>Port</span>
-                    <input type="number" v-model.number="editForms[ds.id].port">
-                  </label>
-                  <label v-if="showCreds(editForms[ds.id].kind)" class="admin-ds-field">
-                    <span>Username</span>
-                    <input type="text" autocomplete="off" v-model="editForms[ds.id].username">
-                  </label>
-                  <label v-if="showCreds(editForms[ds.id].kind)" class="admin-ds-field">
-                    <span>{{ passwordLabel(editForms[ds.id].kind) }} (leave blank to keep)</span>
-                    <input type="password" autocomplete="new-password" v-model="editForms[ds.id].password">
-                  </label>
-                </div>
-                <div class="admin-ds-fields2">
-                  <label v-if="showDatabase(editForms[ds.id].kind)" class="admin-ds-field">
-                    <span>Database</span>
-                    <input type="text" autocomplete="off" v-model="editForms[ds.id].database_name">
-                  </label>
-                  <label v-if="showSchema(editForms[ds.id].kind)" class="admin-ds-field">
-                    <span>{{ schemaLabel(editForms[ds.id].kind) }}</span>
-                    <input type="text" autocomplete="off" v-model="editForms[ds.id].schema_name">
-                  </label>
-                </div>
-                <label v-if="showWarehouse(editForms[ds.id].kind)" class="admin-ds-field">
-                  <span>Warehouse</span>
-                  <input type="text" autocomplete="off" v-model="editForms[ds.id].warehouse">
+        <!-- ── Form view (add or edit) ── -->
+        <template v-else>
+          <div class="admin-scroll">
+            <div class="admin-ds-form">
+              <div class="admin-ds-fields2">
+                <label class="admin-ds-field">
+                  <span>Kind</span>
+                  <select v-if="formIsNew" v-model="form.kind">
+                    <option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option>
+                  </select>
+                  <input v-else type="text" :value="form.kind" disabled>
                 </label>
-                <label v-if="showHttpPath(editForms[ds.id].kind)" class="admin-ds-field">
-                  <span>HTTP Path</span>
-                  <input type="text" autocomplete="off" v-model="editForms[ds.id].http_path">
+                <label class="admin-ds-field">
+                  <span>ID</span>
+                  <input type="text" placeholder="e.g. mydb" autocomplete="off" v-model="form.id" :disabled="!formIsNew">
                 </label>
               </div>
-              <div class="admin-ds-edit-footer">
-                <button class="admin-ds-cancel-btn" @click="cancelEdit()">Cancel</button>
-                <button class="admin-ds-save-btn" @click="saveEdit(ds.id)">Save</button>
-              </div>
-            </div>
-
-            <div v-if="editingDsId !== ds.id && testResults[ds.id] && testResults[ds.id].ok === false"
-                 class="admin-ds-test-err">{{ testResults[ds.id].error }}</div>
-          </template>
-        </div>
-
-        <!-- Add new datasource form -->
-        <div class="admin-add-ds">
-          <div class="admin-ds-add-label">Add data source</div>
-          <div class="admin-ds-form">
-            <div class="admin-ds-fields2">
-              <label class="admin-ds-field">
-                <span>ID</span>
-                <input type="text" placeholder="e.g. mydb" autocomplete="off" v-model="newDs.id">
-              </label>
               <label class="admin-ds-field">
                 <span>Name</span>
-                <input type="text" placeholder="Display name" autocomplete="off" v-model="newDs.name">
+                <input type="text" placeholder="Display name" autocomplete="off" v-model="form.name">
               </label>
-            </div>
-            <label class="admin-ds-field">
-              <span>Kind</span>
-              <select v-model="newDs.kind">
-                <option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option>
-              </select>
-            </label>
-            <div class="admin-ds-fields2">
-              <label class="admin-ds-field" :class="{ 'admin-ds-span2': !showPort(newDs.kind) }">
-                <span>{{ hostLabel(newDs.kind) }}</span>
-                <input type="text" autocomplete="off" v-model="newDs.host">
-              </label>
-              <label v-if="showPort(newDs.kind)" class="admin-ds-field">
-                <span>Port</span>
-                <input type="number" v-model.number="newDs.port">
-              </label>
-            </div>
-            <div v-if="showCreds(newDs.kind)" class="admin-ds-fields2">
-              <label class="admin-ds-field">
-                <span>Username</span>
-                <input type="text" autocomplete="off" v-model="newDs.username">
-              </label>
-              <label class="admin-ds-field">
-                <span>{{ passwordLabel(newDs.kind) }}</span>
-                <input type="password" autocomplete="new-password" v-model="newDs.password">
-              </label>
-            </div>
-            <div class="admin-ds-fields2">
-              <label v-if="showDatabase(newDs.kind)" class="admin-ds-field">
+              <div class="admin-ds-fields2">
+                <label class="admin-ds-field" :class="{ 'admin-ds-span2': !showPort(form.kind) }">
+                  <span>{{ hostLabel(form.kind) }}</span>
+                  <input type="text" autocomplete="off" v-model="form.host">
+                </label>
+                <label v-if="showPort(form.kind)" class="admin-ds-field">
+                  <span>Port</span>
+                  <input type="number" v-model.number="form.port">
+                </label>
+              </div>
+              <div v-if="showCreds(form.kind)" class="admin-ds-fields2">
+                <label class="admin-ds-field">
+                  <span>Username</span>
+                  <input type="text" autocomplete="off" v-model="form.username">
+                </label>
+                <label class="admin-ds-field">
+                  <span>{{ passwordLabel(form.kind) }}</span>
+                  <input type="password" autocomplete="new-password" v-model="form.password"
+                         :placeholder="formIsNew ? '' : 'unchanged'">
+                </label>
+              </div>
+              <label v-if="showDatabase(form.kind)" class="admin-ds-field">
                 <span>Database</span>
-                <input type="text" autocomplete="off" v-model="newDs.database_name">
+                <input type="text" autocomplete="off" v-model="form.database_name">
               </label>
-              <label v-if="showSchema(newDs.kind)" class="admin-ds-field"
-                     :class="{ 'admin-ds-span2': !showDatabase(newDs.kind) }">
-                <span>{{ schemaLabel(newDs.kind) }}</span>
-                <input type="text" autocomplete="off" v-model="newDs.schema_name">
+              <label v-if="showWarehouse(form.kind)" class="admin-ds-field">
+                <span>Warehouse</span>
+                <input type="text" autocomplete="off" v-model="form.warehouse">
+              </label>
+              <label v-if="showHttpPath(form.kind)" class="admin-ds-field">
+                <span>HTTP Path</span>
+                <input type="text" placeholder="/sql/1.0/warehouses/…" autocomplete="off" v-model="form.http_path">
+              </label>
+              <label v-if="showScope(form.kind)" class="admin-ds-field">
+                <span>{{ scopeLabel(form.kind) }}</span>
+                <input type="text" autocomplete="off" v-model="form.scope" :placeholder="scopePlaceholder(form.kind)">
+                <small class="admin-ds-help">{{ scopeHelp(form.kind) }}</small>
               </label>
             </div>
-            <label v-if="showWarehouse(newDs.kind)" class="admin-ds-field">
-              <span>Warehouse</span>
-              <input type="text" autocomplete="off" v-model="newDs.warehouse">
-            </label>
-            <label v-if="showHttpPath(newDs.kind)" class="admin-ds-field">
-              <span>HTTP Path</span>
-              <input type="text" placeholder="/sql/1.0/warehouses/…" autocomplete="off" v-model="newDs.http_path">
-            </label>
           </div>
-          <div class="admin-ds-footer">
-            <button class="admin-ds-add-btn" @click="saveDs()">Add</button>
+          <div v-if="formError" class="admin-err">{{ formError }}</div>
+          <div class="admin-ds-form-footer">
+            <button class="admin-ds-cancel-btn" @click="closeForm()">Cancel</button>
+            <button class="admin-ds-save-btn" :disabled="saving" @click="save()">
+              {{ saving ? 'Saving…' : formIsNew ? 'Add' : 'Save' }}
+            </button>
           </div>
-        </div>
-        <div v-if="dsError" class="admin-err">{{ dsError }}</div>
+        </template>
       </div>
     </div>
   `

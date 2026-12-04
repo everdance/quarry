@@ -19,14 +19,16 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sandbox.guard.TableRef
 
 class ClickhouseDriver(host: String, port: Int, user: String, password: String, database: String, timeoutSecs: Int)
   view Driver
 
-  def fetchSchema(table: String): String =
+  def fetchSchema(ref: TableRef): String =
+    val table = ref.name
     val client = openClient()
     val sql    = "SELECT name, type, is_in_primary_key FROM system.columns" +
-                 " WHERE database = '" + database.replace("'", "\\'") + "'" +
+                 " WHERE database = '" + (if ref.schema != "" then ref.schema else database).replace("'", "\\'") + "'" +
                  " AND table = '" + table.replace("'", "\\'") + "'" +
                  " ORDER BY position"
     match py.try(client.query(sql))

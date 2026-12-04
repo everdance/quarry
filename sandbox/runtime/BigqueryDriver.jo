@@ -20,13 +20,16 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sandbox.guard.TableRef
 
 class BigqueryDriver(project: String, dataset: String, timeoutSecs: Int)
   view Driver
 
-  def fetchSchema(table: String): String =
+  def fetchSchema(ref: TableRef): String =
+    val table = ref.name
     val client   = openClient()
-    val tableRef = project + "." + dataset + "." + table
+    val tableRef = (if ref.catalog != "" then ref.catalog else project) + "." +
+                   (if ref.schema  != "" then ref.schema  else dataset) + "." + table
     match py.try(client.get_table(tableRef))
     case Err(_) =>
       client.close()
