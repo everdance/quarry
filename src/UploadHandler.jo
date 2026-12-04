@@ -5,9 +5,9 @@
   ! table, named after the sanitized filename.
   !
   ! The uploads datasource is injected into every sandbox guest environment as
-  ! id "__uploads__" with an empty table list, which signals SqlGuard to skip
-  ! the static whitelist and allow the agent to discover tables live via
-  ! sql.allowedTables().
+  ! id "__uploads__", with a scope covering every table of uploads.db. The
+  ! agent finds its tables through the uploads note in the prompt and the
+  ! discovery tools, which read uploads.db live.
 //]
 
 namespace admin

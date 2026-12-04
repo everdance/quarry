@@ -63,6 +63,21 @@ def tableHeading(name: String, info: Option[TableInfo]): String =
     val note  = if t.comment != "" then "  -- " + t.comment.replace("\n", " ") else ""
     "Table: " + name + kind + count + note
 
+//[ One table with its columns, as the prompt and describeTables show it:
+  !   Table: orders  (~1500 rows)  -- Customer orders
+  !     o_orderkey bigint  PK
+  !     o_comment string
+//]
+def tableBlock(name: String, info: TableInfo, columns: List[Column]): String =
+  var out = tableHeading(name, Some(info))
+  for col in columns do
+    val ann =
+      if col.pk then "  PK"
+      else if !col.nullable then "  not null"
+      else ""
+    out = out + "\n  " + col.name + " " + col.colType + ann
+  out
+
 //[ A datasource's heading line in the schema prompt block. Names the
   ! location unqualified table names resolve in, so the agent can tell
   ! "customer" means samples.tpch.customer, e.g.
@@ -258,41 +273,36 @@ class SessionHandlers(
   private def tools(id: String, user: UserAuth): Toolset receives appHome =
     val dataDir = os.path.abspath(Session.dataDir(id))
     SkillTools.toolset(os.path.join(home, "skills"))
+      ++ new DiscoveryTools(db, user, os.path.join(dataDir, "uploads.db")).toolset
       ++ runTool.toolset(guestEnv(dataDir, user))
 
   //[ Environment variables handed to every guest program for this user. //]
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
-    for s in db.schemas(user.dsBlacklist) do
-      match db.listDatasources().find(d => d.id == s.id)
-      case None     => pass
-      case Some(ds) =>
-        val catalog ~ schema = defaultNamespace(ds)
-        val refs = py.list()
-        for t in s.tables do
-          match s.refs.getOpt(t)
-          case Some(r) => refs.append(py.list(r.catalog, r.schema, r.name))
-          case None    => refs.append(py.list(catalog, schema, t))
-        dsArr.append(py.dict:
-          "id"            ~ ds.id
-          "kind"          ~ ds.kind
-          "dsn"           ~ ds.dsn
-          "host"          ~ ds.host
-          "port"          ~ ds.port
-          "user"          ~ ds.user
-          "password"      ~ ds.password
-          "database"      ~ ds.database
-          "schema"        ~ ds.schema
-          "warehouse"     ~ ds.warehouse
-          "http_path"     ~ ds.httpPath
-          "tables"          ~ refs
-          "dialect"         ~ sqlDialect(ds.kind)
-          "default_catalog" ~ catalog
-          "default_schema"  ~ schema
-          "can_write"     ~ user.canWrite
-          "query_timeout" ~ ds.queryTimeout)
-    // Always inject the session-scoped uploads datasource. Empty tables list tells
-    // SqlGuard to skip the static whitelist; the sandbox discovers actual tables live.
+    // Every visible source, loaded metadata or not: access is decided by
+    // the scope rule, not by which tables happen to be cached.
+    for ds in db.listDatasources() if !user.dsBlacklist.contains(ds.id) do
+      val catalog ~ schema = defaultNamespace(ds)
+      dsArr.append(py.dict:
+        "id"            ~ ds.id
+        "kind"          ~ ds.kind
+        "dsn"           ~ ds.dsn
+        "host"          ~ ds.host
+        "port"          ~ ds.port
+        "user"          ~ ds.user
+        "password"      ~ ds.password
+        "database"      ~ ds.database
+        "schema"        ~ ds.schema
+        "warehouse"     ~ ds.warehouse
+        "http_path"     ~ ds.httpPath
+        "scope"           ~ scopeJson(scopeRule(ds))
+        "dialect"         ~ sqlDialect(ds.kind)
+        "default_catalog" ~ catalog
+        "default_schema"  ~ schema
+        "can_write"     ~ user.canWrite
+        "query_timeout" ~ ds.queryTimeout)
+    // Always inject the session-scoped uploads datasource: every table of
+    // the session's uploads.db.
     dsArr.append(py.dict:
       "id"            ~ "__uploads__"
       "kind"          ~ "sqlite"
@@ -305,7 +315,7 @@ class SessionHandlers(
       "schema"        ~ ""
       "warehouse"     ~ ""
       "http_path"     ~ ""
-      "tables"          ~ py.list()
+      "scope"           ~ scopeJson(uploadsScope)
       "dialect"         ~ "sqlite"
       "default_catalog" ~ ""
       "default_schema"  ~ "main"
@@ -318,26 +328,15 @@ class SessionHandlers(
       "HARPE_MAX_EXPORT_ROWS"  ~ config.maxExportRows.toString,
       "HARPE_LLM_SAMPLE_ROWS"  ~ config.llmSampleRows.toString)
 
-  //[ Return true if a table name looks like a temp/staging/backup/archive table.
-    ! Used to heuristically de-prioritise noise tables in large schemas before
-    ! applying the TABLE_CAP hard limit.
+  //[ A scope rule as the sandbox reads it:
+    ! {"include": [[catalog, schema, table], ...], "exclude": [...]}.
   //]
-  private def isTempTable(name: String): Bool =
-    val n = py.dynamic(name).lower().asString
-    // Common prefixes
-    n.startsWith("tmp_")  || n.startsWith("temp_")   ||
-    n.startsWith("stg_")  || n.startsWith("staging_") ||
-    n.startsWith("bak_")  || n.startsWith("backup_")  ||
-    n.startsWith("old_")  || n.startsWith("arch_")    ||
-    n.startsWith("archive_") || n.startsWith("hist_") ||
-    // Common suffixes
-    n.endsWith("_tmp")  || n.endsWith("_temp")   ||
-    n.endsWith("_stg")  || n.endsWith("_staging") ||
-    n.endsWith("_bak")  || n.endsWith("_backup")  ||
-    n.endsWith("_old")  || n.endsWith("_arch")    ||
-    n.endsWith("_archive") || n.endsWith("_hist") ||
-    // Date-stamped  (e.g. orders_20240101, orders_2024_01)
-    n is `^.*_\d+$`
+  private def scopeJson(rule: ScopeRule): py.Dict =
+    val inc = py.list()
+    for r in rule.include do inc.append(py.list(r.catalog, r.schema, r.name))
+    val exc = py.list()
+    for r in rule.exclude do exc.append(py.list(r.catalog, r.schema, r.name))
+    py.dict("include" ~ inc, "exclude" ~ exc)
 
   // The schema block for a chat's first turn: the datasource listing plus
   // any uploaded tables.
@@ -376,16 +375,13 @@ class SessionHandlers(
   private def seenSchemaPath(sessionId: String): String receives appHome =
     os.path.join(Session.dataDir(sessionId), "schema-seen.txt")
 
-  //[ One section per visible datasource, with per-table columns and row
-    ! counts so the LLM can reason about data shape before writing SQL.
+  //[ One section per visible datasource.
     !
-    ! Three guards prevent the listing from blowing the context window on large schemas:
-    !   Heuristic filter — when tables exceed TABLE_CAP, strip likely temp/staging/backup
-    !                      tables by name pattern before applying the cap.
-    !   TABLE_CAP (50)   — only the first 50 tables per datasource are shown; a note
-    !                      tells the LLM how many were dropped.
-    !   COL_CAP   (500)  — if the shown tables still exceed 500 total columns, the
-    !                      datasource falls back to a names-only listing.
+    ! A small source (at most TABLE_CAP tables and COL_CAP columns) is listed
+    ! in full: every table with its columns and row counts, so the agent can
+    ! write SQL without looking anything up. A larger one gets an overview
+    ! (its schemas with table counts) and the agent uses the discovery tools
+    ! (listTables, searchTables, describeTables) for the rest.
   //]
   private def datasourceSections(user: UserAuth): List[String] =
     val schemas   = db.schemas(user.dsBlacklist)
@@ -394,48 +390,40 @@ class SessionHandlers(
     var sections: List[String] = []
 
     for s in schemas do
-      val heading = match db.listDatasources().find(d => d.id == s.id)
+      val source = db.listDatasources().find(d => d.id == s.id)
+      val heading = match source
         case Some(ds) => datasourceHeading(ds, s.name)
         case None     => "Datasource: \{s.name}  id: \{s.id}"
-      // When over the cap, heuristically filter temp/staging/backup tables first
-      val candidateTables =
-        if s.tables.length > TABLE_CAP then
-          val filtered = s.tables.select(t => !isTempTable(t))
-          // Fall back to full list if the filter is too aggressive (< 5 tables left)
-          if filtered.length >= 5 then filtered else s.tables
-        else
-          s.tables
-      val shownTables  = if candidateTables.length > TABLE_CAP then candidateTables.take(TABLE_CAP) else candidateTables
-      val droppedCount = s.tables.length - shownTables.length
-
-      // Count total columns across shown tables to check column cap
       var totalCols = 0
-      for tbl in shownTables do
+      for tbl in s.tables do
         totalCols = totalCols + s.columns.getOpt(tbl).getOrElse([]).length
 
-      if totalCols > COL_CAP then
-        // Names-only fallback for wide schemas
-        val tableList =
-          if droppedCount > 0 then
-            shownTables.join(", ") + " (" + shownTables.length.toString + " of " + s.tables.length.toString + " tables shown)"
-          else
-            shownTables.join(", ")
-        sections = sections + (heading + "\nTables: " + tableList +
-                               "\nNote: schema is large — ask about specific tables for column details")
+      if s.tables.length > TABLE_CAP || totalCols > COL_CAP then
+        // Overview: schemas with table counts, in the order tables sort
+        // (default schema first).
+        val ns = source.map(d => namespaceOf(d)).getOrElse(new SqlNamespace("", "", ""))
+        var names: List[String] = []
+        var counts: Map[String, Int] = Map()
+        for tbl in s.tables do
+          match s.refs.getOpt(tbl)
+          case None    => pass
+          case Some(r) =>
+            val n = namespaceName(ns, r.catalog, r.schema)
+            if !names.contains(n) then names = names + n
+            counts = counts ++ Map(n ~ (counts.getOpt(n).getOrElse(0) + 1))
+        var parts: List[String] = []
+        for n in names do parts = parts + (n + " (" + counts.getOpt(n).getOrElse(0).toString + ")")
+        val listing = parts.join(", ")
+        sections = sections + (heading +
+          "\n" + s.tables.length.toString + " tables in schemas: " + listing +
+          "\nThis source is too large to list here. Use listTables, searchTables and " +
+          "describeTables (datasource \"" + s.id + "\") to find tables and their columns before querying.")
       else
-        // Full format with columns and row counts
         var sec = heading
-        for tbl in shownTables do
-          sec = sec + "\n\n" + tableHeading(tbl, s.info.getOpt(tbl))
-          val cols = s.columns.getOpt(tbl).getOrElse([])
-          for col in cols do
-            val ann =
-              if col.pk then "  PK"
-              else if !col.nullable then "  not null"
-              else ""
-            sec = sec + "\n  " + col.name + " " + col.colType + ann
-        if droppedCount > 0 then
-          sec = sec + "\n\n... and " + droppedCount.toString + " more tables not shown (mention specific table names to include them)"
+        for tbl in s.tables do
+          match s.info.getOpt(tbl)
+          case Some(info) => sec = sec + "\n\n" + tableBlock(tbl, info, s.columns.getOpt(tbl).getOrElse([]))
+          case None       => sec = sec + "\n\n" + tableHeading(tbl, None)
         sections = sections + sec
 
     sections

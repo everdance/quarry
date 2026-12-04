@@ -33,28 +33,27 @@ union SqlResult
   = SqlOk(columns: List[String], rows: List[List[SqlValue]], rowCount: Int)
   | SqlErr(message: String)
 
-//[ The scoped database capability the guest receives. //]
+//[ The scoped database capability the guest receives.
+  !
+  ! It only runs SQL. To find tables and columns, use the discovery tools
+  ! (listNamespaces, listTables, describeTables, searchTables) or the schema
+  ! in the prompt; the guard checks every table a statement touches.
+//]
 interface SqlCap
-  //[ The tables this user may access (read or write). //]
-  def allowedTables(): List[String]
-
-  //[ The CREATE TABLE DDL for one allowed table, for schema reference. //]
-  def tableSchema(table: String): String
-
   //[ Execute a SELECT query. Only SELECT is permitted; complex aggregations are allowed.
     !
     ! Returns SqlErr if:
     !   - The SQL fails to parse
     !   - The statement is not a SELECT
-    !   - Any referenced table is not in the user's read-allowed set
+    !   - Any referenced table is outside the data source's scope
     !   - DDL tokens (CREATE, DROP, ALTER) are present
   //]
   def query(sql: String): SqlResult
 
   //[ Execute an INSERT, UPDATE, or DELETE. Only these DML types are permitted.
     !
-    ! Returns SqlErr if the statement type is not INSERT/UPDATE/DELETE, or any
-    ! referenced table is not in the user's write-allowed set.
+    ! Returns SqlErr if the statement type is not INSERT/UPDATE/DELETE, any
+    ! referenced table is outside the data source's scope, or the user may not write.
   //]
   def mutate(sql: String): SqlResult
 

@@ -238,7 +238,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     ! Bypasses the LLM agent loop. Runs the same SqlGuard-equivalent checks inline:
     !   1. Must be a SELECT (no DDL, no INSERT/UPDATE)
     !   2. No _sa_* internal table references
-    !   3. All referenced tables must be in the datasource's accessible set
+    !   3. All referenced tables must be in the datasource's scope
     !
     ! Returns up to 100 rows. Never writes to the session transcript.
     ! Body: { datasource: String, sql: String }
@@ -254,14 +254,14 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     if user.dsBlacklist.contains(dsId) then
       return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
 
-    val allowed = db.schema(dsId).map(s => s.tables.map(t => s.refs.getOpt(t).getOrElse(new SqlTableRef("", "", t)))).getOrElse([])
-    val source = db.listDatasources().find(d => d.id == dsId)
-    val ns     = source.map(d => namespaceOf(d)).getOrElse(new SqlNamespace("", "", ""))
-    if DB.validateQuery(sql, allowed, ns) is Some(err) then
+    val source = db.listDatasources().find(d => d.id == dsId) rescue None =>
+      return Response.json(py.dict("type" ~ "error", "message" ~ "Datasource '\{dsId}' not found"))
+    val ns = namespaceOf(source)
+    if DB.validateQuery(sql, scopeRule(source), ns) is Some(err) then
       return Response.json(py.dict("type" ~ "error", "message" ~ err))
     val used   = tablesIn(sql, ns).join(",")
 
-    val dsName = source.map(d => d.name).getOrElse(dsId)
+    val dsName = source.name
     val conn = db.open(dsId) rescue Err(msg) =>
       record(dsId, dsName, false, msg)
       return Response.json(py.dict("type" ~ "error", "message" ~ "Connection failed: \{msg}"))

@@ -224,9 +224,11 @@ window.AppComponents.DatasourcesModal = {
     function hostLabel(kind)     { return kind === 'sqlite' ? 'File path' : kind === 'bigquery' ? 'Project ID' : 'Host'; }
     function passwordLabel(kind) { return kind === 'databricks' ? 'Token' : 'Password'; }
 
-    // Scope: the namespaces a source covers. The first exact entry is the
-    // default where bare table names resolve. MySQL/ClickHouse: the Database
-    // field is the default; scope adds other databases.
+    // Scope: the tables a source covers (its access rule). Namespace
+    // patterns cover whole schemas; full table names cover single tables;
+    // a leading ! excludes. The first entry's namespace is the default where
+    // bare table names resolve. MySQL/ClickHouse: the Database field is the
+    // default; scope adds other databases.
     function extraDatabasesOnly(kind) { return kind === 'mysql' || kind === 'clickhouse'; }
     function showScope(kind)     { return kind !== 'sqlite'; }
     function scopeLabel(kind) {
@@ -242,15 +244,20 @@ window.AppComponents.DatasourcesModal = {
       return 'public, sales_*';
     }
     function scopeHelp(kind) {
+      var table = kind === 'databricks' || kind === 'snowflake' || kind === 'bigquery'
+        ? 'catalog.schema.table' : 'schema.table';
+      var rules = '; * and ? wildcards; a full ' + table + ' name covers one table; ' +
+                  'a leading ! excludes (e.g. !' + (kind === 'databricks' ? 'samples.tpch_sf1000*' : 'staging_*') + ').';
       if (extraDatabasesOnly(kind)) {
-        return 'Comma-separated; * and ? wildcards. Tables in the Database above keep bare names; ' +
+        return 'Comma-separated' + rules + ' Tables in the Database above keep bare names; ' +
                'others are named database.table.';
       }
       var unit = kind === 'databricks' ? 'catalog.schema' : kind === 'bigquery' ? 'dataset' : 'schema';
-      return 'Comma-separated ' + unit + ' names; * and ? wildcards. The first entry is the default: ' +
+      return 'Comma-separated ' + unit + ' names' + rules + ' The first entry is the default: ' +
              'its tables keep bare names, others are qualified.' +
              (kind === 'postgres' || kind === 'redshift' ? ' Empty = public.' : '');
     }
+
 
     return {
       store: store, KINDS: KINDS,

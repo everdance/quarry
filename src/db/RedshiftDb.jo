@@ -25,10 +25,12 @@ class RedshiftAdapter(ds: DataSource)
     val port = if ds.port != 0 then ds.port else 5439
     val c = py.module("redshift_connector").connect(host=ds.host, database=ds.database, user=ds.user,
                                                     password=ds.password, port=port)
+    val cur = c.cursor()
+    // Bare names must resolve where the access check assumes (defaultNamespace).
+    cur.execute("SET search_path TO \"" + defaultSchema.replace("\"", "\"\"") + "\"")
     if ds.queryTimeout > 0 then
-      val cur = c.cursor()
       cur.execute("SET statement_timeout = " + (ds.queryTimeout * 1000).toString)
-      c.commit()
+    c.commit()
     c
 
   view DbAdapter

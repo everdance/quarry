@@ -1,6 +1,8 @@
 # SqlCap API Reference
 
-The `dbs` map provides access to all datasources. Each entry is scoped to the authenticated user's allowed tables; any attempt to reference an unauthorised table returns `SqlErr`.
+The `dbs` map provides access to all datasources. Each entry is limited to its datasource's scope; any statement that references a table outside it returns `SqlErr`.
+
+A `SqlCap` only runs SQL. To find tables and columns, use the schema in the `<datasource-context>` block or the discovery tools (`listNamespaces`, `listTables`, `describeTables`, `searchTables`), not code.
 
 ```Jo
 val db = dbs["mydb"]   // replace with the actual datasource ID
@@ -8,19 +10,7 @@ val db = dbs["mydb"]   // replace with the actual datasource ID
 
 ## Methods
 
-```
-db.allowedTables() → List[String]
-```
-Returns the list of table names this user may access (read or write), in their shortest form: bare names for tables in the datasource's default location (shown in the `<datasource-context>` heading, e.g. `tables in samples.tpch`), qualified names otherwise.
-
-Queries may use bare or qualified names (`customer`, `tpch.customer`, `samples.tpch.customer`); a qualified name must point at an allowed table — the same table name in another schema or catalog is a different table and is refused.
-
----
-
-```
-db.tableSchema(table: String) → String
-```
-Returns the CREATE TABLE DDL for the named table. Returns an error string if the table is not accessible.
+Queries may use bare or qualified names (`customer`, `tpch.customer`, `samples.tpch.customer`). Bare names resolve in the datasource's default location (shown in the `<datasource-context>` heading, e.g. `tables in samples.tpch`); a source with no default needs every table qualified. A qualified name must point inside the scope: the same table name in another schema or catalog is a different table and may be refused.
 
 ---
 
@@ -29,7 +19,7 @@ db.query(sql: String) → SqlResult
 ```
 Execute a **SELECT** statement (including JOINs, GROUP BY, CTEs, window functions, subqueries).
 
-Returns `SqlErr` if the SQL cannot be parsed, is not a SELECT, references an unauthorised table, or contains DDL tokens.
+Returns `SqlErr` if the SQL cannot be parsed, is not a SELECT, references a table outside the scope, or contains DDL tokens.
 
 ---
 

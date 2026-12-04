@@ -259,17 +259,60 @@ How this keeps traditional databases unchanged:
 - Tables are stored per namespace (`_sa_meta_tables`/`_sa_meta_columns` gain `catalog`, `schema`; the M5.2 layout is dropped and rebuilt on startup, since it only caches). The schema cache keys tables by shortest name (`customer`, `nyctaxi.trips`) and keeps each key's full reference (`DsSchema.refs`). Default-namespace tables sort first, so prompt caps cut extra namespaces first.
 - The sandbox receives each table's full reference. `tableSchema()` and the drivers' `fetchSchema(ref)` look a table up in its own namespace. Direct queries check against the same references. Exact row counts quote `schema.table`.
 - Tests: `tests/unit/TableNamesTest.jo` (scope matching, shortest names), `tests/integration/MetadataStoreTest.jo` (per-namespace storage, layout rebuild, qualified keys), `DatasourceRepoTest.jo` (scope round-trip).
-- **Deferred to §5/§6:** lazy per-namespace loading and per-schema refresh (they need browsing or search to trigger them); a wide scope is loaded eagerly, two queries per namespace.
+- **Deferred to §6/§7:** lazy per-namespace loading and per-schema refresh (they need browsing or search to trigger them; §5 makes them safe); a wide scope is loaded eagerly, two queries per namespace.
 - Per-user blocking stays per source for now; per-namespace blocking is a later option. Warehouse grants (Unity Catalog, Snowflake roles) remain the real access control.
 
-### 5. Discovery tools for the agent
-- Above the threshold, the system prompt carries only an overview: namespaces with table counts and comments.
-- New tools served from the metadata store (no warehouse cost): `list_tables(namespace, pattern)`, `describe_table(name)`, `search_tables(keyword)` (table/column names and comments).
-- Tables the user pins, or that the agent described earlier in the session, get full columns in context.
+### 5. Access by scope, not by table list ✓
+**Why.** The sandbox used to get every loaded table as a `[catalog, schema, name]` triple and allow exactly that set, so the metadata *cache* was the *access list*:
+- tables in scope but not loaded (created since the last load, past the namespace cap, in a namespace that failed to load) were refused;
+- lazy loading was impossible;
+- the list travels in one env var, which Linux caps at 128 KB (≈ 3 000 tables);
+- there was no table-level rule.
 
-### 6. Tree sidebar
+**One rule decides access.** `scopeRule(ds)` (`src/db/DbAdapter.jo`) turns the Scope into a `ScopeRule`: include and exclude glob triples. The sandbox guard, direct queries (`DB.validateQuery` → `DB.checkTables`) and the discovery tools all check it. Metadata only feeds the prompt and the tools.
+- **Table-level patterns.** A pattern with as many parts as the kind's full name (`nameDepth`: SQLite 1; MySQL, ClickHouse, Postgres, Redshift 2; warehouses 3) matches tables, and fewer parts match namespaces. Databricks: `tpch`, `samples.tpch`, `samples.tpch.orders`. Postgres: `public`, `public.orders`. A 2-part Postgres/Redshift pattern used to mean `catalog.schema`.
+- **Exclusions.** A leading `!` excludes: `samples.*, !samples.tpch_sf1000*`. An exclusion beats any inclusion. Namespaces excluded whole are not loaded, and table-level exclusions are dropped from loaded metadata.
+- **Default namespace.** It is the namespace part of the first inclusion, if that has no wildcard: `scopeDefault(scope, kind)` now takes the kind, so `public.orders` gives `public`. The default namespace is covered whole unless a pattern names it, so an empty scope still means the kind's default and MySQL/ClickHouse keep their database. `public.orders` alone covers only that table.
+- **Guard** (`ScopeRule` in `sandbox/runtime/SqlGuard.jo`, same matching as the server's):
+  - a reference that still has no schema after resolution (a bare name on a source with no default) is refused with "Qualify these tables…", never guessed;
+  - every other reference must match an inclusion and no exclusion;
+  - unchanged: system namespaces need a wildcard-free namespace part; `_sa_*` stays blocked; matching is case-insensitive.
+- **What the sandbox receives.** `HARPE_DATASOURCES` carries `"scope": {"include": [[c, s, t], …], "exclude": […]}` instead of `"tables"`, so its size no longer grows with table count. Every source the user isn't blocked from is included, whether or not its metadata loaded.
+- **Bare names resolve where the guard assumes.** Postgres and Redshift, in both the server adapters and the sandbox drivers, set a quoted `search_path` to the default namespace, falling back to `public`. Before, Redshift never set it: with scope `sales`, the guard approved bare `orders` as `sales.orders` while Redshift read `public.orders`. And Postgres sent an unquoted `SET search_path TO` that failed on an empty schema.
+- **Stored metadata follows the current scope.** `loadStoredSchema` drops stored tables the scope no longer covers.
+- **Fail closed.** An empty rule allows nothing. Uploads get an explicit `main.*`. Two old bypasses are gone: the guard's "empty list = no check" (uploads) and `validateQuery`'s "no metadata yet = no check".
+- **Smaller sandbox API.** `SqlCap` is down to `query`, `mutate` and `exportResult`:
+  - removed `allowedTables()`, `tableSchema()` and every driver's `fetchSchema()`;
+  - the default `Task.jo` prints the data source IDs;
+  - `AGENT.md` and the skills point to the prompt and the discovery tools.
+- **Tests:**
+  - `SqlGuardTest`: namespace and table patterns, exclusions, system namespaces, unknown default catalog, bare-name-without-default, case, empty rule.
+  - `TableNamesTest`: `scopeRule` per kind, `scopeDefault`, `validateQuery` against rules.
+  - `SqlCapImplTest`: no `allowedTables`/`tableSchema`; a qualified name in the default schema passes.
+  - Checked end to end: a guest program run through the built runtime with an exclusion in `HARPE_DATASOURCES`.
+- **Not done:**
+  - Per-user scopes. The rule shape allows them (source ∩ user), but `dsBlacklist` stays per source.
+  - Table-valued functions (Databricks `read_files`, Postgres `dblink`, …) don't appear as table references, so the guard can't see them. Follow-up: reject functions in `FROM` outside a per-dialect allowlist.
+  - Server and sandbox rules are twin implementations with parallel test cases, not one shared vector file.
+
+### 6. Discovery tools for the agent ✓ (partial)
+The model finds tables through server tools, not sandbox code (`src/DiscoveryTools.jo`, wired beside `runCode` per session and scoped to the session's user). The tools read loaded metadata, with no warehouse queries unless something in scope isn't loaded yet.
+- **The tools** (camelCase, like harpe's `skillsRead`):
+  - `listNamespaces(datasource)`: schemas with table counts, the scope, and the default schema.
+  - `listTables(datasource, namespace, pattern)`: `namespace` `""` lists every schema; `pattern` is a substring or glob, `""` for all. Each line shows the view flag, row estimate and comment. Capped at 300 lines. A namespace in scope that isn't loaded yet is loaded live.
+  - `describeTables(datasource, tables[])`: up to 25 tables per call, in the prompt's format (type, PK / not null). A table missing from metadata loads its namespace live, once per namespace per call. That covers a namespace nobody has loaded yet, and on non-warehouse kinds a table created since the last load. On warehouses, a name missing from a loaded namespace reports "not found" without re-scanning, so a typo can't trigger dozens of `DESCRIBE`s. A failed load reports its error rather than "not found".
+  - `searchTables(datasource, keyword)`: matches table names, column names and comments. `datasource` `""` searches every source, uploads included. Capped at 50 hits.
+- **Lazy loading.** `DbPool.loadNamespace(dsId, catalog, schema)` loads one namespace the scope covers and merges it into the cached and stored metadata. `DbPool.entries(dsId)` returns the cached tables. `refreshSchema` shares the per-namespace loader (`loadEntries`).
+- **Same limits as queries.** Every tool applies the scope rule (§5) and the user's `dsBlacklist`, and names come back in the shortest form the guard accepts. Stored metadata from before a scope narrowed is filtered too.
+- **Prompt.** A source with at most 50 tables and 500 columns is listed in full, as before. A larger one gets an overview: its schemas with table counts and a pointer to the tools. The temp-table heuristic and the names-only fallback are gone.
+- **Uploads.** The tools read `__uploads__` live from the session's `uploads.db`. **Changed from the plan:** the per-turn uploads note stays in the prompt, so the agent notices files uploaded mid-chat without having to call a tool.
+- **Tests:** `tests/integration/DiscoveryToolsTest.jo` covers list, describe and search from loaded metadata; live describe of a table created after the load; scope filtering (table exclusion, other schema, namespace refused); blocked and unknown sources; live uploads.
+- **Not done:** giving full columns in context to pinned tables, or to tables the agent described earlier (moved to §7). Namespace comments, which aren't loaded.
+
+### 7. Tree sidebar
 - Searchable catalog › schema › table tree, levels per the table above (SQLite and MySQL look like today's flat list).
-- Lazy expansion; pin to session; refresh per node.
+- Lazy expansion (`DbPool.loadNamespace`); pin to session; refresh per node.
+- Pinned tables, and tables the agent described earlier in the session, get full columns in context.
 
 ### Open questions
 - Threshold for full-schema-in-prompt: table count, column count, or token estimate?
@@ -382,8 +425,9 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.2 | Metadata store with bulk loading | High | High | ✓ |
 | M5.3 | Qualified names end to end | High | High | ✓ |
 | M5.4 | Scope instead of a schema field | High | Medium | ✓ |
-| M5.5 | Discovery tools for the agent | High | Medium | pending |
-| M5.6 | Tree sidebar | Medium | Medium | pending |
+| M5.5 | Access by scope, not by table list | High | Medium | ✓ |
+| M5.6 | Discovery tools for the agent | High | Medium | ✓ partial |
+| M5.7 | Tree sidebar | Medium | Medium | pending |
 | M6.1 | Docker image | High | Medium | pending |
 | M6.2 | Release & versioning | Medium | Low | pending |
 | M6.3 | Native install (contributors) | Low | Low | pending |

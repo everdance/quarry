@@ -1,0 +1,162 @@
+//[ DiscoveryToolsTest.jo
+  !
+  ! Integration tests for the agent's discovery tools (Milestone 5.6):
+  !   - listTables / describeTables / searchTables / listNamespaces from
+  !     loaded metadata
+  !   - a table created after the last load is described live; on
+  !     warehouses a loaded schema is not re-scanned for a missing name
+  !   - scope: tables outside it are neither listed nor described
+  !   - blocked and unknown sources are refused
+  !   - the session's uploads are read live
+  !
+  ! Uses real (temporary) SQLite files.
+//]
+
+namespace tests.integration.DiscoveryToolsTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.*
+import admin.db.*
+
+def discoveryToolsSuite(): Unit receives thisSuite =
+  suite: "DiscoveryTools", () =>
+
+    test: "lists, describes and searches loaded tables", () =>
+      val path = tempSqliteWith("CREATE TABLE fruits (id INTEGER PRIMARY KEY, name TEXT, price REAL); " +
+                                "CREATE TABLE baskets (id INTEGER, fruit_id INTEGER)")
+      val pool = new DbPool([sqliteDs("s", path)], "")
+      val _ = pool.refreshSchema("s") rescue Err(msg) => abort(msg)
+      val tools = new DiscoveryTools(pool, user([]), "/nonexistent/uploads.db")
+
+      val listed = tools.listTables("s", "", "")
+      check("ok", listed.success)
+      check("fruits", listed.result.contains("fruits"))
+      check("baskets", listed.result.contains("baskets"))
+      check("filtered", !tools.listTables("s", "", "fru").result.contains("baskets"))
+
+      val described = tools.describeTables("s", ["fruits"])
+      check("heading", described.result.contains("Table: fruits"))
+      check("pk", described.result.contains("id INTEGER  PK"))
+      check("column", described.result.contains("price REAL"))
+
+      val found = tools.searchTables("s", "fruit_id")
+      check("column hit", found.result.contains("s: baskets  columns: fruit_id"))
+      check("namespaces", tools.listNamespaces("s").result.contains("main  (2 tables)  [default]"))
+      removeFile(path)
+
+    test: "a table created after the load is described live", () =>
+      val path = tempSqliteWith("CREATE TABLE a (x INTEGER)")
+      val pool = new DbPool([sqliteDs("s", path)], "")
+      val _ = pool.refreshSchema("s") rescue Err(msg) => abort(msg)
+      execSql(path, "CREATE TABLE b (y TEXT)")
+      val tools = new DiscoveryTools(pool, user([]), "/nonexistent/uploads.db")
+      val out = tools.describeTables("s", ["b", "nope"])
+      check("described", out.result.contains("Table: b"))
+      check("not found", out.result.contains("nope: table not found"))
+      check("cached now", tools.listTables("s", "", "").result.contains("b"))
+      removeFile(path)
+
+    test: "tables outside the scope are not shown", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "dbx", [
+        entry("samples", "tpch", "customer", ["c_custkey"]),
+        entry("samples", "tpch", "secret_keys", ["k"]),
+        entry("samples", "nyctaxi", "trips", ["fare"]) ])
+      // Stored before the scope narrowed: the tools still apply the rule.
+      val ds = dbx("samples.tpch, !samples.tpch.secret_*")
+      val pool = new DbPool([ds], dsn)
+      check("loaded", pool.loadStoredSchema("dbx"))
+      val tools = new DiscoveryTools(pool, user([]), "/nonexistent/uploads.db")
+      val listed = tools.listTables("dbx", "", "")
+      check("customer", listed.result.contains("customer"))
+      check("no secret", !listed.result.contains("secret_keys"))
+      check("no trips", !listed.result.contains("trips"))
+      check("describe refused", tools.describeTables("dbx", ["secret_keys"]).result.contains("Access denied"))
+      check("other schema refused", tools.describeTables("dbx", ["nyctaxi.trips"]).result.contains("Access denied"))
+      check("namespace refused", !tools.listTables("dbx", "nyctaxi", "").success)
+      check("search", !tools.searchTables("dbx", "fare").result.contains("trips"))
+      cleanup(dsn)
+
+    test: "on warehouses, a loaded schema is not re-scanned for a missing name", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "dbx", [entry("samples", "tpch", "customer", ["c_custkey"])])
+      val pool = new DbPool([dbx("samples.tpch, samples.*")], dsn)
+      check("loaded", pool.loadStoredSchema("dbx"))
+      val tools = new DiscoveryTools(pool, user([]), "/nonexistent/uploads.db")
+      // A typo in a loaded schema: no load is attempted (the test source has
+      // no token, so an attempt would report a connection error).
+      checkEquals("typo", tools.describeTables("dbx", ["customerz"]).result, "customerz: table not found")
+      // An unloaded schema in scope is loaded live, and its error reported.
+      check("unloaded", tools.describeTables("dbx", ["nyctaxi.trips"]).result.contains("could not load its schema"))
+      cleanup(dsn)
+
+    test: "blocked and unknown sources are refused", () =>
+      val path = tempSqliteWith("CREATE TABLE a (x INTEGER)")
+      val pool = new DbPool([sqliteDs("s", path)], "")
+      val _ = pool.refreshSchema("s") rescue Err(msg) => abort(msg)
+      val tools = new DiscoveryTools(pool, user(["s"]), "/nonexistent/uploads.db")
+      check("blocked", !tools.listTables("s", "", "").success)
+      check("unknown", !tools.describeTables("zzz", ["a"]).success)
+      check("search all skips it", !tools.searchTables("", "a").result.contains("s: a"))
+      removeFile(path)
+
+    test: "uploads are read live", () =>
+      val path = tempSqliteWith("CREATE TABLE sales_2024 (region TEXT, amount REAL)")
+      val pool = new DbPool([], "")
+      val tools = new DiscoveryTools(pool, user([]), path)
+      check("listed", tools.listTables("__uploads__", "", "").result.contains("sales_2024"))
+      check("described", tools.describeTables("__uploads__", ["sales_2024"]).result.contains("amount REAL"))
+      execSql(path, "CREATE TABLE later (z INTEGER)")
+      check("new upload", tools.listTables("__uploads__", "", "").result.contains("later"))
+      check("search all", tools.searchTables("", "region").result.contains("__uploads__: sales_2024"))
+      removeFile(path)
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+private def user(blocked: List[String]): UserAuth =
+  new UserAuth(1, "u", "user", false, blocked)
+
+private def dbx(scope: String): DataSource =
+  new DataSource(id = "dbx", name = "dbx", kind = "databricks", dsn = "",
+    host = "", port = 0, user = "", password = "", database = "",
+    schema = scopeDefault(scope, "databricks"), warehouse = "", httpPath = "", scope = scope,
+    poolSize = 0, queryTimeout = 0)
+
+private def entry(catalog: String, schema: String, name: String, cols: List[String]): TableEntry =
+  new TableEntry(catalog, schema, new TableInfo(name, false, -1, false, ""),
+                 cols.map(c => new Column(c, "string", true, false)))
+
+private def sqliteDs(id: String, path: String): DataSource =
+  new DataSource(id = id, name = id, kind = "sqlite", dsn = "sqlite:///" + path,
+    host = "", port = 0, user = "", password = "", database = "",
+    schema = "", warehouse = "", httpPath = "", scope = "", poolSize = 0, queryTimeout = 0)
+
+private def freshAdminDb(): String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
+  val dsn = "sqlite:///" + ret[1].asString
+  val db  = DB.openSqlite(dsn)
+  Bootstrap.ensureAdmin(db, "admin", "pass")
+  db.close()
+  dsn
+
+private def tempSqliteWith(ddl: String): String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
+  val path = ret[1].asString
+  execSql(path, ddl)
+  path
+
+private def execSql(path: String, ddl: String): Unit =
+  val conn = py.module("sqlite3").connect(path)
+  conn.executescript(ddl)
+  conn.commit()
+  conn.close()
+
+private def removeFile(path: String): Unit =
+  val _ = py.try(py.module("os").remove(path))
+
+private def cleanup(dsn: String): Unit =
+  removeFile(dsn.split("///")[1])

@@ -4,7 +4,6 @@
   !
   ! Placeholder translation: ? in caller SQL → %s for psycopg2.
   ! loadMetadata() — tables, views and columns of the schema from pg_catalog
-  ! tableSchema() — reconstructs CREATE TABLE DDL from information_schema
   ! script()      — splits on ";", executes each statement, then commits
 //]
 
@@ -19,7 +18,8 @@ class PostgresAdapter(ds: DataSource)
     val c = py.module("psycopg2").connect(host=ds.host, user=ds.user, password=ds.password,
                                           dbname=ds.database, port=port)
     val cur = c.cursor()
-    cur.execute("SET search_path TO " + defaultSchema)
+    // Bare names must resolve where the access check assumes (defaultNamespace).
+    cur.execute("SET search_path TO \"" + defaultSchema.replace("\"", "\"\"") + "\"")
     if ds.queryTimeout > 0 then
       cur.execute("SET statement_timeout = " + (ds.queryTimeout * 1000).toString)
     c.commit()

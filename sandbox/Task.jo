@@ -1,7 +1,7 @@
 //[ Task.jo — the sandbox's default guest program.
   !
   ! Replaced each turn by the LLM's runCode submission. This default just lists
-  ! the tables the current user can access, proving the sandbox runs.
+  ! the data sources the current user can query, proving the sandbox runs.
 //]
 
 namespace sandbox.guest
@@ -9,6 +9,5 @@ namespace sandbox.guest
 import sandbox.api.*
 
 def runTask(): Unit receives IO.stdout, dbs =
-  for k ~ db in dbs do
-    val tables = db.allowedTables()
-    println (k + ": " + tables.join(", "))
+  for k ~ _ in dbs do
+    println k

@@ -1,26 +1,28 @@
 # Schema Reference
 
-The database schema is determined by the target database configured in `DB_DSN`.
-Do not rely on hardcoded table names — always discover them at runtime.
+Each datasource's tables are described in the `<datasource-context>` block at the start of the chat. Do not rely on hardcoded table names.
 
-## How to inspect the schema
+## Small datasources
 
-```jo
-// List tables you have access to
-val tables = sql.allowedTables()
-println "Accessible tables: " + tables.join(", ")
+The block lists every table with its columns, row counts and comments. Write SQL directly from it.
 
-// Fetch the DDL for a specific table
-val ddl = sql.tableSchema("products")
-println ddl
-```
+## Large datasources
 
-Call `sql.allowedTables()` before writing any query if you are unsure what
-tables are available. Call `sql.tableSchema("tableName")` to see column names
-and types before constructing a query against an unfamiliar table.
+The block shows only an overview (schemas with table counts). Find what you need with the discovery tools before writing SQL:
+
+- `listNamespaces(datasource)`: schemas you may query, the scope, and the default schema
+- `listTables(datasource, namespace, pattern)`: tables of one schema (`""` for all), filtered by a substring or glob
+- `searchTables(datasource, keyword)`: tables whose name, columns or comment match a keyword (`datasource` `""` searches every source)
+- `describeTables(datasource, tables)`: columns and types of up to 25 tables at once
+
+Describe the tables you will query before writing SQL against them. Use table names exactly as the tools print them.
+
+## Uploaded files
+
+Uploaded files are tables of the `__uploads__` datasource. The same tools work on it.
 
 ## Notes
 
-- You can only access tables that your user account has been granted access to.
+- Each datasource has a scope: the tables you may query. The tools only show tables inside it, and queries outside it return `SqlErr`.
 - `_sa_*` tables are internal app tables and are never accessible.
 - For API reference see `sql-api.md`. For example programs see `examples.md`.

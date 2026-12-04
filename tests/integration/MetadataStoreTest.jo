@@ -125,7 +125,7 @@ def metadataStoreSuite(): Unit receives thisSuite =
         entry("samples", "tpch", "customer", ["c_custkey"]),
         entry("samples", "nyctaxi", "trips", ["fare"]),
         entry("samples", "tpch_sf1", "customer", ["c_custkey"]) ])
-      val ds   = withKind(sqliteDs("dbx", "/nonexistent.db"), "databricks", "samples.tpch")
+      val ds   = withKind(sqliteDs("dbx", "/nonexistent.db"), "databricks", "samples.tpch", "samples.tpch, samples.*")
       val pool = new DbPool([ds], dsn)
       check("loaded", pool.loadStoredSchema("dbx"))
       val s = pool.schema("dbx") rescue None => abort("not cached")
@@ -133,6 +133,17 @@ def metadataStoreSuite(): Unit receives thisSuite =
       checkEquals("columns by key", s.columns.getOpt("nyctaxi.trips").getOrElse([]).map(c => c.name), ["fare"])
       val r = s.refs.getOpt("tpch_sf1.customer") rescue None => abort("no ref")
       checkEquals("ref", r.qualified, "samples.tpch_sf1.customer")
+      cleanup(dsn)
+
+    test: "stored tables the scope no longer covers are left out", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "dbx", [
+        entry("samples", "tpch", "customer", ["c_custkey"]),
+        entry("samples", "nyctaxi", "trips", ["fare"]) ])
+      val pool = new DbPool([withKind(sqliteDs("dbx", "/nonexistent.db"), "databricks", "samples.tpch", "")], dsn)
+      check("loaded", pool.loadStoredSchema("dbx"))
+      val s = pool.schema("dbx") rescue None => abort("not cached")
+      checkEquals("keys", s.tables, ["customer"])
       cleanup(dsn)
 
     test: "evictSchema forgets cached and stored metadata", () =>
@@ -189,10 +200,10 @@ private def sqliteDs(id: String, path: String): DataSource =
     host = "", port = 0, user = "", password = "", database = "",
     schema = "", warehouse = "", httpPath = "", scope = "", poolSize = 0, queryTimeout = 0)
 
-private def withKind(d: DataSource, kind: String, schema: String): DataSource =
+private def withKind(d: DataSource, kind: String, schema: String, scope: String): DataSource =
   new DataSource(id = d.id, name = d.name, kind = kind, dsn = d.dsn,
     host = d.host, port = d.port, user = d.user, password = d.password, database = d.database,
-    schema = schema, warehouse = d.warehouse, httpPath = d.httpPath, scope = d.scope,
+    schema = schema, warehouse = d.warehouse, httpPath = d.httpPath, scope = scope,
     poolSize = d.poolSize, queryTimeout = d.queryTimeout)
 
 private def removeFile(path: String): Unit =
