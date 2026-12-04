@@ -287,7 +287,8 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
         for cell in py.iter(pyRow) do
           match py.try(json.dumps(cell))
           case Ok(_) => cells.append(cell)
-          case Err(_) => cells.append(py.dynamic(cell.asString))
+          // date, datetime, Decimal, …: their text form (dates as ISO).
+          case Err(_) => cells.append(py.module("builtins").str(cell))
         rowArr.append(cells)
       rowsSeen = rowsSeen + 1
     val obj = py.dict:

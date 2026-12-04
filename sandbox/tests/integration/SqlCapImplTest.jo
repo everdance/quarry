@@ -19,10 +19,20 @@ import jtest.check
 import jtest.checkEquals
 import sandbox.api.*
 import sandbox.runtime.Cap
+import sandbox.runtime.toSqlValue
 import harpe.ffi.os
 
 def sqlCapSuite(): Unit receives thisSuite =
   suite: "SqlCapImpl", () =>
+    suite: "toSqlValue", () =>
+      test: "dates and decimals become text, None becomes null", () =>
+        val dt = py.module("datetime")
+        checkEquals("date", show(toSqlValue(dt.date(2024, 3, 5))), "text:2024-03-05")
+        checkEquals("datetime", show(toSqlValue(dt.datetime(2024, 3, 5, 14, 30))), "text:2024-03-05 14:30:00")
+        checkEquals("decimal", show(toSqlValue(py.module("decimal").Decimal("12.50"))), "text:12.50")
+        checkEquals("none", show(toSqlValue(py.module("json").loads("null"))), "null")
+        checkEquals("text None", show(toSqlValue(py.dynamic("None"))), "text:None")
+        checkEquals("int", show(toSqlValue(py.dynamic(3))), "long:3")
     suite: "SQLite", () =>
       sqliteSuite()
     suite: "PostgreSQL", () =>
@@ -325,3 +335,10 @@ private def errMsg(r: SqlResult): String =
   match r
   case SqlErr(m)      => m
   case SqlOk(_, _, _) => ""
+
+private def show(v: SqlValue): String =
+  match v
+  case SqlText(t) => "text:" + t
+  case SqlLong(n) => "long:" + n.toString
+  case SqlNull    => "null"
+  case _          => "other:" + sqlStr(v)

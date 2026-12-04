@@ -24,16 +24,13 @@ end
 
 //[ Map a raw Python cell value to a typed SqlValue.
   ! bool must be checked before int — Python bool subclasses int in Python.
-  ! Decimal and other numeric-like types fall through to SqlText via asString.
-  ! None is detected by str(v) = "None" or by asString throwing.
+  ! Anything else that isn't None (str, date, datetime, Decimal, UUID, …)
+  ! becomes SqlText of its str() form: dates as ISO text, Decimal exactly.
 //]
 def toSqlValue(raw: py.Dynamic): SqlValue =
   val b = py.module("builtins")
   if b.isinstance(raw, b.bool).asBool then SqlBool(raw.asBool)
   else if b.isinstance(raw, b.int).asBool then SqlLong(raw.asInt) // TODO: how to split to int/long
   else if b.isinstance(raw, b.float).asBool then SqlFloat(raw.asFloat)
-  else
-    match py.try(raw.asString)
-    case Err(_)     => SqlNull
-    case Ok("None") => SqlNull
-    case Ok(s)      => SqlText(s)
+  else if raw.isNone then SqlNull
+  else SqlText(b.str(raw).asString)
