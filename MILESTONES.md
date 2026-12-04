@@ -259,7 +259,7 @@ How this keeps traditional databases unchanged:
 - Tables are stored per namespace (`_sa_meta_tables`/`_sa_meta_columns` gain `catalog`, `schema`; the M5.2 layout is dropped and rebuilt on startup, since it only caches). The schema cache keys tables by shortest name (`customer`, `nyctaxi.trips`) and keeps each key's full reference (`DsSchema.refs`). Default-namespace tables sort first, so prompt caps cut extra namespaces first.
 - The sandbox receives each table's full reference. `tableSchema()` and the drivers' `fetchSchema(ref)` look a table up in its own namespace. Direct queries check against the same references. Exact row counts quote `schema.table`.
 - Tests: `tests/unit/TableNamesTest.jo` (scope matching, shortest names), `tests/integration/MetadataStoreTest.jo` (per-namespace storage, layout rebuild, qualified keys), `DatasourceRepoTest.jo` (scope round-trip).
-- **Deferred to §6/§7:** lazy per-namespace loading and per-schema refresh (they need browsing or search to trigger them; §5 makes them safe); a wide scope is loaded eagerly, two queries per namespace.
+- **Deferred to §6:** lazy per-namespace loading and per-schema refresh (they need browsing or search to trigger them; §5 makes them safe); a wide scope is loaded eagerly, two queries per namespace.
 - Per-user blocking stays per source for now; per-namespace blocking is a later option. Warehouse grants (Unity Catalog, Snowflake roles) remain the real access control.
 
 ### 5. Access by scope, not by table list ✓
@@ -307,12 +307,8 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 - **Prompt.** A source with at most 50 tables and 500 columns is listed in full, as before. A larger one gets an overview: its schemas with table counts and a pointer to the tools. The temp-table heuristic and the names-only fallback are gone.
 - **Uploads.** The tools read `__uploads__` live from the session's `uploads.db`. **Changed from the plan:** the per-turn uploads note stays in the prompt, so the agent notices files uploaded mid-chat without having to call a tool.
 - **Tests:** `tests/integration/DiscoveryToolsTest.jo` covers list, describe and search from loaded metadata; live describe of a table created after the load; scope filtering (table exclusion, other schema, namespace refused); blocked and unknown sources; live uploads.
-- **Not done:** giving full columns in context to pinned tables, or to tables the agent described earlier (moved to §7). Namespace comments, which aren't loaded.
-
-### 7. Tree sidebar
-- Searchable catalog › schema › table tree, levels per the table above (SQLite and MySQL look like today's flat list).
-- Lazy expansion (`DbPool.loadNamespace`); pin to session; refresh per node.
-- Pinned tables, and tables the agent described earlier in the session, get full columns in context.
+- **Not done:** namespace comments, which aren't loaded.
+- **Dropped: the tree sidebar (was §7).** It was planned so the agent and people could find tables in a large catalog. The discovery tools cover the agent, and naming a table in the question does what pinning would have. `/api/tables` now sends per source only its table count and first four names (for the welcome screen), not every table with its columns.
 
 ### 8. Per-user access on scopes ✓
 **Why.** Per-user access was a per-source blocklist (`_sa_users.ds_blacklist`) plus three roles, designed before sources covered whole catalogs:
@@ -341,7 +337,7 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
   - `guestEnv`: sources with no access are left out; `scope` is now a list of rules; `can_write` is set per source;
   - direct queries (403 without access);
   - the discovery tools;
-  - `/api/tables` (per-source `can_write`);
+  - `/api/tables`;
   - starter questions;
   - `/api/datasources/status` (now filtered too, so names and connection errors of hidden sources don't leak).
 - `DbPool.schemas()` no longer takes a blocklist. The metadata cache stays per source, and users' views are filtered on read.
@@ -367,10 +363,11 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 - `AuthTest`: user and admin defaults; grant, role and delete changes through the same token without a new login; idempotent migration of the blocklist and roles.
 - `DiscoveryToolsTest`: a limited grant narrows list, describe, namespaces and search.
 
+**Last admin.** `/admin/users/role` and `/admin/users/delete` refuse (409) to demote or delete the only admin (`AdminApi.isLastAdmin`), and the Users panel shows the error.
+
 **Not done**
 - The UI hasn't been clicked through.
 - Groups, row- and column-level rules: warehouse grants remain the control for those.
-- Last-admin protection: the UI hides the role select for yourself, but the API doesn't stop the last admin being demoted.
 
 ### Open questions
 - Threshold for full-schema-in-prompt: table count, column count, or token estimate?
@@ -485,7 +482,6 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.4 | Scope instead of a schema field | High | Medium | ✓ |
 | M5.5 | Access by scope, not by table list | High | Medium | ✓ |
 | M5.6 | Discovery tools for the agent | High | Medium | ✓ partial |
-| M5.7 | Tree sidebar | Medium | Medium | pending |
 | M5.8 | Per-user access on scopes | High | Medium | ✓ |
 | M6.1 | Docker image | High | Medium | pending |
 | M6.2 | Release & versioning | Medium | Low | pending |

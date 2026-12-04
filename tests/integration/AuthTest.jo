@@ -13,6 +13,7 @@ import jtest.check
 import jtest.checkEquals
 import admin.*
 import admin.db.DB
+import admin.db.DbPool
 
 def authSuite(): Unit receives thisSuite =
   suite: "Bootstrap + Auth", () =>
@@ -170,6 +171,19 @@ def authSuite(): Unit receives thisSuite =
       check("original password still works", isSome(auth.login("admin", "first")))
       check("second password is rejected",   isNone(auth.login("admin", "second")))
       cleanup(path)
+
+    test: "the last admin is recognised; a second admin lifts it", () =>
+      val dsn   = seeded()
+      val api   = new AdminApi(dsn, new DbPool([], ""), _ => pass)
+      val admin = idOf(dsn, "admin")
+      val bob   = addUser(dsn, "bob", "user")
+      check("only admin", api.isLastAdmin(admin))
+      check("a user is not", !api.isLastAdmin(bob))
+      check("unknown id is not", !api.isLastAdmin(9999))
+      exec(dsn, "UPDATE _sa_users SET role = 'admin' WHERE id = ?", py.list(bob))
+      check("two admins", !api.isLastAdmin(admin))
+      check("two admins (bob)", !api.isLastAdmin(bob))
+      cleanup(dsn.split("///")[1])
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

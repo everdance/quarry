@@ -13,6 +13,7 @@ window.AppComponents.UsersModal = {
     var newRole = ref('user');
     var addError = ref('');
     var accessError = ref('');
+    var userError = ref('');
     var expandedUserId = ref(null);
     var allDatasources = ref([]);
 
@@ -33,7 +34,10 @@ window.AppComponents.UsersModal = {
     }
 
     function setRole(id, role) {
-      AppStore.setUserRole(id, role).then(function (data) { if (data.ok) refreshUsers(); });
+      userError.value = '';
+      AppStore.setUserRole(id, role)
+        .then(function (data) { if (data.error) userError.value = data.error; refreshUsers(); })
+        .catch(function () { userError.value = 'Request failed.'; refreshUsers(); });
     }
 
     function addUser() {
@@ -53,9 +57,10 @@ window.AppComponents.UsersModal = {
 
     function deleteUser(id, username) {
       if (!confirm('Delete user "' + username + '"?')) return;
+      userError.value = '';
       AppStore.deleteAdminUser(id)
-        .then(function (data) { if (data.ok) refreshUsers(); })
-        .catch(function () {});
+        .then(function (data) { if (data.error) userError.value = data.error; else refreshUsers(); })
+        .catch(function () { userError.value = 'Request failed.'; });
     }
 
     function toggleExpand(userId) {
@@ -116,7 +121,7 @@ window.AppComponents.UsersModal = {
     return {
       store: store,
       users: users, newUsername: newUsername, newPassword: newPassword,
-      newRole: newRole, addError: addError, accessError: accessError, expandedUserId: expandedUserId,
+      newRole: newRole, addError: addError, accessError: accessError, userError: userError, expandedUserId: expandedUserId,
       allDatasources: allDatasources,
       setRole: setRole, addUser: addUser, deleteUser: deleteUser,
       toggleExpand: toggleExpand, grantOf: grantOf, isRestricted: isRestricted,
@@ -136,6 +141,7 @@ window.AppComponents.UsersModal = {
         </div>
 
         <div class="admin-scroll">
+          <div v-if="userError" class="admin-err admin-user-err">{{ userError }}</div>
           <div v-if="!users.length" class="admin-empty">No users yet.</div>
           <table v-else class="admin-table">
             <thead>

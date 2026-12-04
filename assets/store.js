@@ -20,7 +20,7 @@
     usersOpen: false,
     auditOpen: false,
 
-    // ── Table explorer ────────────────────────────────────────────────────────
+    // ── Welcome screen: per source, its table count and first few names ──────
     tableList: [],
     dsErrors: [],
     tableListLoading: true,
@@ -629,7 +629,7 @@
     apiFetch('/api/tables', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        store.tableList = data.tables || [];
+        store.tableList = data.datasources || [];
         store.tableListLoading = false;
       })
       .catch(function () { store.tableListLoading = false; });
@@ -803,8 +803,8 @@
 
   function dsDisplayName(dsId) {
     if (DS_DISPLAY_NAMES[dsId]) return DS_DISPLAY_NAMES[dsId];
-    var entry = store.tableList.find(function (t) { return (t.datasource || 'default') === dsId; });
-    if (entry && entry.datasource_name) return entry.datasource_name;
+    var entry = store.tableList.find(function (ds) { return ds.id === dsId; });
+    if (entry && entry.name) return entry.name;
     var errEntry = store.dsErrors.find(function (ds) { return ds.id === dsId; });
     if (errEntry && errEntry.name) return errEntry.name;
     return dsId;

@@ -33,18 +33,11 @@ window.AppComponents.ChatPane = {
       longChatDismissed.value = false;
     });
 
+    // One card per source: its first few tables and how many there are.
     var dsGroups = computed(function () {
-      var order = [];
-      var groups = {};
-      store.tableList.forEach(function (tbl) {
-        var dsId = tbl.datasource || 'default';
-        if (!groups[dsId]) {
-          groups[dsId] = { id: dsId, name: AppStore.dsDisplayName(dsId), tables: [] };
-          order.push(dsId);
-        }
-        groups[dsId].tables.push(tbl.name);
+      return store.tableList.map(function (ds) {
+        return { id: ds.id, name: ds.name, tables: ds.tables, more: ds.table_count - ds.tables.length };
       });
-      return order.map(function (id) { return groups[id]; });
     });
 
     var starterPrompts = computed(function () {
@@ -244,12 +237,12 @@ window.AppComponents.ChatPane = {
                   <span class="welcome-ds-name">{{ ds.name }}</span>
                 </div>
                 <div class="welcome-ds-tables">
-                  <button v-for="tbl in ds.tables.slice(0, 4)" :key="tbl"
+                  <button v-for="tbl in ds.tables" :key="tbl"
                           class="welcome-tbl-chip"
                           @click="insertTemplate('Show me the first 10 rows from ' + tbl, false); helpOpen = false">
                     {{ tbl }}
                   </button>
-                  <span v-if="ds.tables.length > 4" class="welcome-tbl-more">+{{ ds.tables.length - 4 }} more</span>
+                  <span v-if="ds.more > 0" class="welcome-tbl-more">+{{ ds.more }} more</span>
                 </div>
               </div>
               <div v-for="ds in store.dsErrors" :key="ds.id" class="welcome-ds-error" :data-tooltip="ds.error">
@@ -284,12 +277,12 @@ window.AppComponents.ChatPane = {
                   <span class="welcome-ds-name">{{ ds.name }}</span>
                 </div>
                 <div class="welcome-ds-tables">
-                  <button v-for="tbl in ds.tables.slice(0, 4)" :key="tbl"
+                  <button v-for="tbl in ds.tables" :key="tbl"
                           class="welcome-tbl-chip"
                           @click="insertTemplate('Show me the first 10 rows from ' + tbl, false)">
                     {{ tbl }}
                   </button>
-                  <span v-if="ds.tables.length > 4" class="welcome-tbl-more">+{{ ds.tables.length - 4 }} more</span>
+                  <span v-if="ds.more > 0" class="welcome-tbl-more">+{{ ds.more }} more</span>
                 </div>
               </div>
               <div v-for="ds in store.dsErrors" :key="ds.id" class="welcome-ds-error" :data-tooltip="ds.error">

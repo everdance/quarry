@@ -5,8 +5,8 @@
   !
   !   GET    /admin/users                  list all users
   !   POST   /admin/users                  create user
-  !   POST   /admin/users/delete           remove user
-  !   POST   /admin/users/role             change a user's role (admin | user)
+  !   POST   /admin/users/delete           remove user (not the last admin)
+  !   POST   /admin/users/role             change a user's role (admin | user; the last admin stays admin)
   !   POST   /admin/users/access           set one user's grant on one source
   !   GET    /admin/datasources            list all active datasources
   !   POST   /admin/datasources            add or update a datasource
@@ -85,6 +85,8 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     val userId = body.get("id", 0).asInt
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
+    else if isLastAdmin(userId) then
+      Response.complete(Status.Conflict, Mime.Json, "{\"error\":\"Cannot delete the last admin\"}")
     else
       val db   = DB.openSqlite(dsn)
       val args = py.list()
@@ -103,6 +105,8 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
     else if role != "user" && role != "admin" then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be user or admin\"}")
+    else if role != "admin" && isLastAdmin(userId) then
+      Response.complete(Status.Conflict, Mime.Json, "{\"error\":\"Cannot demote the last admin\"}")
     else
       val db   = DB.openSqlite(dsn)
       val args = py.list()
@@ -112,6 +116,17 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
       db.commit()
       db.close()
       Response.json(py.dict("ok" ~ true))
+
+  //[ True if the user is the only admin. Deleting or demoting them would
+    ! leave no one who can manage users or data sources.
+  //]
+  def isLastAdmin(userId: Int): Bool =
+    val db = DB.openSqlite(dsn)
+    val row = db.execute(
+      "SELECT COUNT(*), COALESCE(SUM(CASE WHEN id = ? THEN 1 ELSE 0 END), 0) FROM _sa_users WHERE role = 'admin'",
+      py.list(userId)).fetchone()
+    db.close()
+    row[0].asInt == 1 && row[1].asInt == 1
 
   //[ POST /admin/users/access — set one user's grant on one source.
     ! Body: { id: Int, ds_id: String, access: "none"|"full"|"limited",

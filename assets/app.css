@@ -941,6 +941,7 @@ body.collapsed .opener { display: grid; }
 }
 #add-user-btn:hover { background: var(--accent-hover); }
 .admin-err { flex: none; font-size: 12px; color: var(--error); padding: 0 14px 10px; }
+.admin-user-err { padding: 8px 10px 0; }
 
 /* Admin table (shared by users + privileges) */
 .admin-table { width: 100%; border-collapse: collapse; font-size: 13px; }

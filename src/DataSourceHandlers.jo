@@ -42,6 +42,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
 
   private val HEARTBEAT_SECS   = 10.0
   private val MAX_BACKOFF_SECS = 300.0
+  private val tablePreview     = 4   // table names per source on the welcome screen
 
   //[ Populate the schema cache for all datasources on startup.
     ! - Stored metadata (MetadataStore) is loaded first, without connecting.
@@ -213,27 +214,23 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
         "last_checked" ~ 0.0)
     Response.json(py.dict("datasources" ~ arr))
 
-  //[ GET /api/tables — all data tables across all datasources with column info. //]
+  //[ GET /api/tables — per source the user can see: its table count and the
+    ! first few table names, for the welcome screen. Columns are left out: a
+    ! warehouse source can hold thousands of tables, and the agent finds them
+    ! with its discovery tools.
+  //]
   def handleTablesInfo(user: UserAuth): Response =
     val arr = py.list()
     for s in Access.schemas(db, user) do
-      val canWrite = user.grant(s.id).canWrite
-      for tbl in s.tables do
-        val colArr = py.list()
-        for col in s.columns.getOpt(tbl).getOrElse([]) do
-          colArr.append(py.dict:
-            "name"     ~ col.name
-            "type"     ~ col.colType
-            "nullable" ~ col.nullable
-            "pk"       ~ col.pk)
+      if s.tables.size > 0 then
+        val names = py.list()
+        for tbl in s.tables.take(tablePreview) do names.append(tbl)
         arr.append(py.dict:
-          "datasource"      ~ s.id
-          "datasource_name" ~ s.name
-          "name"            ~ tbl
-          "can_read"        ~ true
-          "can_write"       ~ canWrite
-          "columns"         ~ colArr)
-    Response.json(py.dict("tables" ~ arr))
+          "id"          ~ s.id
+          "name"        ~ s.name
+          "table_count" ~ s.tables.size
+          "tables"      ~ names)
+    Response.json(py.dict("datasources" ~ arr))
 
   //[ POST /api/query — execute a user-supplied SELECT directly against one datasource.
     !
