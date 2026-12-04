@@ -94,6 +94,22 @@ def discoveryToolsSuite(): Unit receives thisSuite =
       check("unloaded", tools.describeTables("dbx", ["nyctaxi.trips"]).result.contains("could not load its schema"))
       cleanup(dsn)
 
+    test: "a limited grant narrows what the tools show", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "dbx", [
+        entry("samples", "tpch", "customer", ["c_custkey"]),
+        entry("samples", "nyctaxi", "trips", ["fare"]) ])
+      val pool = new DbPool([dbx("samples.tpch, samples.*")], dsn)
+      check("loaded", pool.loadStoredSchema("dbx"))
+      val tools = new DiscoveryTools(pool, limited("dbx", "nyctaxi"), "/nonexistent/uploads.db")
+      val listed = tools.listTables("dbx", "", "")
+      check("trips", listed.result.contains("nyctaxi.trips"))
+      check("no customer", !listed.result.contains("customer"))
+      check("describe refused", tools.describeTables("dbx", ["customer"]).result.contains("Access denied"))
+      check("namespace refused", !tools.listTables("dbx", "tpch", "").success)
+      check("search", !tools.searchTables("dbx", "c_custkey").result.contains("customer"))
+      cleanup(dsn)
+
     test: "blocked and unknown sources are refused", () =>
       val path = tempSqliteWith("CREATE TABLE a (x INTEGER)")
       val pool = new DbPool([sqliteDs("s", path)], "")
@@ -118,7 +134,12 @@ def discoveryToolsSuite(): Unit receives thisSuite =
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 private def user(blocked: List[String]): UserAuth =
-  new UserAuth(1, "u", "user", false, blocked)
+  var grants: Map[String, Grant] = Map()
+  for id in blocked do grants = grants ++ Map(id ~ new Grant("none", "", false))
+  new UserAuth(1, "u", "user", grants)
+
+private def limited(dsId: String, patterns: String): UserAuth =
+  new UserAuth(1, "u", "user", Map(dsId ~ new Grant("limited", patterns, false)))
 
 private def dbx(scope: String): DataSource =
   new DataSource(id = "dbx", name = "dbx", kind = "databricks", dsn = "",

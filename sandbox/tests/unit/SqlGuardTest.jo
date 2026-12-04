@@ -142,32 +142,32 @@ def sqlGuardSuite(): Unit receives thisSuite =
       val dbx = new ScopeRule([new TableRef("samples", "tpch", "customer"), new TableRef("samples", "tpch", "orders")], [])
 
       test: "bare name resolves to the default namespace", () =>
-        check("allowed", isNone(SqlGuard.checkIn("SELECT * FROM customer", false, dbx, ns)))
+        check("allowed", isNone(SqlGuard.checkIn("SELECT * FROM customer", false, [dbx], ns)))
 
       test: "schema-qualified and fully qualified names pass", () =>
-        check("schema", isNone(SqlGuard.checkIn("SELECT * FROM tpch.customer", false, dbx, ns)))
-        check("full",   isNone(SqlGuard.checkIn("SELECT * FROM samples.tpch.customer", false, dbx, ns)))
+        check("schema", isNone(SqlGuard.checkIn("SELECT * FROM tpch.customer", false, [dbx], ns)))
+        check("full",   isNone(SqlGuard.checkIn("SELECT * FROM samples.tpch.customer", false, [dbx], ns)))
 
       test: "backtick quoting parses in the Databricks dialect", () =>
         check("allowed", isNone(SqlGuard.checkIn(
-          "SELECT * FROM `samples`.`tpch`.`customer`", false, dbx, ns)))
+          "SELECT * FROM `samples`.`tpch`.`customer`", false, [dbx], ns)))
 
       test: "names compare case-insensitively", () =>
-        check("allowed", isNone(SqlGuard.checkIn("SELECT * FROM SAMPLES.TPCH.Customer", false, dbx, ns)))
+        check("allowed", isNone(SqlGuard.checkIn("SELECT * FROM SAMPLES.TPCH.Customer", false, [dbx], ns)))
 
       test: "same table name in another schema is blocked", () =>
-        val err = SqlGuard.checkIn("SELECT * FROM tpch_sf1000.customer", false, dbx, ns)
+        val err = SqlGuard.checkIn("SELECT * FROM tpch_sf1000.customer", false, [dbx], ns)
         check("blocked", isSome(err))
         check("names it fully", unwrap(err).contains("samples.tpch_sf1000.customer"))
 
       test: "same table name in another catalog is blocked", () =>
-        val err = SqlGuard.checkIn("SELECT * FROM other.tpch.customer", false, dbx, ns)
+        val err = SqlGuard.checkIn("SELECT * FROM other.tpch.customer", false, [dbx], ns)
         check("blocked", isSome(err))
 
       test: "a join across namespaces is blocked", () =>
         val err = SqlGuard.checkIn(
           "SELECT * FROM customer c JOIN workspace.default.orders o ON c.c_custkey = o.o_custkey",
-          false, dbx, ns)
+          false, [dbx], ns)
         check("blocked", isSome(err))
         check("names the outsider only", !unwrap(err).contains("samples.tpch.customer"))
 
@@ -175,20 +175,20 @@ def sqlGuardSuite(): Unit receives thisSuite =
       test: "MySQL database.table resolves against the database", () =>
         val ns = new Namespace("mysql", "", "shop")
         val my = new ScopeRule([new TableRef("", "shop", "orders")], [])
-        check("bare",  isNone(SqlGuard.checkIn("SELECT * FROM orders", false, my, ns)))
-        check("qual",  isNone(SqlGuard.checkIn("SELECT * FROM `shop`.orders", false, my, ns)))
-        check("other", isSome(SqlGuard.checkIn("SELECT * FROM hr.orders", false, my, ns)))
+        check("bare",  isNone(SqlGuard.checkIn("SELECT * FROM orders", false, [my], ns)))
+        check("qual",  isNone(SqlGuard.checkIn("SELECT * FROM `shop`.orders", false, [my], ns)))
+        check("other", isSome(SqlGuard.checkIn("SELECT * FROM hr.orders", false, [my], ns)))
 
       test: "Postgres schema.table against search_path schema", () =>
         val ns = new Namespace("postgres", "appdb", "public")
         val pg = new ScopeRule([new TableRef("appdb", "public", "orders")], [])
-        check("bare",   isNone(SqlGuard.checkIn("SELECT * FROM orders", false, pg, ns)))
-        check("schema", isNone(SqlGuard.checkIn("SELECT * FROM public.orders", false, pg, ns)))
-        check("other",  isSome(SqlGuard.checkIn("SELECT * FROM audit.orders", false, pg, ns)))
+        check("bare",   isNone(SqlGuard.checkIn("SELECT * FROM orders", false, [pg], ns)))
+        check("schema", isNone(SqlGuard.checkIn("SELECT * FROM public.orders", false, [pg], ns)))
+        check("other",  isSome(SqlGuard.checkIn("SELECT * FROM audit.orders", false, [pg], ns)))
 
     suite: "scope rule", () =>
       val ns = new Namespace("databricks", "samples", "tpch")
-      val q = (rule: ScopeRule, sql: String) => SqlGuard.checkIn(sql, false, rule, ns)
+      val q = (rule: ScopeRule, sql: String) => SqlGuard.checkIn(sql, false, [rule], ns)
 
       test: "a namespace pattern covers every table in it, loaded or not", () =>
         val r = new ScopeRule([new TableRef("samples", "tpch", "*")], [])
@@ -223,19 +223,34 @@ def sqlGuardSuite(): Unit receives thisSuite =
 
       test: "an unknown default catalog matches any catalog", () =>
         val r = new ScopeRule([new TableRef("", "tpch", "*")], [])
-        check("any", isNone(SqlGuard.checkIn("SELECT * FROM x.tpch.orders", false, r, new Namespace("databricks", "", "tpch"))))
+        check("any", isNone(SqlGuard.checkIn("SELECT * FROM x.tpch.orders", false, [r], new Namespace("databricks", "", "tpch"))))
 
       test: "bare names need a default schema", () =>
         val r   = new ScopeRule([new TableRef("samples", "*", "*")], [])
-        val err = SqlGuard.checkIn("SELECT * FROM orders", false, r, new Namespace("databricks", "", ""))
+        val err = SqlGuard.checkIn("SELECT * FROM orders", false, [r], new Namespace("databricks", "", ""))
         check("blocked", isSome(err))
         check("asks to qualify", unwrap(err).contains("Qualify"))
-        check("qualified ok", isNone(SqlGuard.checkIn("SELECT * FROM samples.tpch.orders", false, r,
+        check("qualified ok", isNone(SqlGuard.checkIn("SELECT * FROM samples.tpch.orders", false, [r],
                                                       new Namespace("databricks", "", ""))))
 
       test: "case-insensitive", () =>
         val r = new ScopeRule([new TableRef("SAMPLES", "TPCH", "Orders")], [])
         check("allowed", isNone(q(r, "SELECT * FROM samples.tpch.ORDERS")))
+
+    suite: "several rules (source scope ∩ user grant)", () =>
+      val ns     = new Namespace("databricks", "samples", "tpch")
+      val source = new ScopeRule([new TableRef("samples", "*", "*")], [])
+      val grant  = new ScopeRule([new TableRef("samples", "nyctaxi", "*")], [new TableRef("samples", "nyctaxi", "secret*")])
+
+      test: "a table must pass every rule", () =>
+        check("both",      isNone(SqlGuard.checkIn("SELECT * FROM nyctaxi.trips", false, [source, grant], ns)))
+        check("not grant", isSome(SqlGuard.checkIn("SELECT * FROM orders", false, [source, grant], ns)))
+        check("grant excl", isSome(SqlGuard.checkIn("SELECT * FROM nyctaxi.secrets", false, [source, grant], ns)))
+        val wide = new ScopeRule([new TableRef("*", "*", "*")], [])
+        check("not source", isSome(SqlGuard.checkIn("SELECT * FROM main.x.t", false, [source, wide], ns)))
+
+      test: "no rules allow nothing", () =>
+        check("blocked", isSome(SqlGuard.checkIn("SELECT * FROM orders", false, [], ns)))
 
     suite: "tablesIn (audit)", () =>
       test: "resolves, dedupes and skips CTEs", () =>

@@ -188,12 +188,13 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
   //[ GET /api/datasources/status — cached liveness for each datasource.
     ! checking = a background check (after a save) is still running; such a
     ! source has no result yet and is reported available so clients don't
-    ! flag it as down.
+    ! flag it as down. Only sources the user can access are listed.
   //]
-  def handleSourceStatus(): Response =
+  def handleSourceStatus(user: UserAuth): Response =
     val arr = py.list()
-    val busy = checking
-    for _ ~ s in sourceStatus if !busy.contains(s.id) do
+    val visible = Access.sources(db, user).map(p => p.fst.id)
+    val busy = checking.select(id => visible.contains(id))
+    for _ ~ s in sourceStatus if !busy.contains(s.id) && visible.contains(s.id) do
       arr.append(py.dict:
         "id"           ~ s.id
         "name"         ~ s.name
@@ -215,7 +216,8 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
   //[ GET /api/tables — all data tables across all datasources with column info. //]
   def handleTablesInfo(user: UserAuth): Response =
     val arr = py.list()
-    for s in db.schemas(user.dsBlacklist) do
+    for s in Access.schemas(db, user) do
+      val canWrite = user.grant(s.id).canWrite
       for tbl in s.tables do
         val colArr = py.list()
         for col in s.columns.getOpt(tbl).getOrElse([]) do
@@ -229,7 +231,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
           "datasource_name" ~ s.name
           "name"            ~ tbl
           "can_read"        ~ true
-          "can_write"       ~ user.canWrite
+          "can_write"       ~ canWrite
           "columns"         ~ colArr)
     Response.json(py.dict("tables" ~ arr))
 
@@ -238,7 +240,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     ! Bypasses the LLM agent loop. Runs the same SqlGuard-equivalent checks inline:
     !   1. Must be a SELECT (no DDL, no INSERT/UPDATE)
     !   2. No _sa_* internal table references
-    !   3. All referenced tables must be in the datasource's scope
+    !   3. All referenced tables must be within the user's access (Access.of)
     !
     ! Returns up to 100 rows. Never writes to the session transcript.
     ! Body: { datasource: String, sql: String }
@@ -251,13 +253,12 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     if dsId == "" || sql == "" then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"datasource and sql required\"}")
 
-    if user.dsBlacklist.contains(dsId) then
-      return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
-
     val source = db.listDatasources().find(d => d.id == dsId) rescue None =>
       return Response.json(py.dict("type" ~ "error", "message" ~ "Datasource '\{dsId}' not found"))
+    val rule = Access.of(user, source) rescue None =>
+      return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
     val ns = namespaceOf(source)
-    if DB.validateQuery(sql, scopeRule(source), ns) is Some(err) then
+    if DB.validateQuery(sql, rule, ns) is Some(err) then
       return Response.json(py.dict("type" ~ "error", "message" ~ err))
     val used   = tablesIn(sql, ns).join(",")
 
@@ -308,7 +309,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     ! Results are cached per schema fingerprint so subsequent loads are free.
   //]
   def handleStarterQuestions(user: UserAuth): Response =
-    val schemas  = db.schemas(user.dsBlacklist)
+    val schemas  = Access.schemas(db, user)
     var keyParts: List[String] = []
     for s in schemas do
       keyParts = keyParts + (s.id + ":" + s.tables.join(","))

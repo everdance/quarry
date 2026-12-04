@@ -72,8 +72,57 @@ def authSuite(): Unit receives thisSuite =
       check("user found",        isSome(user))
       checkEquals("username",    unwrap(user).username, "alice")
       checkEquals("role",        unwrap(user).role,     "admin")
-      check("can_write is true", unwrap(user).canWrite)
+      check("admin writes",      unwrap(user).grant("any").canWrite)
       cleanup(path)
+
+    test: "a user without a grant reads everything and writes nothing", () =>
+      val dsn = seeded()
+      val id  = addUser(dsn, "bob", "user")
+      val u   = loadUser(dsn, id)
+      checkEquals("access", u.grant("dbr").access, "full")
+      check("no write", !u.grant("dbr").canWrite)
+      check("not admin", !u.isAdmin)
+      cleanup(dsn.split("///")[1])
+
+    test: "grant, role and delete changes apply without a new login", () =>
+      val dsn  = seeded()
+      val id   = addUser(dsn, "bob", "user")
+      val auth = new Auth(dsn)
+      val token = unwrap(auth.login("bob", "pw"))
+      val before = unwrap(auth.verify(token))
+      exec(dsn, "INSERT INTO _sa_user_access (user_id, ds_id, access, scope, can_write) VALUES (?, 'dbr', 'limited', 'nyctaxi', 1)", py.list(id))
+      val after = unwrap(auth.verify(token))
+      checkEquals("limited", after.grant("dbr").access, "limited")
+      checkEquals("scope",   after.grant("dbr").scope, "nyctaxi")
+      check("write",         after.grant("dbr").canWrite)
+      check("key changed",   before.accessKey != after.accessKey)
+      exec(dsn, "UPDATE _sa_users SET role = 'admin' WHERE id = ?", py.list(id))
+      check("now admin", unwrap(auth.verify(token)).isAdmin)
+      exec(dsn, "DELETE FROM _sa_users WHERE id = ?", py.list(id))
+      check("deleted user's token stops working", isNone(auth.verify(token)))
+      cleanup(dsn.split("///")[1])
+
+    test: "migration: blocklist to grants, viewer/editor to user", () =>
+      val dsn = seeded()
+      // Simulate a pre-M5.8 database.
+      exec(dsn, "ALTER TABLE _sa_users ADD COLUMN ds_blacklist TEXT NOT NULL DEFAULT ''", py.list())
+      exec(dsn, "INSERT INTO _sa_datasources (id, name, kind) VALUES ('a', 'A', 'sqlite'), ('b', 'B', 'sqlite')", py.list())
+      exec(dsn, "INSERT INTO _sa_users (username, password_hash, role, ds_blacklist) VALUES ('v', 'x', 'viewer', 'a'), ('e', 'x', 'editor', 'b')", py.list())
+      val db = DB.openSqlite(dsn)
+      Bootstrap.migrateRoles(db)
+      Bootstrap.migrateRoles(db)   // idempotent
+      db.close()
+      val v = loadUser(dsn, idOf(dsn, "v"))
+      val e = loadUser(dsn, idOf(dsn, "e"))
+      checkEquals("viewer role", v.role, "user")
+      checkEquals("editor role", e.role, "user")
+      checkEquals("viewer blocked a", v.grant("a").access, "none")
+      check("viewer reads b, no write", v.grant("b").access == "full" && !v.grant("b").canWrite)
+      check("editor writes a", e.grant("a").canWrite)
+      checkEquals("editor blocked b", e.grant("b").access, "none")
+      check("editor no write on b", !e.grant("b").canWrite)
+      checkEquals("admin stays admin", loadUser(dsn, idOf(dsn, "admin")).role, "admin")
+      cleanup(dsn.split("///")[1])
 
     test: "verify with empty string returns None", () =>
       // Does not touch the DB — Auth.verify short-circuits on empty input.
@@ -123,6 +172,35 @@ def authSuite(): Unit receives thisSuite =
       cleanup(path)
 
 // ── helpers ───────────────────────────────────────────────────────────────────
+
+private def seeded(): String =
+  val dsn = tmpDsn()
+  val db  = DB.openSqlite(dsn)
+  Bootstrap.ensureAdmin(db, "admin", "pass")
+  db.close()
+  dsn
+
+private def exec(dsn: String, sql: String, args: py.List): Unit =
+  val db = DB.openSqlite(dsn)
+  val _ = db.execute(sql, args)
+  db.commit()
+  db.close()
+
+private def addUser(dsn: String, name: String, role: String): Int =
+  exec(dsn, "INSERT INTO _sa_users (username, password_hash, role) VALUES (?, ?, ?)",
+       py.list(name, Auth.hashPassword("pw"), role))
+  idOf(dsn, name)
+
+private def idOf(dsn: String, name: String): Int =
+  val db  = DB.openSqlite(dsn)
+  val row = db.execute("SELECT id FROM _sa_users WHERE username = ?", py.list(name)).fetchall()[0]
+  db.close()
+  row[0].asInt
+
+private def loadUser(dsn: String, id: Int): UserAuth =
+  match new Auth(dsn).loadUser(id)
+  case Some(u) => u
+  case None    => abort("user \{id} not found")
 
 private def tmpPath(): String =
   val ret: py.Dynamic = py.module("tempfile").mkstemp()

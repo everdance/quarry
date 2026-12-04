@@ -737,12 +737,14 @@
     }).then(function (r) { return r.json(); });
   }
 
-  function setUserDsBlacklist(id, blacklist) {
-    return apiFetch('/admin/users/blacklist', {
+  // One user's grant on one source: access 'none' | 'full' | 'limited',
+  // scope = patterns for limited, canWrite = may mutate.
+  function setUserAccess(id, dsId, access, scope, canWrite) {
+    return apiFetch('/admin/users/access', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ id: id, ds_blacklist: blacklist })
+      body: JSON.stringify({ id: id, ds_id: dsId, access: access, scope: scope, can_write: canWrite })
     }).then(function (r) { return r.json(); });
   }
 
@@ -893,7 +895,7 @@
     setUserRole: setUserRole,
     addUser: addUser,
     deleteAdminUser: deleteAdminUser,
-    setUserDsBlacklist: setUserDsBlacklist,
+    setUserAccess: setUserAccess,
     loadAdminDatasources: loadAdminDatasources,
     saveAdminDatasource: saveAdminDatasource,
     loadDsStatus: loadDsStatus,

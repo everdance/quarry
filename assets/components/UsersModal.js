@@ -3,7 +3,6 @@ window.AppComponents = window.AppComponents || {};
 window.AppComponents.UsersModal = {
   setup: function () {
     var ref = Vue.ref;
-    var computed = Vue.computed;
     var watch = Vue.watch;
 
     var store = AppStore.store;
@@ -11,25 +10,27 @@ window.AppComponents.UsersModal = {
     var users = ref([]);
     var newUsername = ref('');
     var newPassword = ref('');
-    var newRole = ref('viewer');
+    var newRole = ref('user');
     var addError = ref('');
+    var accessError = ref('');
     var expandedUserId = ref(null);
+    var allDatasources = ref([]);
 
     function refreshUsers() {
       AppStore.loadAdminUsers().then(function (list) { users.value = list; });
     }
 
-    var allDatasources = computed(function () {
-      var seen = {}, result = [];
-      store.tableList.forEach(function (tbl) {
-        var id = tbl.datasource || 'default';
-        if (!seen[id]) {
-          seen[id] = true;
-          result.push({ id: id, name: tbl.datasource_name || id });
-        }
+    // Every source (not only ones with loaded tables), with its own scope
+    // as a hint for limited grants.
+    function refreshDatasources() {
+      AppStore.loadAdminDatasources().then(function (list) {
+        allDatasources.value = list.map(function (d) {
+          var extra = {};
+          try { extra = JSON.parse(d.extra || '{}'); } catch (e) {}
+          return { id: d.id, name: d.name, kind: d.kind, scope: extra.scope || d.schema_name || '' };
+        });
       });
-      return result;
-    });
+    }
 
     function setRole(id, role) {
       AppStore.setUserRole(id, role).then(function (data) { if (data.ok) refreshUsers(); });
@@ -61,31 +62,65 @@ window.AppComponents.UsersModal = {
       expandedUserId.value = expandedUserId.value === userId ? null : userId;
     }
 
-    function isBlacklisted(user, dsId) {
-      return (user.ds_blacklist || []).indexOf(dsId) !== -1;
+    // A user's grant on a source; no grant = full read, no write.
+    function grantOf(user, dsId) {
+      var g = (user.access || {})[dsId];
+      return g ? g : { access: 'full', scope: '', can_write: false };
     }
 
-    function toggleBlacklist(user, dsId) {
-      var current = (user.ds_blacklist || []).slice();
-      var idx = current.indexOf(dsId);
-      if (idx === -1) current.push(dsId);
-      else current.splice(idx, 1);
-      AppStore.setUserDsBlacklist(user.id, current)
-        .then(function (data) { if (data.ok) refreshUsers(); })
-        .catch(function () {});
+    function isRestricted(user) {
+      var a = user.access || {};
+      return Object.keys(a).some(function (k) { return a[k].access !== 'full'; });
+    }
+
+    // Save one grant. A limited grant without patterns is kept locally
+    // until patterns are entered (the server refuses an empty one).
+    function saveGrant(user, dsId, access, scope, canWrite) {
+      accessError.value = '';
+      var local = Object.assign({}, user.access || {});
+      local[dsId] = { access: access, scope: scope, can_write: access !== 'none' && canWrite };
+      user.access = local;
+      if (access === 'limited' && !scope.trim()) return;
+      AppStore.setUserAccess(user.id, dsId, access, scope.trim(), access !== 'none' && canWrite)
+        .then(function (data) {
+          if (data.error) { accessError.value = data.error; return; }
+          refreshUsers();
+        })
+        .catch(function () { accessError.value = 'Request failed.'; });
+    }
+
+    var accessKinds = [
+      { value: 'full',    label: 'Full',    title: 'Every table in the source' },
+      { value: 'limited', label: 'Limited', title: 'Only the tables the patterns name' },
+      { value: 'none',    label: 'None',    title: 'The source is hidden from this user' },
+    ];
+
+    function setAccessKind(user, dsId, access) {
+      if (grantOf(user, dsId).access === access) return;
+      var g = grantOf(user, dsId);
+      saveGrant(user, dsId, access, g.scope || '', g.can_write);
+    }
+    function setScope(user, dsId, scope) {
+      var g = grantOf(user, dsId);
+      saveGrant(user, dsId, 'limited', scope, g.can_write);
+    }
+    function setWrite(user, dsId, canWrite) {
+      var g = grantOf(user, dsId);
+      saveGrant(user, dsId, g.access, g.scope || '', canWrite);
     }
 
     watch(function () { return store.usersOpen; }, function (open) {
-      if (open) refreshUsers();
+      if (open) { refreshUsers(); refreshDatasources(); }
     });
 
     return {
       store: store,
       users: users, newUsername: newUsername, newPassword: newPassword,
-      newRole: newRole, addError: addError, expandedUserId: expandedUserId,
+      newRole: newRole, addError: addError, accessError: accessError, expandedUserId: expandedUserId,
       allDatasources: allDatasources,
       setRole: setRole, addUser: addUser, deleteUser: deleteUser,
-      toggleExpand: toggleExpand, isBlacklisted: isBlacklisted, toggleBlacklist: toggleBlacklist,
+      toggleExpand: toggleExpand, grantOf: grantOf, isRestricted: isRestricted,
+      accessKinds: accessKinds, setAccessKind: setAccessKind, setScope: setScope, setWrite: setWrite,
     };
   },
   template: `
@@ -104,7 +139,7 @@ window.AppComponents.UsersModal = {
           <div v-if="!users.length" class="admin-empty">No users yet.</div>
           <table v-else class="admin-table">
             <thead>
-              <tr><th>Username</th><th>Role</th><th>Restrict</th><th></th></tr>
+              <tr><th>Username</th><th>Role</th><th>Access</th><th></th></tr>
             </thead>
             <tbody>
               <template v-for="u in users" :key="u.id">
@@ -114,8 +149,7 @@ window.AppComponents.UsersModal = {
                     <select v-if="u.username !== store.authUser"
                             class="admin-role-select" :class="'admin-role-' + u.role"
                             :value="u.role" @change="setRole(u.id, $event.target.value)">
-                      <option value="viewer">viewer</option>
-                      <option value="editor">editor</option>
+                      <option value="user">user</option>
                       <option value="admin">admin</option>
                     </select>
                     <span v-else class="admin-role" :class="'admin-role-' + u.role">{{ u.role }}</span>
@@ -123,8 +157,8 @@ window.AppComponents.UsersModal = {
                   <td class="admin-restrict-td">
                     <button v-if="allDatasources.length > 0 && u.role !== 'admin' && u.username !== store.authUser"
                             class="admin-restrict-btn"
-                            :class="{ active: (u.ds_blacklist || []).length > 0 }"
-                            :title="(u.ds_blacklist || []).length > 0 ? 'Datasource restrictions active' : 'Restrict datasources'"
+                            :class="{ active: isRestricted(u) }"
+                            :title="isRestricted(u) ? 'Data source access is restricted' : 'Data source access'"
                             @click="toggleExpand(u.id)">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
@@ -146,19 +180,48 @@ window.AppComponents.UsersModal = {
                     </button>
                   </td>
                 </tr>
-                <tr v-if="expandedUserId === u.id && u.role !== 'admin' && u.username !== store.authUser" class="admin-blacklist-row">
+                <tr v-if="expandedUserId === u.id && u.role !== 'admin' && u.username !== store.authUser" class="admin-access-row">
                   <td colspan="4">
-                    <div class="admin-blacklist-panel">
-                      <div class="admin-blacklist-label">Block datasource access for <strong>{{ u.username }}</strong>:</div>
-                      <div class="admin-blacklist-list">
-                        <label v-for="ds in allDatasources" :key="ds.id" class="admin-blacklist-item">
-                          <input type="checkbox"
-                                 :checked="isBlacklisted(u, ds.id)"
-                                 @change="toggleBlacklist(u, ds.id)">
-                          <span>{{ ds.name }}</span>
-                          <span class="admin-blacklist-id">{{ ds.id }}</span>
-                        </label>
+                    <div class="admin-access-panel">
+                      <div class="admin-access-label">Data source access for <strong>{{ u.username }}</strong></div>
+                      <div class="admin-access-list">
+                        <div v-for="ds in allDatasources" :key="ds.id" class="admin-access-item"
+                             :class="'access-' + grantOf(u, ds.id).access">
+                          <div class="admin-access-source">
+                            <div class="admin-access-name">{{ ds.name }}</div>
+                            <div class="admin-access-meta">
+                              <span class="admin-ds-kind">{{ ds.kind }}</span>
+                              <span class="admin-access-id">{{ ds.id }}</span>
+                            </div>
+                          </div>
+                          <div class="admin-seg" role="radiogroup" :aria-label="'Access to ' + ds.name">
+                            <button v-for="k in accessKinds" :key="k.value" type="button"
+                                    class="admin-seg-btn" :class="['seg-' + k.value, { active: grantOf(u, ds.id).access === k.value }]"
+                                    role="radio" :aria-checked="grantOf(u, ds.id).access === k.value"
+                                    :title="k.title"
+                                    @click="setAccessKind(u, ds.id, k.value)">{{ k.label }}</button>
+                          </div>
+                          <label class="admin-access-write" :class="{ disabled: grantOf(u, ds.id).access === 'none' }"
+                                 title="Allow INSERT / UPDATE / DELETE on the tables this user can read">
+                            <input type="checkbox"
+                                   :disabled="grantOf(u, ds.id).access === 'none'"
+                                   :checked="grantOf(u, ds.id).can_write"
+                                   @change="setWrite(u, ds.id, $event.target.checked)">
+                            Write
+                          </label>
+                          <div v-if="grantOf(u, ds.id).access === 'limited'" class="admin-access-patterns">
+                            <input type="text" autocomplete="off" spellcheck="false"
+                                   :value="grantOf(u, ds.id).scope"
+                                   placeholder="e.g. sales, public.orders, !public.salaries"
+                                   @change="setScope(u, ds.id, $event.target.value)">
+                            <div class="admin-ds-help">
+                              Schemas or schema.table, * and ? wildcards, ! to exclude. Enter to save.
+                              <template v-if="ds.scope"> Within this source's scope: <code>{{ ds.scope }}</code></template>
+                            </div>
+                          </div>
+                        </div>
                       </div>
+                      <div v-if="accessError" class="admin-access-err">{{ accessError }}</div>
                     </div>
                   </td>
                 </tr>
@@ -171,8 +234,7 @@ window.AppComponents.UsersModal = {
           <input type="text" placeholder="Username" autocomplete="off" v-model="newUsername">
           <input type="password" placeholder="Password" autocomplete="new-password" v-model="newPassword">
           <select v-model="newRole">
-            <option value="viewer">Viewer</option>
-            <option value="editor">Editor</option>
+            <option value="user">User</option>
             <option value="admin">Admin</option>
           </select>
           <button id="add-user-btn" @click="addUser()">Add</button>

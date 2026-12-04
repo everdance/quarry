@@ -141,7 +141,7 @@ class MetaSnapshot(tables: List[TableInfo], columns: Map[String, List[Column]])
   ! key the columns, info (view flag, row count, comment) and full reference.
   ! Keys are the shortest names from the default namespace ("orders",
   ! "tpch_sf1.orders", "main.x.t"); refs gives each key's catalog/schema/name.
-  ! Returned by DbPool.schema(dsId) and DbPool.schemas(blacklist).
+  ! Returned by DbPool.schema(dsId) and DbPool.schemas().
 //]
 class DsSchema(id: String, name: String, tables: List[String], columns: Map[String, List[Column]],
                info: Map[String, TableInfo], refs: Map[String, SqlTableRef])
@@ -296,14 +296,23 @@ private def scopeEntry(p: String, depth: Int, dflt: String ~ String): Option[Sql
 
 //[ The access rule of a source (see the Scope notes above). //]
 def scopeRule(ds: DataSource): ScopeRule =
+  // SQLite has no scope field: the whole file.
+  parseRule(ds, if ds.kind == "sqlite" then "" else ds.scope, true)
+
+//[ A user's grant patterns on a source as a rule: the Scope grammar, names
+  ! relative to the source's default namespace, but the default namespace is
+  ! never added implicitly (`nyctaxi` means only nyctaxi; empty allows nothing).
+//]
+def grantRule(ds: DataSource, patterns: String): ScopeRule =
+  parseRule(ds, patterns, false)
+
+private def parseRule(ds: DataSource, scope: String, withDefault: Bool): ScopeRule =
   val dflt = defaultNamespace(ds)
   val defC ~ defS = dflt
   val depth = nameDepth(ds.kind)
   var include: List[SqlTableRef] = []
   var exclude: List[SqlTableRef] = []
-  // SQLite has no scope field: the whole file.
-  val patterns = if ds.kind == "sqlite" then [] else scopePatterns(ds.scope)
-  for p in patterns do
+  for p in scopePatterns(scope) do
     if p.startsWith("!") then
       match scopeEntry(p.substring(1, p.size).trim, depth, dflt)
       case Some(e) => exclude = exclude + e
@@ -313,11 +322,21 @@ def scopeRule(ds: DataSource): ScopeRule =
       case Some(e) => include = include + e
       case None    => pass
   // The default namespace is covered whole unless a pattern names it.
-  if defS != "" then
+  if withDefault && defS != "" then
     val named = include.exists(p => !hasWildcard(p.catalog) && !hasWildcard(p.schema) &&
                                     globMatch(p.catalog, defC) && p.schema.toLower == defS.toLower)
     if !named then include = [new SqlTableRef(defC, defS, "*")] ++ include
   new ScopeRule(include, exclude)
+
+//[ What one user may do on one source: every rule must allow a table (the
+  ! source's scope, and for a limited grant the user's patterns too), and
+  ! canWrite says whether mutate is allowed on those tables.
+//]
+class AccessRule(rules: List[ScopeRule], canWrite: Bool)
+  def allows(r: SqlTableRef): Bool = !rules.isEmpty && rules.forall(x => x.allows(r))
+  def allowsNamespace(catalog: String, schema: String): Bool =
+    !rules.isEmpty && rules.forall(x => x.allowsNamespace(catalog, schema))
+end
 
 //[ Namespaces to load for a source: the default one, plus every namespace
   ! of listed that its scope covers (in listed order), at most maxNamespaces.
@@ -672,11 +691,12 @@ class DbPool(initialDatasources: List[DataSource], metaDsn: String)
   def schema(dsId: String): Option[DsSchema] =
     schemaCache.get(dsId)
 
-  //[ Return cached schemas for all datasources not in the blacklist.
-    ! Datasources with no cached entry are omitted. Order follows the active list.
+  //[ Return cached schemas for all datasources (not filtered for any user:
+    ! see Access.schemas). Datasources with no cached entry are omitted.
+    ! Order follows the active list.
   //]
-  def schemas(blacklist: List[String]): List[DsSchema] =
-    schemaCache.getAll(activeDatasources, blacklist)
+  def schemas(): List[DsSchema] =
+    schemaCache.getAll(activeDatasources)
 
   //[ Forget a datasource's schema, cached and stored (deleted or edited source). //]
   def evictSchema(dsId: String): Unit =
@@ -771,7 +791,7 @@ section DB
     !
     ! Returns None on success or Some(errorMessage) on the first violation.
   //]
-  def validateQuery(sql: String, rule: ScopeRule, ns: SqlNamespace): Option[String] =
+  def validateQuery(sql: String, rule: AccessRule, ns: SqlNamespace): Option[String] =
     val expMod   = py.module("sqlglot.expressions")
     val builtins = py.module("builtins")
 
@@ -795,9 +815,10 @@ section DB
     !   - a reference with no schema (bare name on a source without a default
     !     namespace) must be qualified: the guard never guesses where the
     !     database would resolve it
-    !   - every other reference must be allowed by the scope rule
+    !   - every other reference must be allowed by the access rule (the
+    !     source's scope and the user's grant)
   //]
-  def checkTables(used: List[SqlTableRef], rule: ScopeRule): Option[String] =
+  def checkTables(used: List[SqlTableRef], rule: AccessRule): Option[String] =
     val internal = used.select(r => r.name.toLower.startsWith("_sa_"))
     if !internal.isEmpty then
       return Some("Access denied: internal tables are not accessible: [" +
@@ -808,7 +829,7 @@ section DB
                   bare.map(r => r.qualified).join(", ") + "]")
     val blocked = used.select(r => !rule.allows(r))
     if blocked.isEmpty then None
-    else Some("Access denied: tables outside this data source's scope: [" +
+    else Some("Access denied: tables outside your access on this data source: [" +
               blocked.map(r => r.qualified).join(", ") + "]")
 
   //[ Return the DSN for the local SQLite database that stores _sa_* app tables.

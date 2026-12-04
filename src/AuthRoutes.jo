@@ -5,7 +5,7 @@
   ! because they close over the auth/rateLimiter fields and are used by all
   ! route groups from dispatch().
   !
-  !   GET  /api/auth    — returns {authenticated, username, role, can_write}
+  !   GET  /api/auth    — returns {authenticated, username, role}
   !   POST /api/login   — validates credentials, sets HttpOnly cookie `token`
   !   POST /api/logout  — clears the token cookie
 //]
@@ -29,7 +29,6 @@ class AuthRoutes(auth: Auth)
         "authenticated" ~ true
         "username"      ~ user.username
         "role"          ~ user.role
-        "can_write"     ~ user.canWrite
 
   def handleLogin(): Response receives request =
     val body     = request.json().getOrElse(py.dict())
@@ -45,7 +44,7 @@ class AuthRoutes(auth: Auth)
 
     val tokenCookie = Response.cookie("token", token, 86400, false)
     Response.json(
-      py.dict("ok" ~ true, "username" ~ user.username, "role" ~ user.role, "can_write" ~ user.canWrite),
+      py.dict("ok" ~ true, "username" ~ user.username, "role" ~ user.role),
       headers = [tokenCookie])
 
   def handleLogout(): Response receives request =

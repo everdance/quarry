@@ -6,9 +6,8 @@
   ! namespace in scope isn't loaded yet. The sandbox only runs queries; it
   ! knows nothing about which tables exist (Milestone 5.5/5.6).
   !
-  ! Every answer is limited to what the user may query: the source's scope
-  ! rule (the same rule the sandbox guard applies) and the user's blocked
-  ! sources. The session's uploads are the "__uploads__" source, read live
+  ! Every answer is limited to what the user may query (Access.of: the
+  ! source's scope ∩ the user's grant, the rules the sandbox guard applies). The session's uploads are the "__uploads__" source, read live
   ! from its uploads.db.
 //]
 
@@ -25,7 +24,7 @@ import admin.db.*
   ! may touch, and the tables known so far. live = read per call (uploads);
   ! warehouse = metadata queries bill warehouse time.
 //]
-private class SourceView(id: String, label: String, ns: SqlNamespace, rule: ScopeRule,
+private class SourceView(id: String, label: String, ns: SqlNamespace, rule: AccessRule,
                          tables: List[TableEntry], live: Bool, warehouse: Bool)
 
 //[ The uploads datasource's rule: every table of the session's uploads.db. //]
@@ -160,7 +159,7 @@ class DiscoveryTools(db: DbPool, user: UserAuth, uploadsPath: String)
     if k == "" then return refused("Give a keyword.", "searchTables")
     var views: List[SourceView] = []
     if dsId.trim == "" then
-      for ds in db.listDatasources() if !user.dsBlacklist.contains(ds.id) do
+      for ds ~ _ in Access.sources(db, user) do
         match source(ds.id)
         case Ok(v)  => views = views + v
         case Err(_) => pass
@@ -198,10 +197,9 @@ class DiscoveryTools(db: DbPool, user: UserAuth, uploadsPath: String)
   private def source(dsId: String): Result[SourceView, String] =
     if dsId == "__uploads__" then return Ok(uploads())
     if dsId == "" then return Err("Name a data source id.")
-    if user.dsBlacklist.contains(dsId) then return Err("Data source '\{dsId}' is not accessible.")
     val ds = db.listDatasources().find(d => d.id == dsId) rescue None =>
       return Err("No data source '\{dsId}'. Ids are listed in the datasource context.")
-    val rule = scopeRule(ds)
+    val rule = Access.of(user, ds) rescue None => return Err("Data source '\{dsId}' is not accessible.")
     val ns   = namespaceOf(ds)
     val scope = if ds.kind == "sqlite" || ds.scope.trim == "" then "" else "; scope: " + ds.scope.replace("\n", ", ")
     val label = "Data source: \{ds.name}  id: \{ds.id}  (\{ds.kind}\{scope})"
@@ -226,7 +224,7 @@ class DiscoveryTools(db: DbPool, user: UserAuth, uploadsPath: String)
           for t in snap.tables do
             tables = tables + new TableEntry("", "main", t, snap.columns.getOpt(t.name).getOrElse([]))
         conn.close()
-    new SourceView("__uploads__", "Data source: Uploaded data  id: __uploads__  (sqlite)", ns, uploadsScope, tables, true, false)
+    new SourceView("__uploads__", "Data source: Uploaded data  id: __uploads__  (sqlite)", ns, new AccessRule([uploadsScope], true), tables, true, false)
 
   private def refused(msg: String, tool: String): ToolOutcome =
     new ToolOutcome(msg, "refused · \{tool}", attachments = [], success = false)

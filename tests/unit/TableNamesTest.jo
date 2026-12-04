@@ -51,8 +51,8 @@ def tableNamesSuite(): Unit receives thisSuite =
 
     suite: "validateQuery", () =>
       val dbx    = new SqlNamespace("databricks", "samples", "tpch")
-      val tables = new ScopeRule([new SqlTableRef("samples", "tpch", "*"),
-                                  new SqlTableRef("samples", "nyctaxi", "*")], [])
+      val tables = new AccessRule([new ScopeRule([new SqlTableRef("samples", "tpch", "*"),
+                                                  new SqlTableRef("samples", "nyctaxi", "*")], [])], false)
 
       test: "bare and qualified names inside the source pass", () =>
         check("bare", DB.validateQuery("SELECT * FROM customer", tables, dbx) is None)
@@ -77,7 +77,7 @@ def tableNamesSuite(): Unit receives thisSuite =
         check("allowed", DB.validateQuery("SELECT * FROM anything", tables, dbx) is None)
 
       test: "an empty rule allows nothing", () =>
-        check("blocked", DB.validateQuery("SELECT * FROM customer", new ScopeRule([], []), dbx) is Some(_))
+        check("blocked", DB.validateQuery("SELECT * FROM customer", new AccessRule([], false), dbx) is Some(_))
 
       test: "bare names need a default schema", () =>
         val none = new SqlNamespace("databricks", "", "")
@@ -199,6 +199,25 @@ def tableNamesSuite(): Unit receives thisSuite =
 
       test: "a table with no schema is never allowed", () =>
         check("bare", !scopeRule(withScope(dbx, "*.*")).allows(t("", "", "orders")))
+
+    suite: "grants", () =>
+      val dbx = withScope(ds("databricks", "", "", "samples.tpch"), "samples.tpch, samples.*")
+      val t = (c: String, s: String, n: String) => new SqlTableRef(c, s, n)
+
+      test: "a grant never adds the default namespace", () =>
+        val g = grantRule(dbx, "nyctaxi")
+        check("nyctaxi", g.allows(t("samples", "nyctaxi", "trips")))
+        check("default", !g.allows(t("samples", "tpch", "orders")))
+        check("empty",   !grantRule(dbx, "").allows(t("samples", "tpch", "orders")))
+
+      test: "access is the source scope ∩ the grant", () =>
+        val a = new AccessRule([scopeRule(dbx), grantRule(dbx, "samples.*, !samples.nyctaxi.secret*, main.x")], false)
+        check("both",         a.allows(t("samples", "nyctaxi", "trips")))
+        check("user excl",    !a.allows(t("samples", "nyctaxi", "secrets")))
+        check("source excl",  !a.allows(t("main", "x", "t")))
+        check("namespace",    a.allowsNamespace("samples", "tpch"))
+        check("ns not src",   !a.allowsNamespace("main", "x"))
+        check("no rules",     !new AccessRule([], true).allows(t("samples", "tpch", "orders")))
 
     suite: "datasourceHeading", () =>
       test: "names where unqualified tables live", () =>

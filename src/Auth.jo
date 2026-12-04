@@ -1,16 +1,21 @@
 //[ Auth.jo
   !
   ! In-memory auth token registry. After a successful login the server mints a
-  ! random 32-byte hex token and stores the user's identity under it. Every API
+  ! random 32-byte hex token and stores the user's id under it. Every API
   ! request presents the token (cookie `token`) and Auth.verify returns the
-  ! associated UserAuth — or None if unknown/expired.
+  ! user as the admin DB has them now (role and per-source grants), or None
+  ! if the token is unknown/expired or the user was deleted. So an admin's
+  ! change applies on the user's next request, without a new login.
   !
   ! Tokens expire after TOKEN_TTL seconds (default 24 h), matching the cookie
   ! Max-Age. verify() evicts expired entries lazily; purgeExpired() sweeps the
   ! whole registry and should be called periodically (e.g. from the heartbeat).
   !
   ! Passwords are stored as bcrypt hashes in _sa_users.
-  ! Write access is derived from role: admin and editor may write; viewer may not.
+  !
+  ! Two roles: "admin" (manages users and sources; full access with write on
+  ! every source) and "user" (access per source from _sa_user_access grants;
+  ! no grant = full read, no write).
 //]
 
 namespace admin
@@ -19,21 +24,40 @@ import harpe.ffi.threading
 import harpe.util.Clock
 import admin.db.DB
 
-//[ The resolved identity for one authenticated user. //]
+//[ One user's access to one source.
+  ! access: "none", "full" or "limited" (only the tables scope's patterns
+  !         name, inside the source's own scope)
+  ! canWrite: mutate is allowed on the tables the user can read
+//]
+class Grant(access: String, scope: String, canWrite: Bool)
+
+//[ The resolved identity for one authenticated user. grants: per source id;
+  ! a source without one is full read access, no write.
+//]
 class UserAuth(
-    userId:      Int,
-    username:    String,
-    role:        String,
-    canWrite:    Bool,
-    dsBlacklist: List[String])
+    userId:   Int,
+    username: String,
+    role:     String,
+    grants:   Map[String, Grant])
+  def isAdmin: Bool = role == "admin"
 
-private class UserRecord(
-    userId:      Int,
-    hash:        String,
-    role:        String,
-    dsBlacklist: List[String])
+  //[ This user's grant on a source. Admins: full, with write. //]
+  def grant(dsId: String): Grant =
+    if isAdmin then new Grant("full", "", true)
+    else grants.getOpt(dsId).getOrElse(new Grant("full", "", false))
 
-private class TokenEntry(auth: UserAuth, expiresAt: Float)
+  //[ Changes whenever the user's role or grants change (sessions built for
+    ! an older key are rebuilt). //]
+  def accessKey: String =
+    var parts: List[String] = [role]
+    for k ~ g in grants.toList.sortBy(p => p.fst) do
+      parts = parts + (k + "=" + g.access + ":" + g.scope + ":" + (if g.canWrite then "w" else "r"))
+    parts.join("|")
+end
+
+private class UserRecord(userId: Int, hash: String)
+
+private class TokenEntry(userId: Int, expiresAt: Float)
 
 class Auth(dsn: String)
   //[ In-memory registry: token (hex string) → TokenEntry.
@@ -50,16 +74,20 @@ class Auth(dsn: String)
     if token.trim == "" then None
     else
       lock.acquire()
-      val found: Option[UserAuth] =
+      val found: Option[Int] =
         if registry.contains(token) then
           val entry = registry.get(token).cast[TokenEntry]
           if Clock.now() > entry.expiresAt then
             val _ = registry.pop(token)
             None
-          else Some(entry.auth)
+          else Some(entry.userId)
         else None
       lock.release()
-      found
+      // Read the user now, not at login: role and grant changes apply at
+      // once, and a deleted user's tokens stop working.
+      match found
+      case None     => None
+      case Some(id) => loadUser(id)
 
   //[ Remove all expired tokens from the registry. Call periodically. //]
   def purgeExpired(): Unit =
@@ -81,10 +109,8 @@ class Auth(dsn: String)
     case None => None
     case Some(record) =>
       if checkPassword(password, record.hash) then
-        val token    = py.module("secrets").token_hex(32).asString
-        val canWrite = record.role == "admin" || record.role == "editor"
-        val auth     = new UserAuth(record.userId, username, record.role, canWrite, record.dsBlacklist)
-        val entry    = new TokenEntry(auth, Clock.now() + TOKEN_TTL)
+        val token = py.module("secrets").token_hex(32).asString
+        val entry = new TokenEntry(record.userId, Clock.now() + TOKEN_TTL)
         lock.acquire()
         registry.set(token, entry)
         lock.release()
@@ -102,20 +128,26 @@ class Auth(dsn: String)
 
   private def fetchUser(username: String): Option[UserRecord] =
     val db  = DB.openSqlite(dsn)
-    val cur = db.execute(
-      "SELECT id, password_hash, role, ds_blacklist FROM _sa_users WHERE username = ?", py.list(username))
+    val cur = db.execute("SELECT id, password_hash FROM _sa_users WHERE username = ?", py.list(username))
     val rows = cur.fetchall()
     db.close()
     if rows.size == 0 then None
-    else
-      val row      = rows[0]
-      val blackRaw = row[3].asString
-      val blacklist = if blackRaw == "" then [] else blackRaw.split(",").map(s => s.trim).select(s => s != "")
-      Some(new UserRecord(
-        row[0].asInt,
-        row[1].asString,
-        row[2].asString,
-        blacklist))
+    else Some(new UserRecord(rows[0][0].asInt, rows[0][1].asString))
+
+  //[ A user with their grants, as stored now. None if deleted. //]
+  def loadUser(userId: Int): Option[UserAuth] =
+    val db   = DB.openSqlite(dsn)
+    val rows = db.execute("SELECT username, role FROM _sa_users WHERE id = ?", py.list(userId)).fetchall()
+    if rows.size == 0 then
+      db.close()
+      return None
+    var grants: Map[String, Grant] = Map()
+    val gcur = db.execute(
+      "SELECT ds_id, access, scope, can_write FROM _sa_user_access WHERE user_id = ?", py.list(userId))
+    for g in py.iter(gcur.fetchall()) do
+      grants = grants ++ Map(g[0].asString ~ new Grant(g[1].asString, g[2].asString, g[3].asInt != 0))
+    db.close()
+    Some(new UserAuth(userId, rows[0][0].asString, rows[0][1].asString, grants))
 
   //[ bcrypt password verification. //]
   private def checkPassword(password: String, stored: String): Bool =

@@ -95,6 +95,8 @@ class SessionHandlers(
     config: AppConfig, db: DbPool, runTool: RunCodeTool)
 
   private var registry    : Map[String, Session] = Map()
+  // The user's accessKey each resident session's tools were built with.
+  private var builtFor    : Map[String, String]  = Map()
   private val registryLock = threading.Lock()
 
   // ── turn handlers ─────────────────────────────────────────────────────────
@@ -279,9 +281,10 @@ class SessionHandlers(
   //[ Environment variables handed to every guest program for this user. //]
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
-    // Every visible source, loaded metadata or not: access is decided by
-    // the scope rule, not by which tables happen to be cached.
-    for ds in db.listDatasources() if !user.dsBlacklist.contains(ds.id) do
+    // Every source the user can access, loaded metadata or not: access is
+    // decided by the rules (source scope ∩ user grant), not by which tables
+    // happen to be cached.
+    for ds ~ rule in Access.sources(db, user) do
       val catalog ~ schema = defaultNamespace(ds)
       dsArr.append(py.dict:
         "id"            ~ ds.id
@@ -295,11 +298,11 @@ class SessionHandlers(
         "schema"        ~ ds.schema
         "warehouse"     ~ ds.warehouse
         "http_path"     ~ ds.httpPath
-        "scope"           ~ scopeJson(scopeRule(ds))
+        "scope"           ~ scopeJson(rule.rules)
         "dialect"         ~ sqlDialect(ds.kind)
         "default_catalog" ~ catalog
         "default_schema"  ~ schema
-        "can_write"     ~ user.canWrite
+        "can_write"     ~ rule.canWrite
         "query_timeout" ~ ds.queryTimeout)
     // Always inject the session-scoped uploads datasource: every table of
     // the session's uploads.db.
@@ -315,7 +318,7 @@ class SessionHandlers(
       "schema"        ~ ""
       "warehouse"     ~ ""
       "http_path"     ~ ""
-      "scope"           ~ scopeJson(uploadsScope)
+      "scope"           ~ scopeJson([uploadsScope])
       "dialect"         ~ "sqlite"
       "default_catalog" ~ ""
       "default_schema"  ~ "main"
@@ -328,15 +331,19 @@ class SessionHandlers(
       "HARPE_MAX_EXPORT_ROWS"  ~ config.maxExportRows.toString,
       "HARPE_LLM_SAMPLE_ROWS"  ~ config.llmSampleRows.toString)
 
-  //[ A scope rule as the sandbox reads it:
-    ! {"include": [[catalog, schema, table], ...], "exclude": [...]}.
+  //[ Access rules as the sandbox reads them: a list of
+    ! {"include": [[catalog, schema, table], ...], "exclude": [...]}, all of
+    ! which must allow a table.
   //]
-  private def scopeJson(rule: ScopeRule): py.Dict =
-    val inc = py.list()
-    for r in rule.include do inc.append(py.list(r.catalog, r.schema, r.name))
-    val exc = py.list()
-    for r in rule.exclude do exc.append(py.list(r.catalog, r.schema, r.name))
-    py.dict("include" ~ inc, "exclude" ~ exc)
+  private def scopeJson(rules: List[ScopeRule]): py.List =
+    val out = py.list()
+    for rule in rules do
+      val inc = py.list()
+      for r in rule.include do inc.append(py.list(r.catalog, r.schema, r.name))
+      val exc = py.list()
+      for r in rule.exclude do exc.append(py.list(r.catalog, r.schema, r.name))
+      out.append(py.dict("include" ~ inc, "exclude" ~ exc))
+    out
 
   // The schema block for a chat's first turn: the datasource listing plus
   // any uploaded tables.
@@ -384,7 +391,7 @@ class SessionHandlers(
     ! (listTables, searchTables, describeTables) for the rest.
   //]
   private def datasourceSections(user: UserAuth): List[String] =
-    val schemas   = db.schemas(user.dsBlacklist)
+    val schemas   = Access.schemas(db, user)
     val TABLE_CAP = 50
     val COL_CAP   = 500
     var sections: List[String] = []
@@ -437,12 +444,22 @@ class SessionHandlers(
     val session = new Session(id, user.userId, adminDb, home, brain, tools(id, user), context)
     registryLock.acquire()
     registry = registry ++ Map(id ~ session)
+    builtFor = builtFor ++ Map(id ~ user.accessKey)
     registryLock.release()
     session
 
   private def openSession(id: String, user: UserAuth): Session receives appHome =
+    // A resident session built before the user's access changed (role or
+    // grants) is dropped and rebuilt, so its sandbox env and tools follow the
+    // new access. A running turn finishes with the access it started with.
     registryLock.acquire()
-    val resident = registry.getOpt(id)
+    var resident = registry.getOpt(id)
+    if resident is Some(old) then
+      val stale = builtFor.getOpt(id).getOrElse("") != user.accessKey
+      if stale && !(old.state is Active(_)) then
+        registry = registry.remove(id)
+        resident = None
+        old.close()
     registryLock.release()
 
     match resident
@@ -459,6 +476,7 @@ class SessionHandlers(
         if registry.getOpt(id) is Some(existing) then existing
         else
           registry = registry ++ Map(id ~ session)
+          builtFor = builtFor ++ Map(id ~ user.accessKey)
           session
       registryLock.release()
       winner
@@ -470,6 +488,10 @@ class SessionHandlers(
     for k ~ v in registry do
       if v.lastActive >= cutoff then kept = kept ++ Map(k ~ v)
     registry = kept
+    var keys: Map[String, String] = Map()
+    for k ~ v in builtFor do
+      if kept.contains(k) then keys = keys ++ Map(k ~ v)
+    builtFor = keys
     registryLock.release()
 
   // ── helpers ───────────────────────────────────────────────────────────────

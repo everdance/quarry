@@ -956,8 +956,7 @@ body.collapsed .opener { display: grid; }
   border-radius: 20px; display: inline-block;
 }
 .admin-role-admin  { background: rgba(76,99,182,.1);  color: var(--accent); }
-.admin-role-editor { background: rgba(47,133,90,.1);   color: var(--success); }
-.admin-role-viewer { background: rgba(138,144,153,.1); color: var(--muted); }
+.admin-role-user   { background: rgba(138,144,153,.1); color: var(--muted); }
 .admin-actions { text-align: right; }
 .admin-del-btn {
   width: 26px; height: 26px; border: 1px solid transparent; background: transparent; color: var(--muted);
@@ -977,28 +976,67 @@ body.collapsed .opener { display: grid; }
 .admin-restrict-btn:hover { border-color: var(--line); color: var(--ink); }
 .admin-restrict-btn.active { color: var(--accent); }
 .admin-row-expanded td { background: var(--agent); }
-.admin-blacklist-row td { padding: 0; }
-.admin-blacklist-panel {
-  padding: 10px 12px 12px; border-bottom: 1px solid var(--line);
+.admin-access-row td { padding: 0; }
+.admin-access-panel {
+  padding: 12px 14px 14px; border-bottom: 1px solid var(--line);
   background: var(--agent);
 }
-.admin-blacklist-label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
-.admin-blacklist-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.admin-blacklist-item {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-size: 12.5px; cursor: pointer;
+.admin-access-label { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+.admin-access-list { display: flex; flex-direction: column; gap: 6px; }
+.admin-access-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; column-gap: 14px; row-gap: 8px;
+  padding: 9px 12px; background: var(--panel);
   border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 3px 8px; background: var(--panel);
-  transition: border-color .12s;
 }
-.admin-blacklist-item:has(input:checked) { border-color: var(--error); color: var(--error); }
-.admin-blacklist-id { font-size: 11px; color: var(--muted); font-family: monospace; }
+.admin-access-source { min-width: 0; }
+.admin-access-name {
+  font-size: 13px; font-weight: 500; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.admin-access-meta { display: flex; align-items: center; gap: 6px; margin-top: 3px; min-width: 0; }
+.admin-access-id {
+  font-family: monospace; font-size: 11px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.admin-access-item.access-none .admin-access-name { color: var(--muted); }
+
+/* Full / Limited / None — same look as the chart-type switcher */
+.admin-seg {
+  display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius);
+  overflow: hidden; background: var(--panel);
+}
+.admin-seg-btn {
+  min-width: 68px; text-align: center;   /* bold active label doesn't shift the control */
+  padding: 4px 10px; font: inherit; font-size: 12px; color: var(--muted);
+  background: none; border: none; cursor: pointer; white-space: nowrap;
+  transition: background .12s, color .12s;
+}
+.admin-seg-btn + .admin-seg-btn { border-left: 1px solid var(--line); }
+.admin-seg-btn:hover { color: var(--ink); }
+.admin-seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.admin-seg-btn.active { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--accent); font-weight: 600; }
+.admin-seg-btn.seg-none.active { background: color-mix(in srgb, var(--error) 10%, var(--panel)); color: var(--error); }
+
+.admin-access-write {
+  display: flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--ink);
+  cursor: pointer; white-space: nowrap;
+}
+.admin-access-write input[type=checkbox] { cursor: pointer; accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
+.admin-access-write.disabled { color: var(--muted); cursor: default; }
+.admin-access-write.disabled input { cursor: default; }
+
+.admin-access-patterns { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; }
+.admin-access-patterns input {
+  padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--radius);
+  font-family: monospace; font-size: 12px; color: var(--ink); background: var(--bg); outline: none;
+  transition: border-color .15s;
+}
+.admin-access-patterns input:focus { border-color: var(--accent); }
+.admin-access-patterns code { font-size: 11px; }
+.admin-access-err { color: var(--error); font-size: 12px; margin-top: 6px; }
 .admin-empty { color: var(--muted); font-size: 13px; padding: 12px 0; }
 
-.admin-write-td { text-align: center; }
-.admin-write-td input[type=checkbox] { cursor: pointer; accent-color: var(--accent); width: 15px; height: 15px; }
-.admin-write-label { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--ink); cursor: pointer; white-space: nowrap; }
-.admin-write-label input[type=checkbox] { cursor: pointer; accent-color: var(--accent); width: 15px; height: 15px; }
 
 /* ── Audit modal ─────────────────────────────────────────────────────────── */
 .audit-box { width: min(900px, 96vw); }

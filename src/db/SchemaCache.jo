@@ -5,7 +5,7 @@
   !
   ! Filled by DbPool.refreshSchema(dsId) (live load) and DbPool.loadStoredSchema
   ! (from MetadataStore). Reads are served via DbPool.schema(dsId) and
-  ! DbPool.schemas(blacklist).
+  ! DbPool.schemas().
   !
   ! Tables are keyed by their shortest name from the source's default
   ! namespace (see shortName), so a single-schema source looks exactly as it
@@ -54,14 +54,14 @@ private class SchemaCache
     lock.release()
     result
 
-  //[ Return cached schemas for all datasources not in the blacklist.
+  //[ Return cached schemas for the given datasources.
     ! Datasources with no cached entry are silently omitted.
     ! Order follows the given datasource list.
   //]
-  def getAll(datasources: List[DataSource], blacklist: List[String]): List[DsSchema] =
+  def getAll(datasources: List[DataSource]): List[DsSchema] =
     lock.acquire()
     var result: List[DsSchema] = []
-    for ds in datasources if !blacklist.contains(ds.id) do
+    for ds in datasources do
       match cache.getOpt(ds.id)
       case None    => pass
       case Some(e) => result = result + toSchema(ds.id, e)

@@ -90,7 +90,7 @@ Add, edit, and remove data sources from the **Data Sources** panel. The form sho
 
 Data source credentials are entered in the UI and stored in `data/admin.db`, so keep that file private. When editing a data source, leave the password blank to keep the existing one.
 
-Per-user access is controlled from the **Users** panel: set each user's role (`viewer`, `editor`, `admin`) and block specific data sources for non-admin users.
+Per-user access is controlled from the **Users** panel. There are two roles: `admin` (manages users and data sources, full access with write everywhere) and `user`. A user's access is set per data source: **Full**, **None**, or **Limited** to patterns in the source's Scope syntax (e.g. `sales, public.orders, !public.salaries`), with a separate **Write** checkbox. A user without a grant on a source can read all of it but not write. Changes apply on the user's next request.
 
 ## Local Development
 

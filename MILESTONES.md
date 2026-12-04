@@ -291,7 +291,7 @@ How this keeps traditional databases unchanged:
   - `SqlCapImplTest`: no `allowedTables`/`tableSchema`; a qualified name in the default schema passes.
   - Checked end to end: a guest program run through the built runtime with an exclusion in `HARPE_DATASOURCES`.
 - **Not done:**
-  - Per-user scopes. The rule shape allows them (source ∩ user), but `dsBlacklist` stays per source.
+  - Per-user scopes: done in §8.
   - Table-valued functions (Databricks `read_files`, Postgres `dblink`, …) don't appear as table references, so the guard can't see them. Follow-up: reject functions in `FROM` outside a per-dialect allowlist.
   - Server and sandbox rules are twin implementations with parallel test cases, not one shared vector file.
 
@@ -303,7 +303,7 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
   - `describeTables(datasource, tables[])`: up to 25 tables per call, in the prompt's format (type, PK / not null). A table missing from metadata loads its namespace live, once per namespace per call. That covers a namespace nobody has loaded yet, and on non-warehouse kinds a table created since the last load. On warehouses, a name missing from a loaded namespace reports "not found" without re-scanning, so a typo can't trigger dozens of `DESCRIBE`s. A failed load reports its error rather than "not found".
   - `searchTables(datasource, keyword)`: matches table names, column names and comments. `datasource` `""` searches every source, uploads included. Capped at 50 hits.
 - **Lazy loading.** `DbPool.loadNamespace(dsId, catalog, schema)` loads one namespace the scope covers and merges it into the cached and stored metadata. `DbPool.entries(dsId)` returns the cached tables. `refreshSchema` shares the per-namespace loader (`loadEntries`).
-- **Same limits as queries.** Every tool applies the scope rule (§5) and the user's `dsBlacklist`, and names come back in the shortest form the guard accepts. Stored metadata from before a scope narrowed is filtered too.
+- **Same limits as queries.** Every tool applies the user's access (§5 scope ∩ §8 grant), and names come back in the shortest form the guard accepts. Stored metadata from before a scope narrowed is filtered too.
 - **Prompt.** A source with at most 50 tables and 500 columns is listed in full, as before. A larger one gets an overview: its schemas with table counts and a pointer to the tools. The temp-table heuristic and the names-only fallback are gone.
 - **Uploads.** The tools read `__uploads__` live from the session's `uploads.db`. **Changed from the plan:** the per-turn uploads note stays in the prompt, so the agent notices files uploaded mid-chat without having to call a tool.
 - **Tests:** `tests/integration/DiscoveryToolsTest.jo` covers list, describe and search from loaded metadata; live describe of a table created after the load; scope filtering (table exclusion, other schema, namespace refused); blocked and unknown sources; live uploads.
@@ -313,6 +313,64 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 - Searchable catalog › schema › table tree, levels per the table above (SQLite and MySQL look like today's flat list).
 - Lazy expansion (`DbPool.loadNamespace`); pin to session; refresh per node.
 - Pinned tables, and tables the agent described earlier in the session, get full columns in context.
+
+### 8. Per-user access on scopes ✓
+**Why.** Per-user access was a per-source blocklist (`_sa_users.ds_blacklist`) plus three roles, designed before sources covered whole catalogs:
+- **All or nothing.** It couldn't give someone `samples.nyctaxi` without the rest of the workspace.
+- **Changes didn't take effect.** `Auth.verify` returned the user as they were at login (tokens last 24 h), so blocks, role changes and even user deletion only applied at the next login.
+- **Scattered checks.** Seven call sites tested the blocklist, each slightly differently.
+
+**Grants** (`_sa_user_access(user_id, ds_id, access, scope, can_write)`, `src/Auth.jo`)
+- Per (user, source):
+  - read access `none`, `full`, or `limited` with patterns in the Scope grammar;
+  - a separate write flag, so write is per source (decided).
+- A grant's patterns are relative to the source's default namespace, but never add it implicitly (`grantRule`): `nyctaxi` means only nyctaxi.
+- No grant means full read without write (decided: new sources stay open to all users). Admins have full access with write everywhere.
+
+**Roles**
+- Only `admin` and `user` (decided).
+- Migration (`Bootstrap.migrateRoles`, runs once):
+  - a blocked pair becomes a `none` grant;
+  - each editor gets full + write grants on every source they weren't blocked from, so no editor loses write;
+  - viewer and editor become `user`, and `ds_blacklist` is dropped.
+
+**One resolution point** (`src/Access.jo`)
+- `Access.of(user, ds)` returns an `AccessRule`, or None for no access. The rule is the source's scope rule, plus the grant's rule for a limited grant, and every rule must allow a table. It also carries the per-source write flag.
+- `Access.sources` and `Access.schemas` (cached schemas cut down to the user's tables) feed the callers:
+  - the prompt listing and overview;
+  - `guestEnv`: sources with no access are left out; `scope` is now a list of rules; `can_write` is set per source;
+  - direct queries (403 without access);
+  - the discovery tools;
+  - `/api/tables` (per-source `can_write`);
+  - starter questions;
+  - `/api/datasources/status` (now filtered too, so names and connection errors of hidden sources don't leak).
+- `DbPool.schemas()` no longer takes a blocklist. The metadata cache stays per source, and users' views are filtered on read.
+- The sandbox guard (`SqlGuard.checkIn`) takes a list of `ScopeRule`s, and a table must pass all of them. An empty list allows nothing.
+
+**Changes apply immediately**
+- Tokens store only the user id. `Auth.verify` re-reads the role and grants on every request (one local SQLite read), so a deleted user's token stops working at once.
+- Each resident session remembers the `accessKey` it was built with. On the user's next message, a session built under older access is rebuilt with the new tools and sandbox env. A running turn finishes with its old access (decided).
+
+**Admin API and UI**
+- `POST /admin/users/access {id, ds_id, access, scope, can_write}` replaces `/admin/users/blacklist`. Setting full without write deletes the row, since that's the default.
+- `GET /admin/users` returns each user's grants.
+- Roles are validated as `user` or `admin`.
+- Deleting a user, or a source, deletes its grants.
+- Users modal:
+  - roles are user / admin;
+  - per source: Full / Limited / None, a patterns input (with the source's scope as the placeholder hint) and a Write checkbox;
+  - the source list comes from `/admin/datasources`, so sources without loaded tables are listed too.
+
+**Tests**
+- `TableNamesTest`: `grantRule` never adds the default namespace; source ∩ grant, including a user exclusion inside a source wildcard and a grant outside the source.
+- `SqlGuardTest`: several rules must all allow; no rules allow nothing.
+- `AuthTest`: user and admin defaults; grant, role and delete changes through the same token without a new login; idempotent migration of the blocklist and roles.
+- `DiscoveryToolsTest`: a limited grant narrows list, describe, namespaces and search.
+
+**Not done**
+- The UI hasn't been clicked through.
+- Groups, row- and column-level rules: warehouse grants remain the control for those.
+- Last-admin protection: the UI hides the role select for yourself, but the API doesn't stop the last admin being demoted.
 
 ### Open questions
 - Threshold for full-schema-in-prompt: table count, column count, or token estimate?
@@ -428,6 +486,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.5 | Access by scope, not by table list | High | Medium | ✓ |
 | M5.6 | Discovery tools for the agent | High | Medium | ✓ partial |
 | M5.7 | Tree sidebar | Medium | Medium | pending |
+| M5.8 | Per-user access on scopes | High | Medium | ✓ |
 | M6.1 | Docker image | High | Medium | pending |
 | M6.2 | Release & versioning | Medium | Low | pending |
 | M6.3 | Native install (contributors) | Low | Low | pending |
@@ -441,7 +500,6 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 The following ideas were considered but deprioritized — they target team/enterprise workflows rather than individual data users:
 
 - **Workspace / task / job / automation** — meaningful only with multiple users or scheduled pipelines
-- **User-scoped datasources** — single-user deployment has no access control requirement
 - **External connectors (Slack, email)** — adds infrastructure complexity with no solo-user benefit
 - **Data migration tooling** — different tool category; out of focus
 - **History summarization** — worth revisiting if context limits become a practical problem; defer until then

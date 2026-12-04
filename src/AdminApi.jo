@@ -6,7 +6,8 @@
   !   GET    /admin/users                  list all users
   !   POST   /admin/users                  create user
   !   POST   /admin/users/delete           remove user
-  !   POST   /admin/users/role             change a user's role
+  !   POST   /admin/users/role             change a user's role (admin | user)
+  !   POST   /admin/users/access           set one user's grant on one source
   !   GET    /admin/datasources            list all active datasources
   !   POST   /admin/datasources            add or update a datasource
   !   POST   /admin/datasources/delete     soft-delete a datasource
@@ -26,23 +27,28 @@ import admin.db.*
 // onSaved(dsId): called after a datasource is saved, to check it in the background.
 class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
 
+  //[ GET /admin/users — every user with their grants:
+    ! {id, username, role, access: {dsId: {access, scope, can_write}}}.
+    ! A source missing from access has no grant (full read, no write).
+  //]
   def listUsers(): Response receives request =
     val conn = DB.openSqlite(dsn)
-    val cur  = conn.execute(
-      "SELECT id, username, role, ds_blacklist FROM _sa_users ORDER BY username", py.list())
+    val grants = py.dict()
+    for g in py.iter(conn.execute(
+        "SELECT user_id, ds_id, access, scope, can_write FROM _sa_user_access", py.list()).fetchall()) do
+      val key = g[0].asInt.toString
+      if !grants.contains(key) then grants.set(key, py.dict())
+      grants.get(key).cast[py.Dict].set(g[1].asString,
+        py.dict("access" ~ g[2].asString, "scope" ~ g[3].asString, "can_write" ~ (g[4].asInt != 0)))
+    val cur  = conn.execute("SELECT id, username, role FROM _sa_users ORDER BY username", py.list())
     val arr = py.list()
     for row in py.iter(cur.fetchall()) do
-      val blackRaw = row[3].asString
-      val blackArr = py.list()
-      if blackRaw != "" then
-        for id in blackRaw.split(",") do
-          val trimmed = id.trim
-          if trimmed != "" then blackArr.append(trimmed)
+      val key = row[0].asInt.toString
       arr.append(py.dict:
-        "id"           ~ row[0].asInt
-        "username"     ~ row[1].asString
-        "role"         ~ row[2].asString
-        "ds_blacklist" ~ blackArr)
+        "id"       ~ row[0].asInt
+        "username" ~ row[1].asString
+        "role"     ~ row[2].asString
+        "access"   ~ (if grants.contains(key) then grants.get(key) else py.dict()))
     conn.close()
     Response.json(py.dict("users" ~ arr))
 
@@ -50,12 +56,12 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     val body      = request.json().getOrElse(py.dict())
     val username  = body.get("username", "").asString.trim
     val password  = body.get("password", "").asString
-    val role      = body.get("role", "viewer").asString
+    val role      = body.get("role", "user").asString
 
     if username == "" || password == "" then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"username and password required\"}")
-    else if role != "viewer" && role != "editor" && role != "admin" then
-      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be viewer, editor, or admin\"}")
+    else if role != "user" && role != "admin" then
+      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be user or admin\"}")
     else
       val db   = DB.openSqlite(dsn)
       val hash = Auth.hashPassword(password)
@@ -83,6 +89,7 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
       val db   = DB.openSqlite(dsn)
       val args = py.list()
       args.append(userId)
+      val _ = db.execute("DELETE FROM _sa_user_access WHERE user_id = ?", args)
       val _ = db.execute("DELETE FROM _sa_users WHERE id = ?", args)
       db.commit()
       db.close()
@@ -94,8 +101,8 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     val role   = body.get("role", "").asString
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
-    else if role != "viewer" && role != "editor" && role != "admin" then
-      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be viewer, editor, or admin\"}")
+    else if role != "user" && role != "admin" then
+      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be user or admin\"}")
     else
       val db   = DB.openSqlite(dsn)
       val args = py.list()
@@ -106,31 +113,34 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
       db.close()
       Response.json(py.dict("ok" ~ true))
 
-  //[ POST /admin/users/blacklist — replace a user's datasource blacklist.
-    ! Body: { id: Int, ds_blacklist: [String] }
-    ! Stores as comma-separated IDs. On next login the token is refreshed with
-    ! the new list; active sessions pick it up on the next turn.
+  //[ POST /admin/users/access — set one user's grant on one source.
+    ! Body: { id: Int, ds_id: String, access: "none"|"full"|"limited",
+    !         scope: String (patterns, for limited), can_write: Bool }
+    ! "full" without write is the same as no grant, so it removes the row.
+    ! Applies on the user's next request (Auth.verify reads grants live).
   //]
-  def setDsBlacklist(): Response receives request =
-    val body   = request.json().getOrElse(py.dict())
-    val userId = body.get("id", 0).asInt
-    if userId == 0 then
-      Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
-    else
-      val rawList = body.get("ds_blacklist", py.list())
-      val ids = py.list()
-      for item in py.iter(rawList) do
-        val s = item.asString.trim
-        if s != "" then ids.append(s)
-      val joined = py.dynamic(",").join(ids).asString
-      val db   = DB.openSqlite(dsn)
-      val args = py.list()
-      args.append(joined)
-      args.append(userId)
-      val _ = db.execute("UPDATE _sa_users SET ds_blacklist = ? WHERE id = ?", args)
-      db.commit()
-      db.close()
-      Response.json(py.dict("ok" ~ true))
+  def setAccess(): Response receives request =
+    val body     = request.json().getOrElse(py.dict())
+    val userId   = body.get("id", 0).asInt
+    val dsId     = body.get("ds_id", "").asString.trim
+    val access   = body.get("access", "").asString
+    val scope    = body.get("scope", "").asString.trim
+    val canWrite = body.get("can_write", false).asBool && access != "none"
+    if userId == 0 || dsId == "" then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id and ds_id required\"}")
+    if access != "none" && access != "full" && access != "limited" then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"access must be none, full, or limited\"}")
+    if access == "limited" && scope == "" then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"limited access needs at least one pattern\"}")
+    val db = DB.openSqlite(dsn)
+    val _ = db.execute("DELETE FROM _sa_user_access WHERE user_id = ? AND ds_id = ?", py.list(userId, dsId))
+    if access != "full" || canWrite then
+      val _ = db.execute(
+        "INSERT INTO _sa_user_access (user_id, ds_id, access, scope, can_write) VALUES (?, ?, ?, ?, ?)",
+        py.list(userId, dsId, access, if access == "limited" then scope else "", if canWrite then 1 else 0))
+    db.commit()
+    db.close()
+    Response.json(py.dict("ok" ~ true))
 
   // ── datasource management ─────────────────────────────────────────────────
 
@@ -264,6 +274,12 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     if id == "" then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
     DatasourceRepo.remove(this.dsn, id)
+    // Grants on the deleted source go too, so a new source reusing the id
+    // doesn't inherit them.
+    val conn = DB.openSqlite(this.dsn)
+    val _ = conn.execute("DELETE FROM _sa_user_access WHERE ds_id = ?", py.list(id))
+    conn.commit()
+    conn.close()
     db.evictSchema(id)
     val newList = DatasourceRepo.loadAll(this.dsn, appHome)
     db.setDatasources(newList)

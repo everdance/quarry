@@ -24,7 +24,7 @@
   !     POST   /admin/users
   !     POST   /admin/users/delete
   !     POST   /admin/users/role
-  !     POST   /admin/users/blacklist
+  !     POST   /admin/users/access
   !     GET    /admin/audit
   !     GET    /admin/datasources
   !     POST   /admin/datasources
@@ -103,7 +103,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Post("/admin/users")                       => withAdmin(u => admin.createUser())
     case Request.Post("/admin/users/delete")                => withAdmin(u => admin.deleteUser())
     case Request.Post("/admin/users/role")                  => withAdmin(u => admin.setRole())
-    case Request.Post("/admin/users/blacklist")             => withAdmin(u => admin.setDsBlacklist())
+    case Request.Post("/admin/users/access")                => withAdmin(u => admin.setAccess())
     case Request.Get("/admin/audit")                        => withAdmin(u => admin.listAuditLog())
     case Request.Get("/admin/datasources")                  => withAdmin(u => admin.listDatasources())
     case Request.Post("/admin/datasources")                 => withAdmin(u => admin.saveDatasource())
@@ -113,7 +113,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     // Protected endpoints — require valid token
     case Request.Get("/api/info")                           => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
     case Request.Get("/api/tables")                         => withAuth(u => dsHandlers.handleTablesInfo(u))
-    case Request.Get("/api/datasources/status")             => withAuth(u => dsHandlers.handleSourceStatus())
+    case Request.Get("/api/datasources/status")             => withAuth(u => dsHandlers.handleSourceStatus(u))
     case Request.Get("/api/starter-questions")              => withAuth(u => dsHandlers.handleStarterQuestions(u))
     case Request.Get("/api/sessions")                       => withAuth(u => sessionHandlers.handleSessions(u))
     case Request.Get("/api/history")                        => withAuth(u => sessionHandlers.handleHistory(u))
