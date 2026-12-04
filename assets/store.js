@@ -693,6 +693,7 @@
     var qs = [];
     if (params.userId) qs.push('user_id=' + encodeURIComponent(params.userId));
     if (params.sessionId) qs.push('session_id=' + encodeURIComponent(params.sessionId));
+    if (params.datasource) qs.push('datasource=' + encodeURIComponent(params.datasource));
     if (params.success !== '') qs.push('success=' + encodeURIComponent(params.success));
     if (params.limit) qs.push('limit=' + encodeURIComponent(params.limit));
     var path = '/admin/audit' + (qs.length ? '?' + qs.join('&') : '');
@@ -736,17 +737,27 @@
     }).then(function (r) { return r.json(); });
   }
 
-  function setUserDsBlacklist(id, blacklist) {
-    return apiFetch('/admin/users/blacklist', {
+  // One user's grant on one source: access 'none' | 'full' | 'limited',
+  // scope = patterns for limited, canWrite = may mutate.
+  function setUserAccess(id, dsId, access, scope, canWrite) {
+    return apiFetch('/admin/users/access', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify({ id: id, ds_blacklist: blacklist })
+      body: JSON.stringify({ id: id, ds_id: dsId, access: access, scope: scope, can_write: canWrite })
     }).then(function (r) { return r.json(); });
   }
 
   function loadAdminDatasources() {
     return apiFetch('/admin/datasources', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { return data.datasources || []; })
+      .catch(function () { return []; });
+  }
+
+  // Raw per-source status: [{ id, available, checking, error, last_checked }].
+  function loadDsStatus() {
+    return apiFetch('/api/datasources/status', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) { return data.datasources || []; })
       .catch(function () { return []; });
@@ -768,6 +779,22 @@
       credentials: 'same-origin',
       body: JSON.stringify({ id: id })
     }).then(function (r) { return r.json(); });
+  }
+
+  // Check one datasource on demand. Resolves to { ok, error }; refreshes the
+  // cached status and table list so the chips and sidebar update right away.
+  function testAdminDatasource(id) {
+    return apiFetch('/admin/datasources/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ id: id })
+    }).then(function (r) { return r.json(); })
+      .then(function (data) {
+        checkDsStatus();
+        if (data.ok) loadTableList();
+        return data;
+      });
   }
 
   // ── Display helpers ───────────────────────────────────────────────────────────
@@ -868,10 +895,13 @@
     setUserRole: setUserRole,
     addUser: addUser,
     deleteAdminUser: deleteAdminUser,
-    setUserDsBlacklist: setUserDsBlacklist,
+    setUserAccess: setUserAccess,
     loadAdminDatasources: loadAdminDatasources,
     saveAdminDatasource: saveAdminDatasource,
+    loadDsStatus: loadDsStatus,
+    checkDsStatus: checkDsStatus,
     deleteAdminDatasource: deleteAdminDatasource,
+    testAdminDatasource: testAdminDatasource,
     clearDataPane: clearDataPane,
     navigateResult: navigateResult,
     selectMessage: selectMessage,

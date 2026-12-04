@@ -1,6 +1,6 @@
 //[ Main.jo
   !
-  ! Data Agent entry point. Bootstraps the database on first run, then starts
+  ! Quarry entry point. Bootstraps the database on first run, then starts
   ! the web server. The server is threaded (one request per thread) and serves
   ! the split-pane chat + data UI from assets/.
 //]
@@ -49,7 +49,7 @@ private def serve(): Unit receives stdout, appHome =
   conn.close()
 
   val brain  = Model.default()
-  val server = new ChatServer(brain, "Data Agent", appHome, adminDsn, config)
+  val server = new ChatServer(brain, "Quarry", appHome, adminDsn, config)
   server.init()
 
   val host = config.host
@@ -65,7 +65,7 @@ private def serve(): Unit receives stdout, appHome =
 
   println """
 
-         ░▒▓ Data Agent ▓▒░
+         ░▒▓ Quarry ▓▒░
 
       Powered by Harpe · Jo
 
@@ -75,5 +75,5 @@ private def serve(): Unit receives stdout, appHome =
   println "  Data sources managed in admin.db"
   println "  Ctrl-C to stop"
 
-  Process.shutdownOnSigint("\n  Data Agent stopped.")
+  Process.shutdownOnSigint("\n  Quarry stopped.")
   httpd.run()

@@ -1,0 +1,138 @@
+//[ DatasourceRepoTest.jo
+  !
+  ! Integration tests for DatasourceRepo save/loadAll round-trips, focused on
+  ! the kind-specific fields stored in the `extra` JSON column:
+  !   - Databricks: http_path
+  !   - Snowflake:  warehouse
+  !   - any kind:   scope (extra namespaces, M5.4)
+  !
+  ! Regression: saving a Databricks or Snowflake source used to crash with
+  ! "TypeError: Object of type jo_Map1 is not JSON serializable".
+  !
+  ! Uses real (temporary) SQLite files; each test cleans up after itself.
+//]
+
+namespace tests.integration.DatasourceRepoTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.*
+import admin.db.DB
+
+def datasourceRepoSuite(): Unit receives thisSuite =
+  suite: "DatasourceRepo", () =>
+
+    test: "Databricks http_path round-trips", () =>
+      val dsn = freshAdminDb()
+      DatasourceRepo.save(dsn, makeDs("dbx", "databricks", warehouse = "", httpPath = "/sql/1.0/warehouses/abc123"))
+      val ds = loadOne(dsn, "dbx")
+      checkEquals("http_path", ds.httpPath, "/sql/1.0/warehouses/abc123")
+      checkEquals("warehouse", ds.warehouse, "")
+      checkEquals("extra column", rawExtra(dsn, "dbx"), "{\"http_path\": \"/sql/1.0/warehouses/abc123\"}")
+      cleanup(dsn)
+
+    test: "Snowflake warehouse round-trips", () =>
+      val dsn = freshAdminDb()
+      DatasourceRepo.save(dsn, makeDs("sf", "snowflake", warehouse = "COMPUTE_WH", httpPath = ""))
+      val ds = loadOne(dsn, "sf")
+      checkEquals("warehouse", ds.warehouse, "COMPUTE_WH")
+      checkEquals("http_path", ds.httpPath, "")
+      checkEquals("extra column", rawExtra(dsn, "sf"), "{\"warehouse\": \"COMPUTE_WH\"}")
+      cleanup(dsn)
+
+    test: "warehouse and http_path both round-trip", () =>
+      val dsn = freshAdminDb()
+      DatasourceRepo.save(dsn, makeDs("both", "databricks", warehouse = "WH", httpPath = "/p"))
+      val ds = loadOne(dsn, "both")
+      checkEquals("warehouse", ds.warehouse, "WH")
+      checkEquals("http_path", ds.httpPath, "/p")
+      cleanup(dsn)
+
+    test: "kinds without extras store an empty extra column", () =>
+      val dsn = freshAdminDb()
+      DatasourceRepo.save(dsn, makeDs("pg", "postgres", warehouse = "", httpPath = ""))
+      val ds = loadOne(dsn, "pg")
+      checkEquals("warehouse", ds.warehouse, "")
+      checkEquals("http_path", ds.httpPath, "")
+      checkEquals("extra column", rawExtra(dsn, "pg"), "")
+      cleanup(dsn)
+
+    test: "scope round-trips beside http_path", () =>
+      val dsn = freshAdminDb()
+      val base = makeDs("dbs", "databricks", warehouse = "", httpPath = "/p")
+      DatasourceRepo.save(dsn, new DataSource(id = base.id, name = base.name, kind = base.kind,
+        dsn = base.dsn, host = base.host, port = base.port, user = base.user,
+        password = base.password, database = base.database, schema = "samples.tpch",
+        warehouse = base.warehouse, httpPath = base.httpPath, scope = "samples.*, workspace.default",
+        poolSize = 0, queryTimeout = 0))
+      val ds = loadOne(dsn, "dbs")
+      checkEquals("scope", ds.scope, "samples.*, workspace.default")
+      checkEquals("http_path", ds.httpPath, "/p")
+      cleanup(dsn)
+
+    test: "a source saved with only a schema loads it as its scope", () =>
+      val dsn = freshAdminDb()
+      DatasourceRepo.save(dsn, makeDs("legacy", "postgres", warehouse = "", httpPath = ""))
+      val ds = loadOne(dsn, "legacy")
+      checkEquals("scope", ds.scope, "s")
+      checkEquals("schema kept", ds.schema, "s")
+      cleanup(dsn)
+
+    test: "re-saving with the field cleared removes it", () =>
+      val dsn = freshAdminDb()
+      DatasourceRepo.save(dsn, makeDs("sf2", "snowflake", warehouse = "OLD_WH", httpPath = ""))
+      DatasourceRepo.save(dsn, makeDs("sf2", "snowflake", warehouse = "", httpPath = ""))
+      val ds = loadOne(dsn, "sf2")
+      checkEquals("warehouse cleared", ds.warehouse, "")
+      cleanup(dsn)
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+private def makeDs(id: String, kind: String, warehouse: String, httpPath: String): DataSource =
+  new DataSource(
+    id           = id,
+    name         = id + " name",
+    kind         = kind,
+    dsn          = "",
+    host         = "example.host",
+    port         = 0,
+    user         = "u",
+    password     = "p",
+    database     = "db",
+    schema       = "s",
+    warehouse    = warehouse,
+    httpPath     = httpPath,
+    scope        = "",
+    poolSize     = 0,
+    queryTimeout = 0)
+
+//[ A temp admin.db with the full schema (Bootstrap creates _sa_datasources). //]
+private def freshAdminDb(): String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
+  val dsn = "sqlite:///" + ret[1].asString
+  val db  = DB.openSqlite(dsn)
+  Bootstrap.ensureAdmin(db, "admin", "pass")
+  db.close()
+  dsn
+
+private def loadOne(dsn: String, id: String): DataSource =
+  var found: List[DataSource] = []
+  for d in DatasourceRepo.loadAll(dsn, "/tmp") do
+    if d.id == id then found = found + d
+  check("source '" + id + "' loaded", found.size == 1)
+  found[0]
+
+private def rawExtra(dsn: String, id: String): String =
+  val db   = DB.openSqlite(dsn)
+  val args = py.list()
+  args.append(id)
+  val cur  = db.execute("SELECT COALESCE(extra, '') FROM _sa_datasources WHERE id = ?", args)
+  val v    = cur.fetchall()[0][0].asString
+  db.close()
+  v
+
+private def cleanup(dsn: String): Unit =
+  val _ = py.try(py.module("os").remove(dsn.split("///")[1]))

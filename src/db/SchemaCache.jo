@@ -3,30 +3,46 @@
   ! Private in-memory store for per-datasource table and column metadata.
   ! Thread-safe. Owned exclusively by DbPool — not visible to callers.
   !
-  ! Writes go through DbPool.refreshSchema(dsId), which opens a live connection
-  ! and calls update(). Reads are served via DbPool.schema(dsId) and
-  ! DbPool.schemas(blacklist).
+  ! Filled by DbPool.refreshSchema(dsId) (live load) and DbPool.loadStoredSchema
+  ! (from MetadataStore). Reads are served via DbPool.schema(dsId) and
+  ! DbPool.schemas().
+  !
+  ! Tables are keyed by their shortest name from the source's default
+  ! namespace (see shortName), so a single-schema source looks exactly as it
+  ! did before scopes: bare names.
 //]
 
 namespace admin.db
 
-import harpe.util.Clock
 import harpe.ffi.threading
 import admin.DataSource
 
 private class CachedEntry(
-  name:      String,
-  tables:    List[String],
-  columns:   Map[String, List[Column]],
-  stats:     Map[String, TableStats],
-  fetchedAt: Float)
+  name:    String,
+  tables:  List[String],
+  columns: Map[String, List[Column]],
+  info:    Map[String, TableInfo],
+  refs:    Map[String, SqlTableRef])
 
-private class SchemaCache(ttlSeconds: Int)
+private class SchemaCache
   private var cache: Map[String, CachedEntry] = Map()
   private val lock = threading.Lock()
 
-  def update(dsId: String, name: String, tables: List[String], columns: Map[String, List[Column]], stats: Map[String, TableStats]): Unit =
-    val entry = new CachedEntry(name, tables, columns, stats, Clock.now())
+  def update(dsId: String, name: String, entries: List[TableEntry], ns: SqlNamespace): Unit =
+    var keys: List[String] = []
+    var columns: Map[String, List[Column]] = Map()
+    var info: Map[String, TableInfo] = Map()
+    var refs: Map[String, SqlTableRef] = Map()
+    for e in entries do
+      val key = shortName(ns, e.ref)
+      keys    = keys + key
+      columns = columns ++ Map(key ~ e.columns)
+      info    = info ++ Map(key ~ e.info)
+      refs    = refs ++ Map(key ~ e.ref)
+    // Default-namespace tables (bare keys) first, so prompt caps cut the
+    // extra namespaces before them.
+    val ordered = keys.sortBy(k => (if k.contains(".") then "1" else "0") + k)
+    val entry = new CachedEntry(name, ordered, columns, info, refs)
     lock.acquire()
     cache = cache ++ Map(dsId ~ entry)
     lock.release()
@@ -34,22 +50,21 @@ private class SchemaCache(ttlSeconds: Int)
   //[ Return the cached schema for one datasource, or None if not yet cached. //]
   def get(dsId: String): Option[DsSchema] =
     lock.acquire()
-    val result = cache.getOpt(dsId).map(e => new DsSchema(dsId, e.name, e.tables, e.columns, e.stats))
+    val result = cache.getOpt(dsId).map(e => toSchema(dsId, e))
     lock.release()
     result
 
-  //[ Return cached schemas for all datasources not in the blacklist.
+  //[ Return cached schemas for the given datasources.
     ! Datasources with no cached entry are silently omitted.
     ! Order follows the given datasource list.
   //]
-  def getAll(datasources: List[DataSource], blacklist: List[String]): List[DsSchema] =
+  def getAll(datasources: List[DataSource]): List[DsSchema] =
     lock.acquire()
     var result: List[DsSchema] = []
-    for ds in datasources if !blacklist.contains(ds.id) do
+    for ds in datasources do
       match cache.getOpt(ds.id)
       case None    => pass
-      case Some(e) =>
-        result = result + new DsSchema(ds.id, e.name, e.tables, e.columns, e.stats)
+      case Some(e) => result = result + toSchema(ds.id, e)
     lock.release()
     result
 
@@ -59,12 +74,6 @@ private class SchemaCache(ttlSeconds: Int)
     cache = cache.remove(dsId)
     lock.release()
 
-  //[ Return true if the entry is absent or older than ttlSeconds. //]
-  def isStale(dsId: String): Bool =
-    lock.acquire()
-    val result = match cache.getOpt(dsId)
-      case None    => true
-      case Some(e) => Clock.now() - e.fetchedAt > ttlSeconds.toFloat
-    lock.release()
-    result
+  private def toSchema(dsId: String, e: CachedEntry): DsSchema =
+    new DsSchema(dsId, e.name, e.tables, e.columns, e.info, e.refs)
 end

@@ -5,10 +5,6 @@
   ! Opens a fresh connection per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
   !
-  ! fetchSchema() uses SHOW CREATE TABLE, which returns the exact DDL MySQL
-  ! uses internally, including ENGINE and CHARSET annotations — more useful
-  ! context for the LLM than a reconstructed description.
-  !
   ! executeSql() executes verbatim LLM-generated SQL (already validated by
   ! SqlGuard). No placeholder translation is needed since the sandbox never
   ! passes parameterised SQL to this layer.
@@ -20,19 +16,6 @@ import sandbox.api.*
 
 class MySqlDriver(host: String, port: Int, user: String, password: String, database: String, timeoutSecs: Int)
   view Driver
-
-  def fetchSchema(table: String): String =
-    val conn   = connect()
-    val cur    = conn.cursor()
-    val quoted = "`" + table.replace("`", "``") + "`"
-    match py.try(cur.execute("SHOW CREATE TABLE " + quoted))
-    case Err(_) =>
-      conn.close()
-      ""
-    case Ok(_) =>
-      val row = cur.fetchone()
-      conn.close()
-      row[1].asString
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
     val conn = connect()

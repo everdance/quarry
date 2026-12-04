@@ -47,11 +47,56 @@ import harpe.transcript.Journal
 import harpe.turns.TurnData
 import harpe.logging.Value
 
+//[ One table's heading line in the schema prompt block, e.g.
+  !   Table: orders  (1200 rows)  -- Customer orders
+  !   Table: lineitem  (~6001215 rows)      (estimate from the database)
+  !   Table: active_users  [view]
+//]
+def tableHeading(name: String, info: Option[TableInfo]): String =
+  match info
+  case None    => "Table: " + name
+  case Some(t) =>
+    val kind  = if t.isView then "  [view]" else ""
+    val count =
+      if t.rowCount < 0 then ""
+      else "  (" + (if t.exact then "" else "~") + t.rowCount.toString + " rows)"
+    val note  = if t.comment != "" then "  -- " + t.comment.replace("\n", " ") else ""
+    "Table: " + name + kind + count + note
+
+//[ One table with its columns, as the prompt and describeTables show it:
+  !   Table: orders  (~1500 rows)  -- Customer orders
+  !     o_orderkey bigint  PK
+  !     o_comment string
+//]
+def tableBlock(name: String, info: TableInfo, columns: List[Column]): String =
+  var out = tableHeading(name, Some(info))
+  for col in columns do
+    val ann =
+      if col.pk then "  PK"
+      else if !col.nullable then "  not null"
+      else ""
+    out = out + "\n  " + col.name + " " + col.colType + ann
+  out
+
+//[ A datasource's heading line in the schema prompt block. Names the
+  ! location unqualified table names resolve in, so the agent can tell
+  ! "customer" means samples.tpch.customer, e.g.
+  !   Datasource: My DBR  id: dbr  (databricks; tables in samples.tpch)
+  !   Datasource: Local  id: local  (sqlite)
+//]
+def datasourceHeading(ds: DataSource, name: String): String =
+  val catalog ~ schema = defaultNamespace(ds)
+  val location = if ds.kind == "sqlite" then "" else [catalog, schema].select(p => p != "").join(".")
+  val where    = if location == "" then "" else "; tables in " + location
+  "Datasource: \{name}  id: \{ds.id}  (" + ds.kind + where + ")"
+
 class SessionHandlers(
     brain: Model, home: String, adminDb: String,
     config: AppConfig, db: DbPool, runTool: RunCodeTool)
 
   private var registry    : Map[String, Session] = Map()
+  // The user's accessKey each resident session's tools were built with.
+  private var builtFor    : Map[String, String]  = Map()
   private val registryLock = threading.Lock()
 
   // ── turn handlers ─────────────────────────────────────────────────────────
@@ -82,7 +127,14 @@ class SessionHandlers(
     val basePrompt  = Model.userContent(text, attachments)
 
     val isFirstTurn = reqId == "" || Session.load(session.id, user.userId).isEmpty
-    val schemaBlock = if isFirstTurn then buildSchemaBlock(user, session.id) else ""
+    // The schema goes in on the first turn, and again whenever it changes
+    // (a source added, removed, edited or reloaded) so open chats never
+    // keep working from a stale listing.
+    val dsListing   = datasourceSections(user).join("\n\n")
+    val schemaBlock =
+      if isFirstTurn then buildSchemaBlock(dsListing, session.id)
+      else schemaUpdateBlock(dsListing, session.id)
+    File.write(seenSchemaPath(session.id), dsListing)
 
     val uploadsNote =
       if !isFirstTurn then
@@ -223,32 +275,37 @@ class SessionHandlers(
   private def tools(id: String, user: UserAuth): Toolset receives appHome =
     val dataDir = os.path.abspath(Session.dataDir(id))
     SkillTools.toolset(os.path.join(home, "skills"))
+      ++ new DiscoveryTools(db, user, os.path.join(dataDir, "uploads.db")).toolset
       ++ runTool.toolset(guestEnv(dataDir, user))
 
   //[ Environment variables handed to every guest program for this user. //]
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
     val dsArr = py.list()
-    for s in db.schemas(user.dsBlacklist) do
-      match db.listDatasources().find(d => d.id == s.id)
-      case None     => pass
-      case Some(ds) =>
-        dsArr.append(py.dict:
-          "id"            ~ ds.id
-          "kind"          ~ ds.kind
-          "dsn"           ~ ds.dsn
-          "host"          ~ ds.host
-          "port"          ~ ds.port
-          "user"          ~ ds.user
-          "password"      ~ ds.password
-          "database"      ~ ds.database
-          "schema"        ~ ds.schema
-          "warehouse"     ~ ds.warehouse
-          "http_path"     ~ ds.httpPath
-          "tables"        ~ s.tables.join(",")
-          "can_write"     ~ user.canWrite
-          "query_timeout" ~ ds.queryTimeout)
-    // Always inject the session-scoped uploads datasource. Empty tables list tells
-    // SqlGuard to skip the static whitelist; the sandbox discovers actual tables live.
+    // Every source the user can access, loaded metadata or not: access is
+    // decided by the rules (source scope ∩ user grant), not by which tables
+    // happen to be cached.
+    for ds ~ rule in Access.sources(db, user) do
+      val catalog ~ schema = defaultNamespace(ds)
+      dsArr.append(py.dict:
+        "id"            ~ ds.id
+        "kind"          ~ ds.kind
+        "dsn"           ~ ds.dsn
+        "host"          ~ ds.host
+        "port"          ~ ds.port
+        "user"          ~ ds.user
+        "password"      ~ ds.password
+        "database"      ~ ds.database
+        "schema"        ~ ds.schema
+        "warehouse"     ~ ds.warehouse
+        "http_path"     ~ ds.httpPath
+        "scope"           ~ scopeJson(rule.rules)
+        "dialect"         ~ sqlDialect(ds.kind)
+        "default_catalog" ~ catalog
+        "default_schema"  ~ schema
+        "can_write"     ~ rule.canWrite
+        "query_timeout" ~ ds.queryTimeout)
+    // Always inject the session-scoped uploads datasource: every table of
+    // the session's uploads.db.
     dsArr.append(py.dict:
       "id"            ~ "__uploads__"
       "kind"          ~ "sqlite"
@@ -261,7 +318,10 @@ class SessionHandlers(
       "schema"        ~ ""
       "warehouse"     ~ ""
       "http_path"     ~ ""
-      "tables"        ~ ""
+      "scope"           ~ scopeJson([uploadsScope])
+      "dialect"         ~ "sqlite"
+      "default_catalog" ~ ""
+      "default_schema"  ~ "main"
       "can_write"     ~ true
       "query_timeout" ~ 0)
     Map(
@@ -271,96 +331,29 @@ class SessionHandlers(
       "HARPE_MAX_EXPORT_ROWS"  ~ config.maxExportRows.toString,
       "HARPE_LLM_SAMPLE_ROWS"  ~ config.llmSampleRows.toString)
 
-  //[ Return true if a table name looks like a temp/staging/backup/archive table.
-    ! Used to heuristically de-prioritise noise tables in large schemas before
-    ! applying the TABLE_CAP hard limit.
+  //[ Access rules as the sandbox reads them: a list of
+    ! {"include": [[catalog, schema, table], ...], "exclude": [...]}, all of
+    ! which must allow a table.
   //]
-  private def isTempTable(name: String): Bool =
-    val n = py.dynamic(name).lower().asString
-    // Common prefixes
-    n.startsWith("tmp_")  || n.startsWith("temp_")   ||
-    n.startsWith("stg_")  || n.startsWith("staging_") ||
-    n.startsWith("bak_")  || n.startsWith("backup_")  ||
-    n.startsWith("old_")  || n.startsWith("arch_")    ||
-    n.startsWith("archive_") || n.startsWith("hist_") ||
-    // Common suffixes
-    n.endsWith("_tmp")  || n.endsWith("_temp")   ||
-    n.endsWith("_stg")  || n.endsWith("_staging") ||
-    n.endsWith("_bak")  || n.endsWith("_backup")  ||
-    n.endsWith("_old")  || n.endsWith("_arch")    ||
-    n.endsWith("_archive") || n.endsWith("_hist") ||
-    // Date-stamped  (e.g. orders_20240101, orders_2024_01)
-    n is `^.*_\d+$`
+  private def scopeJson(rules: List[ScopeRule]): py.List =
+    val out = py.list()
+    for rule in rules do
+      val inc = py.list()
+      for r in rule.include do inc.append(py.list(r.catalog, r.schema, r.name))
+      val exc = py.list()
+      for r in rule.exclude do exc.append(py.list(r.catalog, r.schema, r.name))
+      out.append(py.dict("include" ~ inc, "exclude" ~ exc))
+    out
 
-  //[ Build a schema block injected once at the start of a session.
-    !
-    ! Includes per-table column metadata and row counts so the LLM can reason
-    ! about data shape before writing SQL.
-    !
-    ! Three guards prevent the block from blowing the context window on large schemas:
-    !   Heuristic filter — when tables exceed TABLE_CAP, strip likely temp/staging/backup
-    !                      tables by name pattern before applying the cap.
-    !   TABLE_CAP (50)   — only the first 50 tables per datasource are shown; a note
-    !                      tells the LLM how many were dropped.
-    !   COL_CAP   (500)  — if the shown tables still exceed 500 total columns, the
-    !                      datasource falls back to a names-only listing.
-  //]
-  private def buildSchemaBlock(user: UserAuth, sessionId: String): String receives appHome =
-    val schemas       = db.schemas(user.dsBlacklist)
+  // The schema block for a chat's first turn: the datasource listing plus
+  // any uploaded tables.
+  private def buildSchemaBlock(dsListing: String, sessionId: String): String receives appHome =
     val uploadsDbPath = os.path.join(Session.dataDir(sessionId), "uploads.db")
     val uploadedTbls  = UploadHandler.uploadedTables(uploadsDbPath)
 
-    if schemas.isEmpty && uploadedTbls.isEmpty then return ""
+    if dsListing == "" && uploadedTbls.isEmpty then return ""
 
-    val TABLE_CAP = 50
-    val COL_CAP   = 500
-    var sections: List[String] = []
-
-    for s in schemas do
-      // When over the cap, heuristically filter temp/staging/backup tables first
-      val candidateTables =
-        if s.tables.length > TABLE_CAP then
-          val filtered = s.tables.select(t => !isTempTable(t))
-          // Fall back to full list if the filter is too aggressive (< 5 tables left)
-          if filtered.length >= 5 then filtered else s.tables
-        else
-          s.tables
-      val shownTables  = if candidateTables.length > TABLE_CAP then candidateTables.take(TABLE_CAP) else candidateTables
-      val droppedCount = s.tables.length - shownTables.length
-
-      // Count total columns across shown tables to check column cap
-      var totalCols = 0
-      for tbl in shownTables do
-        totalCols = totalCols + s.columns.getOpt(tbl).getOrElse([]).length
-
-      if totalCols > COL_CAP then
-        // Names-only fallback for wide schemas
-        val tableList =
-          if droppedCount > 0 then
-            shownTables.join(", ") + " (" + shownTables.length.toString + " of " + s.tables.length.toString + " tables shown)"
-          else
-            shownTables.join(", ")
-        sections = sections + ("Datasource: \{s.name}  id: \{s.id}\nTables: " + tableList +
-                               "\nNote: schema is large — ask about specific tables for column details")
-      else
-        // Full format with columns and row counts
-        var sec = "Datasource: \{s.name}  id: \{s.id}"
-        for tbl in shownTables do
-          val countLabel = match s.stats.getOpt(tbl)
-            case None     => ""
-            case Some(st) => "  (" + st.rowCount.toString + " rows)"
-          sec = sec + "\n\nTable: " + tbl + countLabel
-          val cols = s.columns.getOpt(tbl).getOrElse([])
-          for col in cols do
-            val ann =
-              if col.pk then "  PK"
-              else if !col.nullable then "  not null"
-              else ""
-            sec = sec + "\n  " + col.name + " " + col.colType + ann
-        if droppedCount > 0 then
-          sec = sec + "\n\n... and " + droppedCount.toString + " more tables not shown (mention specific table names to include them)"
-        sections = sections + sec
-
+    var sections: List[String] = if dsListing == "" then [] else [dsListing]
     if !uploadedTbls.isEmpty then
       var sec = "Datasource: Uploaded data  id: __uploads__"
       for tbl in uploadedTbls do
@@ -368,6 +361,79 @@ class SessionHandlers(
       sections = sections + sec
 
     "<datasource-context>\n" + sections.join("\n\n") + "\n</datasource-context>"
+
+  //[ The schema block for a later turn: empty when the datasource listing is
+    ! what this chat last saw, otherwise the full current listing marked as a
+    ! replacement. Chats from before this file existed count as having seen
+    ! nothing, so they get one refresh.
+  //]
+  private def schemaUpdateBlock(dsListing: String, sessionId: String): String receives appHome =
+    val path = seenSchemaPath(sessionId)
+    val seen = if File.exists(path) then File.read(path) else ""
+    if seen == dsListing then return ""
+    val body =
+      if dsListing == "" then "No database data sources are available now."
+      else dsListing
+    "<datasource-context updated=\"true\">\n" +
+      "The available data sources changed since earlier in this conversation. " +
+      "This listing replaces any earlier one; tables not listed here are no longer available.\n\n" +
+      body + "\n</datasource-context>"
+
+  private def seenSchemaPath(sessionId: String): String receives appHome =
+    os.path.join(Session.dataDir(sessionId), "schema-seen.txt")
+
+  //[ One section per visible datasource.
+    !
+    ! A small source (at most TABLE_CAP tables and COL_CAP columns) is listed
+    ! in full: every table with its columns and row counts, so the agent can
+    ! write SQL without looking anything up. A larger one gets an overview
+    ! (its schemas with table counts) and the agent uses the discovery tools
+    ! (listTables, searchTables, describeTables) for the rest.
+  //]
+  private def datasourceSections(user: UserAuth): List[String] =
+    val schemas   = Access.schemas(db, user)
+    val TABLE_CAP = 50
+    val COL_CAP   = 500
+    var sections: List[String] = []
+
+    for s in schemas do
+      val source = db.listDatasources().find(d => d.id == s.id)
+      val heading = match source
+        case Some(ds) => datasourceHeading(ds, s.name)
+        case None     => "Datasource: \{s.name}  id: \{s.id}"
+      var totalCols = 0
+      for tbl in s.tables do
+        totalCols = totalCols + s.columns.getOpt(tbl).getOrElse([]).length
+
+      if s.tables.length > TABLE_CAP || totalCols > COL_CAP then
+        // Overview: schemas with table counts, in the order tables sort
+        // (default schema first).
+        val ns = source.map(d => namespaceOf(d)).getOrElse(new SqlNamespace("", "", ""))
+        var names: List[String] = []
+        var counts: Map[String, Int] = Map()
+        for tbl in s.tables do
+          match s.refs.getOpt(tbl)
+          case None    => pass
+          case Some(r) =>
+            val n = namespaceName(ns, r.catalog, r.schema)
+            if !names.contains(n) then names = names + n
+            counts = counts ++ Map(n ~ (counts.getOpt(n).getOrElse(0) + 1))
+        var parts: List[String] = []
+        for n in names do parts = parts + (n + " (" + counts.getOpt(n).getOrElse(0).toString + ")")
+        val listing = parts.join(", ")
+        sections = sections + (heading +
+          "\n" + s.tables.length.toString + " tables in schemas: " + listing +
+          "\nThis source is too large to list here. Use listTables, searchTables and " +
+          "describeTables (datasource \"" + s.id + "\") to find tables and their columns before querying.")
+      else
+        var sec = heading
+        for tbl in s.tables do
+          match s.info.getOpt(tbl)
+          case Some(info) => sec = sec + "\n\n" + tableBlock(tbl, info, s.columns.getOpt(tbl).getOrElse([]))
+          case None       => sec = sec + "\n\n" + tableHeading(tbl, None)
+        sections = sections + sec
+
+    sections
 
   private def createSession(user: UserAuth): Session receives appHome =
     val id      = time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
@@ -378,12 +444,22 @@ class SessionHandlers(
     val session = new Session(id, user.userId, adminDb, home, brain, tools(id, user), context)
     registryLock.acquire()
     registry = registry ++ Map(id ~ session)
+    builtFor = builtFor ++ Map(id ~ user.accessKey)
     registryLock.release()
     session
 
   private def openSession(id: String, user: UserAuth): Session receives appHome =
+    // A resident session built before the user's access changed (role or
+    // grants) is dropped and rebuilt, so its sandbox env and tools follow the
+    // new access. A running turn finishes with the access it started with.
     registryLock.acquire()
-    val resident = registry.getOpt(id)
+    var resident = registry.getOpt(id)
+    if resident is Some(old) then
+      val stale = builtFor.getOpt(id).getOrElse("") != user.accessKey
+      if stale && !(old.state is Active(_)) then
+        registry = registry.remove(id)
+        resident = None
+        old.close()
     registryLock.release()
 
     match resident
@@ -400,6 +476,7 @@ class SessionHandlers(
         if registry.getOpt(id) is Some(existing) then existing
         else
           registry = registry ++ Map(id ~ session)
+          builtFor = builtFor ++ Map(id ~ user.accessKey)
           session
       registryLock.release()
       winner
@@ -411,6 +488,10 @@ class SessionHandlers(
     for k ~ v in registry do
       if v.lastActive >= cutoff then kept = kept ++ Map(k ~ v)
     registry = kept
+    var keys: Map[String, String] = Map()
+    for k ~ v in builtFor do
+      if kept.contains(k) then keys = keys ++ Map(k ~ v)
+    builtFor = keys
     registryLock.release()
 
   // ── helpers ───────────────────────────────────────────────────────────────

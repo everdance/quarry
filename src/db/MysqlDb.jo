@@ -3,8 +3,7 @@
   ! MySQL implementation of DbAdapter via mysql-connector-python.
   !
   ! Placeholder translation: ? in caller SQL → %s for mysql-connector-python.
-  ! tables()       — queries information_schema for the target database
-  ! tableColumns() — queries information_schema.columns
+  ! loadMetadata() — tables, views and columns from information_schema
   ! script()       — splits on ";", executes each statement, then commits
 //]
 
@@ -13,7 +12,7 @@ namespace admin.db
 import admin.DataSource
 
 class MysqlAdapter(ds: DataSource)
-  private val database = ds.database
+  private val defaultDatabase = ds.database
   private val conn     =
     val port = if ds.port != 0 then ds.port else 3306
     val c = py.module("mysql.connector").connect(host=ds.host, user=ds.user, password=ds.password,
@@ -43,44 +42,54 @@ class MysqlAdapter(ds: DataSource)
     case Err(e) => Err(e.message)
     case Ok(_)  => Ok(cur.rowcount.asInt)
 
-  def tables(): Result[List[String], String] =
+  //[ Tables and views of the database from information_schema. Row counts are
+    ! information_schema.tables.table_rows (an estimate for InnoDB; NULL for views).
+  //]
+  //[ Databases on the server, minus MySQL's own. //]
+  def listNamespaces(): Result[List[String ~ String], String] =
     val cur = conn.cursor()
     match py.try(cur.execute("""
-      SELECT table_name
-      FROM information_schema.tables
-      WHERE table_schema = %s
-        AND table_type = 'BASE TABLE'
-        AND table_name NOT LIKE '\_sa\_%'
-      ORDER BY table_name
-    """, py.list(database)))
+      SELECT schema_name FROM information_schema.schemata
+      WHERE schema_name NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
+      ORDER BY schema_name
+    """))
     case Err(e) => Err(e.message)
-    case Ok(_)  =>
-      var result: List[String] = []
+    case Ok(_) =>
+      var out: List[String ~ String] = []
       for row in py.iter(cur.fetchall()) do
-        result = result + row[0].asString
-      Ok(result)
+        out = out + ("" ~ row[0].asString)
+      Ok(out)
 
-  def tableColumns(name: String): Result[List[Column], String] =
+  // inSchema = a database name; "" = the connection's database.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val database = if inSchema != "" then inSchema else defaultDatabase
     val cur = conn.cursor()
-    match py.try(cur.execute("""
-      SELECT column_name,
-             column_type,
-             is_nullable,
-             column_key
+    val _ = py.try(cur.execute("""
+      SELECT table_name, table_type, table_rows, table_comment
+      FROM information_schema.tables
+      WHERE table_schema = %s AND LEFT(table_name, 4) <> '_sa_'
+      ORDER BY table_name
+    """, py.list(database))) rescue Err(e) => return Err(e.message)
+    var infos: List[TableInfo] = []
+    for row in py.iter(cur.fetchall()) do
+      val isView = strOf(row[1]).endsWith("VIEW")
+      infos = infos + new TableInfo(row[0].asString, isView, rowCountOf(row[2]), false,
+                                    if isView then "" else strOf(row[3]))
+
+    val _ = py.try(cur.execute("""
+      SELECT table_name, column_name, column_type, is_nullable, column_key
       FROM information_schema.columns
-      WHERE table_schema = %s AND table_name = %s
-      ORDER BY ordinal_position
-    """, py.list(database, name)))
-    case Err(e) => Err(e.message)
-    case Ok(_)  =>
-      var result: List[Column] = []
-      for row in py.iter(cur.fetchall()) do
-        result = result + new Column(
-          name     = row[0].asString,
-          colType  = row[1].asString,
-          nullable = row[2].asString == "YES",
-          pk       = row[3].asString == "PRI")
-      Ok(result)
+      WHERE table_schema = %s AND LEFT(table_name, 4) <> '_sa_'
+      ORDER BY table_name, ordinal_position
+    """, py.list(database))) rescue Err(e) => return Err(e.message)
+    var rows: List[String ~ Column] = []
+    for row in py.iter(cur.fetchall()) do
+      rows = rows + (row[0].asString ~ new Column(
+        name     = row[1].asString,
+        colType  = row[2].asString,
+        nullable = row[3].asString == "YES",
+        pk       = row[4].asString == "PRI"))
+    Ok(new MetaSnapshot(infos, groupColumns(rows)))
 
   def ping(): Bool ~ String =
     match query("SELECT 1", py.list())

@@ -13,14 +13,6 @@ import sandbox.api.*
 class SqliteDriver(path: String, timeoutSecs: Int)
   view Driver
 
-  def fetchSchema(table: String): String =
-    val conn = connect()
-    val cur = conn.execute(
-      "SELECT sql FROM sqlite_master WHERE type='table' AND LOWER(name)=LOWER(?)", py.list(table))
-    val row = cur.fetchone()
-    conn.close()
-    if py.len(row) > 0 then row[0].asString else ""
-
   def executeSql(sql: String, isDml: Bool): SqlResult =
     val conn = connect()
     val cur  = conn.execute(sql)

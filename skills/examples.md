@@ -3,17 +3,6 @@
 All programs receive `dbs: Map[String, SqlCap]` — a map of datasource ID → capability.
 Replace `"mydb"` with the actual datasource ID from your `config.yml`.
 
-## List accessible tables across all datasources
-
-```Jo
-namespace sandbox.guest
-import sandbox.api.*
-
-def runTask(): Unit receives IO.stdout, dbs =
-  for k ~ db in dbs do
-    println k + ": " + db.allowedTables().join(", ")
-```
-
 ## Query with data pane output
 
 ```Jo
@@ -131,18 +120,6 @@ def runTask(): Unit receives IO.stdout, dbs =
   match result
   case SqlOk(_, _, n) => println "Updated " + n.toString + " row(s)"
   case SqlErr(msg)    => println "Error: " + msg
-```
-
-## Inspect a table's schema
-
-```Jo
-namespace sandbox.guest
-import sandbox.api.*
-
-def runTask(): Unit receives IO.stdout, dbs =
-  val db = dbs["mydb"]
-  println db.tableSchema("products")
-  println db.tableSchema("orders")
 ```
 
 ## Revenue by category (aggregation — UI auto-renders as chart)

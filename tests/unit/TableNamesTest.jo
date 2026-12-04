@@ -1,0 +1,250 @@
+//[ TableNamesTest.jo
+  !
+  ! Unit tests for the server's table-name model (Milestone 5.3):
+  !   - defaultNamespace: per-kind catalog/schema where bare names resolve
+  !   - tablesIn: qualified tables a statement references (audit log)
+  !   - scopeRule: which tables a source's Scope covers (the access rule)
+  !   - DB.validateQuery: direct queries stay inside the source's scope
+  !   - datasourceHeading: the prompt line naming that location
+  ! No I/O.
+//]
+
+namespace tests.unit.TableNamesTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.DataSource
+import admin.datasourceHeading
+import admin.db.*
+
+def tableNamesSuite(): Unit receives thisSuite =
+  suite: "Table names", () =>
+
+    suite: "defaultNamespace", () =>
+      test: "per kind", () =>
+        checkEquals("sqlite",     nsOf("sqlite", "", "", ""), "|main")
+        checkEquals("mysql",      nsOf("mysql", "", "shop", ""), "|shop")
+        checkEquals("clickhouse", nsOf("clickhouse", "", "", ""), "|default")
+        checkEquals("postgres",   nsOf("postgres", "", "app", ""), "app|public")
+        checkEquals("pg schema",  nsOf("postgres", "", "app", "sales"), "app|sales")
+        checkEquals("snowflake",  nsOf("snowflake", "", "DB", "PUBLIC"), "DB|PUBLIC")
+        checkEquals("bigquery",   nsOf("bigquery", "proj", "", "ds1"), "proj|ds1")
+        checkEquals("databricks", nsOf("databricks", "", "", "samples.tpch"), "samples|tpch")
+
+    suite: "tablesIn", () =>
+      val dbx = new SqlNamespace("databricks", "samples", "tpch")
+
+      test: "qualifies, dedupes, sorts and skips CTEs", () =>
+        checkEquals("tables",
+          tablesIn("WITH x AS (SELECT * FROM orders) SELECT * FROM x JOIN customer JOIN tpch.orders", dbx),
+          ["samples.tpch.customer", "samples.tpch.orders"])
+
+      test: "backticks parse in the source's dialect", () =>
+        checkEquals("tables", tablesIn("SELECT * FROM `samples`.`tpch`.`nation`", dbx),
+          ["samples.tpch.nation"])
+
+      test: "unparseable SQL gives nothing", () =>
+        checkEquals("empty", tablesIn("SELECT FROM WHERE", dbx), [])
+
+    suite: "validateQuery", () =>
+      val dbx    = new SqlNamespace("databricks", "samples", "tpch")
+      val tables = new AccessRule([new ScopeRule([new SqlTableRef("samples", "tpch", "*"),
+                                                  new SqlTableRef("samples", "nyctaxi", "*")], [])], false)
+
+      test: "bare and qualified names inside the source pass", () =>
+        check("bare", DB.validateQuery("SELECT * FROM customer", tables, dbx) is None)
+        check("full", DB.validateQuery("SELECT * FROM samples.tpch.orders", tables, dbx) is None)
+
+      test: "a scoped table in another schema passes qualified", () =>
+        check("qualified", DB.validateQuery("SELECT * FROM nyctaxi.trips", tables, dbx) is None)
+        check("other cat", DB.validateQuery("SELECT * FROM main.nyctaxi.trips", tables, dbx) is Some(_))
+
+      test: "a table in another schema is blocked", () =>
+        val err = DB.validateQuery("SELECT * FROM samples.tpch_sf1000.customer", tables, dbx)
+        check("blocked", err is Some(_))
+        check("names it", err.getOrElse("").contains("samples.tpch_sf1000.customer"))
+
+      test: "internal tables are blocked", () =>
+        check("blocked", DB.validateQuery("SELECT * FROM _sa_users", tables, dbx) is Some(_))
+
+      test: "DML is still refused first", () =>
+        check("dml", DB.validateQuery("DELETE FROM customer", tables, dbx).getOrElse("").contains("SELECT"))
+
+      test: "a table in scope passes without metadata", () =>
+        check("allowed", DB.validateQuery("SELECT * FROM anything", tables, dbx) is None)
+
+      test: "an empty rule allows nothing", () =>
+        check("blocked", DB.validateQuery("SELECT * FROM customer", new AccessRule([], false), dbx) is Some(_))
+
+      test: "bare names need a default schema", () =>
+        val none = new SqlNamespace("databricks", "", "")
+        check("bare", DB.validateQuery("SELECT * FROM customer", tables, none).getOrElse("").contains("Qualify"))
+        check("full", DB.validateQuery("SELECT * FROM samples.tpch.customer", tables, none) is None)
+
+    suite: "shortName", () =>
+      test: "shortest name from the default namespace", () =>
+        val ns = new SqlNamespace("databricks", "samples", "tpch")
+        checkEquals("same",    shortName(ns, new SqlTableRef("samples", "tpch", "orders")), "orders")
+        checkEquals("schema",  shortName(ns, new SqlTableRef("samples", "nyctaxi", "trips")), "nyctaxi.trips")
+        checkEquals("catalog", shortName(ns, new SqlTableRef("main", "x", "t")), "main.x.t")
+
+      test: "two-level kinds", () =>
+        val ns = new SqlNamespace("postgres", "app", "public")
+        checkEquals("same",  shortName(ns, new SqlTableRef("app", "public", "orders")), "orders")
+        checkEquals("other", shortName(ns, new SqlTableRef("app", "sales", "orders")), "sales.orders")
+
+    suite: "scope", () =>
+      val dbx    = ds("databricks", "", "", "samples.tpch")
+      val listed = ["samples" ~ "tpch", "samples" ~ "nyctaxi", "samples" ~ "information_schema",
+                    "system" ~ "billing", "workspace" ~ "default", "workspace" ~ "sales_eu"]
+
+      test: "the first exact inclusion's namespace is the default", () =>
+        checkEquals("exact first", scopeDefault("samples.tpch, samples.*", "databricks"), "samples.tpch")
+        checkEquals("wild first",  scopeDefault("samples.*, samples.tpch", "databricks"), "")
+        checkEquals("empty",       scopeDefault("", "databricks"), "")
+        checkEquals("table",       scopeDefault("samples.tpch.orders", "databricks"), "samples.tpch")
+        checkEquals("pg table",    scopeDefault("public.orders, sales", "postgres"), "public")
+        checkEquals("table glob",  scopeDefault("public.fact_*", "postgres"), "public")
+        checkEquals("skips !",     scopeDefault("!secret, sales", "postgres"), "sales")
+
+      test: "a legacy schema becomes the scope", () =>
+        checkEquals("legacy", scopeOf("samples.tpch", ""), "samples.tpch")
+        checkEquals("scope wins", scopeOf("old", " samples.* "), "samples.*")
+
+      test: "exact entries need no listing", () =>
+        val rule = scopeRule(withScope(dbx, "samples.tpch, nyctaxi, x.*"))
+        checkEquals("exact", names(rule.exactNamespaces), ["samples.tpch", "samples.nyctaxi"])
+        check("wildcard lists", rule.needsListing)
+        check("plain doesn't", !scopeRule(withScope(dbx, "samples.tpch, nyctaxi.trips")).needsListing)
+
+      test: "patterns split on commas and newlines", () =>
+        checkEquals("patterns", scopePatterns(" samples.* ,\nworkspace.default,, "), ["samples.*", "workspace.default"])
+
+      test: "empty scope loads the default namespace only", () =>
+        checkEquals("default", names(namespacesToLoad(dbx, listed)), ["samples.tpch"])
+
+      test: "a catalog wildcard adds its schemas, minus system ones", () =>
+        checkEquals("samples.*", names(namespacesToLoad(withScope(dbx, "samples.*"), listed)),
+          ["samples.tpch", "samples.nyctaxi"])
+
+      test: "a schema-only pattern stays in the default catalog", () =>
+        checkEquals("nyctaxi", names(namespacesToLoad(withScope(dbx, "nyc*"), listed)),
+          ["samples.tpch", "samples.nyctaxi"])
+
+      test: "several patterns, case-insensitive", () =>
+        checkEquals("multi", names(namespacesToLoad(withScope(dbx, "WORKSPACE.default, workspace.sales_*"), listed)),
+          ["samples.tpch", "workspace.default", "workspace.sales_eu"])
+
+      test: "system namespaces need an exact pattern", () =>
+        checkEquals("wild",  names(namespacesToLoad(withScope(dbx, "*.*"), listed)),
+          ["samples.tpch", "samples.nyctaxi", "workspace.default", "workspace.sales_eu"])
+        checkEquals("exact", names(namespacesToLoad(withScope(dbx, "system.billing"), listed)),
+          ["samples.tpch", "system.billing"])
+
+      test: "two-level kinds match schemas of the connection database", () =>
+        val pg = withScope(ds("postgres", "", "app", ""), "sales, stg_*")
+        checkEquals("pg", names(namespacesToLoad(pg, ["app" ~ "public", "app" ~ "sales", "app" ~ "stg_1", "app" ~ "hr"])),
+          ["app.public", "app.sales", "app.stg_1"])
+
+    suite: "scopeRule", () =>
+      val dbx = ds("databricks", "", "", "samples.tpch")
+      val pg  = ds("postgres", "", "app", "")
+      val t = (c: String, s: String, n: String) => new SqlTableRef(c, s, n)
+
+      test: "an empty scope covers the default namespace", () =>
+        val r = scopeRule(dbx)
+        check("default", r.allows(t("samples", "tpch", "anything")))
+        check("other",   !r.allows(t("samples", "nyctaxi", "trips")))
+
+      test: "namespace patterns cover every table in them", () =>
+        val r = scopeRule(withScope(dbx, "samples.tpch, samples.*"))
+        check("tpch",    r.allows(t("samples", "tpch", "orders")))
+        check("nyctaxi", r.allows(t("samples", "nyctaxi", "trips")))
+        check("catalog", !r.allows(t("main", "default", "x")))
+
+      test: "table-level patterns use the kind's full depth", () =>
+        val r = scopeRule(withScope(dbx, "samples.tpch.orders, samples.tpch.line*"))
+        check("exact", r.allows(t("samples", "tpch", "orders")))
+        check("glob",  r.allows(t("samples", "tpch", "lineitem")))
+        check("other", !r.allows(t("samples", "tpch", "customer")))
+        val p = scopeRule(withScope(pg, "public.orders"))
+        check("pg exact", p.allows(t("app", "public", "orders")))
+        check("pg other", !p.allows(t("app", "public", "users")))
+
+      test: "a pattern naming the default replaces the whole-namespace default", () =>
+        val p = scopeRule(withScope(pg, "sales"))   // schema derived on save: public stays the pg default here
+        check("sales",  p.allows(t("app", "sales", "x")))
+        check("public", p.allows(t("app", "public", "x")))
+
+      test: "exclusions beat inclusions", () =>
+        val r = scopeRule(withScope(dbx, "!samples.tpch_sf1000*, samples.*, !samples.tpch.secret_*"))
+        check("kept",      r.allows(t("samples", "tpch_sf1", "orders")))
+        check("namespace", !r.allows(t("samples", "tpch_sf1000", "orders")))
+        check("table",     !r.allows(t("samples", "tpch", "secret_keys")))
+        check("ns load",   !r.allowsNamespace("samples", "tpch_sf1000"))
+        check("ns kept",   r.allowsNamespace("samples", "tpch"))
+
+      test: "MySQL keeps its database and adds listed ones", () =>
+        val r = scopeRule(withScope(ds("mysql", "", "shop", ""), "hr, crm.accounts"))
+        check("shop", r.allows(t("", "shop", "orders")))
+        check("hr",   r.allows(t("", "hr", "people")))
+        check("crm",  r.allows(t("", "crm", "accounts")))
+        check("crm2", !r.allows(t("", "crm", "leads")))
+
+      test: "SQLite covers the whole file", () =>
+        check("main", scopeRule(ds("sqlite", "", "", "")).allows(t("", "main", "anything")))
+
+      test: "a table with no schema is never allowed", () =>
+        check("bare", !scopeRule(withScope(dbx, "*.*")).allows(t("", "", "orders")))
+
+    suite: "grants", () =>
+      val dbx = withScope(ds("databricks", "", "", "samples.tpch"), "samples.tpch, samples.*")
+      val t = (c: String, s: String, n: String) => new SqlTableRef(c, s, n)
+
+      test: "a grant never adds the default namespace", () =>
+        val g = grantRule(dbx, "nyctaxi")
+        check("nyctaxi", g.allows(t("samples", "nyctaxi", "trips")))
+        check("default", !g.allows(t("samples", "tpch", "orders")))
+        check("empty",   !grantRule(dbx, "").allows(t("samples", "tpch", "orders")))
+
+      test: "access is the source scope ∩ the grant", () =>
+        val a = new AccessRule([scopeRule(dbx), grantRule(dbx, "samples.*, !samples.nyctaxi.secret*, main.x")], false)
+        check("both",         a.allows(t("samples", "nyctaxi", "trips")))
+        check("user excl",    !a.allows(t("samples", "nyctaxi", "secrets")))
+        check("source excl",  !a.allows(t("main", "x", "t")))
+        check("namespace",    a.allowsNamespace("samples", "tpch"))
+        check("ns not src",   !a.allowsNamespace("main", "x"))
+        check("no rules",     !new AccessRule([], true).allows(t("samples", "tpch", "orders")))
+
+    suite: "datasourceHeading", () =>
+      test: "names where unqualified tables live", () =>
+        checkEquals("dbx", datasourceHeading(ds("databricks", "", "", "samples.tpch"), "My DBR"),
+          "Datasource: My DBR  id: x  (databricks; tables in samples.tpch)")
+
+      test: "SQLite shows only the kind", () =>
+        checkEquals("sqlite", datasourceHeading(ds("sqlite", "", "", ""), "Local"),
+          "Datasource: Local  id: x  (sqlite)")
+
+private def names(nss: List[String ~ String]): List[String] =
+  var out: List[String] = []
+  for c ~ s in nss do out = out + [c, s].select(x => x != "").join(".")
+  out
+
+private def withScope(d: DataSource, scope: String): DataSource =
+  new DataSource(id = d.id, name = d.name, kind = d.kind, dsn = d.dsn,
+    host = d.host, port = d.port, user = d.user, password = d.password, database = d.database,
+    schema = d.schema, warehouse = d.warehouse, httpPath = d.httpPath, scope = scope,
+    poolSize = d.poolSize, queryTimeout = d.queryTimeout)
+
+// catalog|schema, since pairs have no equality.
+private def nsOf(kind: String, host: String, database: String, schema: String): String =
+  val c ~ s = defaultNamespace(ds(kind, host, database, schema))
+  c + "|" + s
+
+private def ds(kind: String, host: String, database: String, schema: String): DataSource =
+  new DataSource(id = "x", name = "x", kind = kind, dsn = "",
+    host = host, port = 0, user = "", password = "", database = database,
+    schema = schema, warehouse = "", httpPath = "", scope = "", poolSize = 0, queryTimeout = 0)

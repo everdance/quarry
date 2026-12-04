@@ -15,8 +15,8 @@
   ! Transaction model: Snowflake supports transactions. exec() does not
   ! auto-commit — call commit() after a logical unit of work. script() commits.
   !
-  ! Identifier case: Snowflake uppercases unquoted identifiers. tables() and
-  ! tableColumns() use UPPER() in WHERE clauses so comparisons are case-safe.
+  ! Identifier case: Snowflake uppercases unquoted identifiers. loadMetadata()
+  ! compares the uppercased schema name, so lookups are case-safe.
 //]
 
 namespace admin.db
@@ -24,8 +24,7 @@ namespace admin.db
 import admin.DataSource
 
 class SnowflakeAdapter(ds: DataSource)
-  private val database = ds.database
-  private val schema   = ds.schema
+  private val defaultSchema = ds.schema
   private val conn     =
     val c = py.module("snowflake.connector").connect(user=ds.user, password=ds.password, account=ds.host,
                                                      database=ds.database, schema=ds.schema,
@@ -55,41 +54,58 @@ class SnowflakeAdapter(ds: DataSource)
     case Err(e) => Err(e.message)
     case Ok(_)  => Ok(cur.rowcount.asInt)
 
-  def tables(): Result[List[String], String] =
+  //[ Tables and views of the schema from information_schema. Row counts are
+    ! information_schema.tables.row_count, which Snowflake keeps exact for
+    ! ordinary tables (NULL for views).
+  //]
+  //[ Schemas of the connection's database (other databases are not browsed). //]
+  def listNamespaces(): Result[List[String ~ String], String] =
     val cur = conn.cursor()
     match py.try(cur.execute("""
-      SELECT table_name
-      FROM information_schema.tables
-      WHERE table_schema = %s
-        AND table_type = 'BASE TABLE'
-        AND table_name NOT LIKE '\\_SA\\_%'
-      ORDER BY table_name
-    """, py.list(schema.toUpper())))
+      SELECT catalog_name, schema_name FROM information_schema.schemata
+      WHERE schema_name <> 'INFORMATION_SCHEMA'
+      ORDER BY schema_name
+    """))
     case Err(e) => Err(e.message)
-    case Ok(_)  =>
-      var result: List[String] = []
+    case Ok(_) =>
+      var out: List[String ~ String] = []
       for row in py.iter(cur.fetchall()) do
-        result = result + row[0].asString
-      Ok(result)
+        out = out + (row[0].asString ~ row[1].asString)
+      Ok(out)
 
-  def tableColumns(name: String): Result[List[Column], String] =
+  // inSchema "" = the configured schema; inCatalog "" = the connection's database.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val schema = if inSchema != "" then inSchema else defaultSchema
+    val infoSchema =
+      if inCatalog == "" then "information_schema"
+      else "\"" + inCatalog.replace("\"", "\"\"") + "\".information_schema"
     val cur = conn.cursor()
-    match py.try(cur.execute("""
-      SELECT column_name, data_type, is_nullable
-      FROM information_schema.columns
-      WHERE table_schema = %s AND table_name = %s
-      ORDER BY ordinal_position
-    """, py.list(schema.toUpper(), name.toUpper())))
-    case Err(e) => Err(e.message)
-    case Ok(_)  =>
-      var result: List[Column] = []
-      for row in py.iter(cur.fetchall()) do
-        result = result + new Column(
-          name     = row[0].asString,
-          colType  = row[1].asString,
-          nullable = row[2].asString == "YES",
-          pk       = false)
-      Ok(result)
+    val _ = py.try(cur.execute(
+      "SELECT table_name, table_type, row_count, COALESCE(comment, '')" +
+      " FROM " + infoSchema + ".tables" +
+      " WHERE table_schema = %s AND UPPER(LEFT(table_name, 4)) <> '_SA_'" +
+      " ORDER BY table_name",
+      py.list(schema.toUpper()))) rescue Err(e) => return Err(e.message)
+    var infos: List[TableInfo] = []
+    for row in py.iter(cur.fetchall()) do
+      val isView = strOf(row[1]).endsWith("VIEW")
+      val count  = if isView then -1 else rowCountOf(row[2])
+      infos = infos + new TableInfo(row[0].asString, isView, count, count >= 0, strOf(row[3]))
+
+    val _ = py.try(cur.execute(
+      "SELECT table_name, column_name, data_type, is_nullable" +
+      " FROM " + infoSchema + ".columns" +
+      " WHERE table_schema = %s AND UPPER(LEFT(table_name, 4)) <> '_SA_'" +
+      " ORDER BY table_name, ordinal_position",
+      py.list(schema.toUpper()))) rescue Err(e) => return Err(e.message)
+    var rows: List[String ~ Column] = []
+    for row in py.iter(cur.fetchall()) do
+      rows = rows + (row[0].asString ~ new Column(
+        name     = row[1].asString,
+        colType  = row[2].asString,
+        nullable = row[3].asString == "YES",
+        pk       = false))
+    Ok(new MetaSnapshot(infos, groupColumns(rows)))
 
   def ping(): Bool ~ String =
     match query("SELECT 1", py.list())

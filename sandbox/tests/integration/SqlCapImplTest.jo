@@ -76,6 +76,13 @@ private def sqliteSuite(): Unit receives thisSuite =
       cleanup(path)
       check("parse error", isErr(result))
 
+    test: "qualified names in the default schema pass", () =>
+      val path ~ cap = tempCap(["items"], false)
+      seed(path, "CREATE TABLE items (id INTEGER);")
+      val result = cap.query("SELECT * FROM main.items")
+      cleanup(path)
+      check("is SqlOk", isOk(result))
+
     test: "subquery tables are also checked", () =>
       val path ~ cap = tempCap(["allowed"], false)
       seed(path, "CREATE TABLE allowed (id INTEGER); CREATE TABLE forbidden (id INTEGER);")
@@ -105,12 +112,6 @@ private def sqliteSuite(): Unit receives thisSuite =
       val result = cap.mutate("SELECT * FROM items")
       cleanup(path)
       check("SELECT blocked", isErr(result))
-
-  suite: "allowedTables()", () =>
-    test: "returns the configured table list sorted", () =>
-      val path ~ cap = tempCap(["zebra", "alpha", "middle"], false)
-      cleanup(path)
-      checkEquals("sorted", cap.allowedTables(), ["alpha", "middle", "zebra"])
 
 // ── PostgreSQL ────────────────────────────────────────────────────────────────
 
@@ -196,22 +197,6 @@ private def mysqlSuite(): Unit receives thisSuite =
         val result = cap.query("SELECT * FROM " + tbl)
         check("blocked", isErr(result))
 
-    suite: "tableSchema()", () =>
-      thisSuite.beforeSuite = () =>
-        myExecDirect(myHost, myPort, myUser, myPassword, myDatabase,
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_s (id INT NOT NULL, name VARCHAR(255), PRIMARY KEY (id))")
-
-      test: "returns DDL for an allowed table", () =>
-        val cap    = Cap.mysql("test", myHost, myPort, myUser, myPassword, myDatabase, [tbl + "_s"], false)
-        val schema = cap.tableSchema(tbl + "_s")
-        check("contains CREATE TABLE", schema.contains("CREATE TABLE"))
-        check("contains column name", schema.contains("id"))
-
-      test: "returns error message for a table not in the allowed set", () =>
-        val cap    = Cap.mysql("test", myHost, myPort, myUser, myPassword, myDatabase, [], false)
-        val schema = cap.tableSchema(tbl + "_s")
-        check("blocked", schema.contains("not in your accessible set"))
-
     suite: "mutate()", () =>
       thisSuite.beforeSuite = () =>
         myExecDirect(myHost, myPort, myUser, myPassword, myDatabase,
@@ -254,22 +239,6 @@ private def bqCapSuite(): Unit receives thisSuite =
         val cap    = Cap.bigquery("test", bqProject, bqDataset, [], false)
         val result = cap.query("SELECT * FROM " + tbl)
         check("blocked", isErr(result))
-
-    suite: "tableSchema()", () =>
-      thisSuite.beforeSuite = () =>
-        bqExecDirect(bqProject, bqDataset,
-          "CREATE TABLE IF NOT EXISTS " + tbl + "_s (id INT64 NOT NULL, name STRING)")
-
-      test: "returns DDL for an allowed table", () =>
-        val cap    = Cap.bigquery("test", bqProject, bqDataset, [tbl + "_s"], false)
-        val schema = cap.tableSchema(tbl + "_s")
-        check("contains CREATE TABLE", schema.contains("CREATE TABLE"))
-        check("contains column name",  schema.contains("id"))
-
-      test: "returns error message for a table not in the allowed set", () =>
-        val cap    = Cap.bigquery("test", bqProject, bqDataset, [], false)
-        val schema = cap.tableSchema(tbl + "_s")
-        check("blocked", schema.contains("not in your accessible set"))
 
     suite: "mutate()", () =>
       thisSuite.beforeSuite = () =>

@@ -1,0 +1,52 @@
+//[ Access.jo
+  !
+  ! What a user may do on each data source: the one place that turns a
+  ! source's Scope and the user's grant into an AccessRule (Milestone 5.8).
+  ! The prompt listing, the sandbox environment, direct queries, the
+  ! discovery tools, /api/tables and starter questions all go through here.
+  !
+  !   admin            the source's scope, with write
+  !   no grant         the source's scope, read only
+  !   grant "full"     the source's scope; write as granted
+  !   grant "limited"  the source's scope ∩ the grant's patterns; write as granted
+  !   grant "none"     no access: the source is invisible to the user
+//]
+
+namespace admin
+
+import admin.db.*
+
+section Access
+
+  //[ The user's access to a source, or None if they have none. //]
+  def of(user: UserAuth, ds: DataSource): Option[AccessRule] =
+    val g = user.grant(ds.id)
+    match g.access
+    case "none"    => None
+    case "limited" => Some(new AccessRule([scopeRule(ds), grantRule(ds, g.scope)], g.canWrite))
+    case _         => Some(new AccessRule([scopeRule(ds)], g.canWrite))
+
+  //[ Every source the user can see, with their access to it, in source order. //]
+  def sources(db: DbPool, user: UserAuth): List[DataSource ~ AccessRule] =
+    var out: List[DataSource ~ AccessRule] = []
+    for ds in db.listDatasources() do
+      match of(user, ds)
+      case Some(rule) => out = out + (ds ~ rule)
+      case None       => pass
+    out
+
+  //[ The cached schemas the user can see, each cut down to the tables their
+    ! access allows. Sources without loaded metadata are left out.
+  //]
+  def schemas(db: DbPool, user: UserAuth): List[DsSchema] =
+    var out: List[DsSchema] = []
+    for ds ~ rule in sources(db, user) do
+      match db.schema(ds.id)
+      case None    => pass
+      case Some(s) =>
+        val ns = namespaceOf(ds)
+        val tables = s.tables.select(k => s.refs.getOpt(k).map(r => rule.allows(ns.resolve(r))).getOrElse(false))
+        out = out + new DsSchema(s.id, s.name, tables, s.columns, s.info, s.refs)
+    out
+
+end

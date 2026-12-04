@@ -15,8 +15,11 @@ import jtest.Runner
 import jtest.suite
 import jtest.thisSuite
 import tests.unit.ConfigInterpTest
+import tests.unit.DsHeartbeatTest
 import tests.unit.RateLimiterTest
+import tests.unit.SchemaMetaTest
 import tests.unit.SessionPathTest
+import tests.unit.TableNamesTest
 import tests.unit.UploadHandlerTest
 
 def main(): Unit receives stdout, args =
@@ -26,6 +29,10 @@ def main(): Unit receives stdout, args =
 private def suites(): Unit receives thisSuite =
   suite: "unit", () =>
     ConfigInterpTest.configInterpSuite()
+    DsHeartbeatTest.dsHeartbeatSuite()
+    DsHeartbeatTest.databricksSchemaSuite()
     RateLimiterTest.rateLimiterSuite()
+    SchemaMetaTest.schemaMetaSuite()
     SessionPathTest.sessionPathSuite()
+    TableNamesTest.tableNamesSuite()
     UploadHandlerTest.uploadHandlerUnitSuite()

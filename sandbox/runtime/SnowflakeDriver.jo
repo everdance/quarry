@@ -10,11 +10,6 @@
   ! Opens a fresh connection per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
   !
-  ! fetchSchema() queries information_schema.columns to reconstruct a
-  ! CREATE TABLE–style description. pk is always false because Snowflake
-  ! primary keys are unenforced constraints not reliably queryable via
-  ! information_schema without additional privilege checks.
-  !
   ! executeSql() executes verbatim LLM-generated SQL (already validated by
   ! SqlGuard). Snowflake auto-commits DML in autocommit mode (the default).
 //]
@@ -25,35 +20,6 @@ import sandbox.api.*
 
 class SnowflakeDriver(account: String, user: String, password: String, database: String, warehouse: String, schema: String, timeoutSecs: Int)
   view Driver
-
-  def fetchSchema(table: String): String =
-    val conn = connect()
-    val cur  = conn.cursor()
-    match py.try(cur.execute("""
-      SELECT column_name, data_type, is_nullable
-      FROM information_schema.columns
-      WHERE table_schema = %s AND table_name = %s
-      ORDER BY ordinal_position
-    """, py.list(schema.toUpper(), table.toUpper())))
-    case Err(_) =>
-      conn.close()
-      ""
-    case Ok(_) =>
-      val rows = cur.fetchall()
-      if py.len(rows) == 0 then
-        conn.close()
-        ""
-      else
-        var lines: List[String] = []
-        for row in py.iter(rows) do
-          val colName  = row[0].asString
-          val dataType = row[1].asString
-          val nullable = row[2].asString == "YES"
-          var colDef   = "  " + colName + " " + dataType
-          if !nullable then colDef = colDef + " NOT NULL"
-          lines = lines + colDef
-        conn.close()
-        "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
     val conn = connect()

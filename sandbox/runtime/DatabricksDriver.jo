@@ -11,8 +11,8 @@
   ! Opens a fresh connection per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
   !
-  ! fetchSchema() uses information_schema.columns. Delta table primary keys are
-  ! unenforced in most configurations so pk is always false.
+  ! The connection opens in the configured catalog/schema. Parameters use the
+  ! connector's native `?` style (`%s` is rejected).
   !
   ! executeSql() executes verbatim LLM-generated SQL (already validated by
   ! SqlGuard). DML is committed before closing the connection.
@@ -24,37 +24,6 @@ import sandbox.api.*
 
 class DatabricksDriver(host: String, httpPath: String, token: String, schema: String, timeoutSecs: Int)
   view Driver
-
-  def fetchSchema(table: String): String =
-    val conn     = connect()
-    val cur      = conn.cursor()
-    val parts    = schema.split("\\.")
-    val dbSchema = if parts.size > 1 then parts[1] else parts[0]
-    match py.try(cur.execute("""
-      SELECT column_name, full_data_type, is_nullable
-      FROM information_schema.columns
-      WHERE table_schema = %s AND table_name = %s
-      ORDER BY ordinal_position
-    """, py.list(dbSchema, table)))
-    case Err(_) =>
-      conn.close()
-      ""
-    case Ok(_) =>
-      val rows = cur.fetchall()
-      if py.len(rows) == 0 then
-        conn.close()
-        ""
-      else
-        var lines: List[String] = []
-        for row in py.iter(rows) do
-          val colName  = row[0].asString
-          val dataType = row[1].asString
-          val nullable = row[2].asString == "YES"
-          var colDef   = "  " + colName + " " + dataType
-          if !nullable then colDef = colDef + " NOT NULL"
-          lines = lines + colDef
-        conn.close()
-        "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
     val conn = connect()
@@ -82,9 +51,29 @@ class DatabricksDriver(host: String, httpPath: String, token: String, schema: St
 
   // ── private ─────────────────────────────────────────────────────────────────
 
+  // catalog ~ schema from the schema field ("samples.tpch" or "tpch").
+  private def splitLocation(): String ~ String =
+    val parts = schema.split(".")
+    if parts.size > 1 then parts[0].trim ~ parts[1].trim
+    else "" ~ schema.trim
+
+  // Open the session in the configured catalog/schema so unqualified table
+  // names resolve there (not in the workspace default, e.g. workspace.default).
+  // An empty token would make the connector fall back to browser OAuth.
   private def connect(): py.Dynamic =
+    if token == "" then abort("DatabricksDriver: access token is not set")
     val dbsql = py.module("databricks.sql")
-    match py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
+    val catalog ~ dbSchema = splitLocation()
+    val opened =
+      if catalog != "" then
+        py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token,
+                             catalog=catalog, schema=dbSchema))
+      else if dbSchema != "" then
+        py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token,
+                             schema=dbSchema))
+      else
+        py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
+    match opened
     case Err(e)   => abort("DatabricksDriver: cannot connect: " + e.message)
     case Ok(conn) => conn
 

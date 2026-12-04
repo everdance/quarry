@@ -3,8 +3,7 @@
   ! PostgreSQL implementation of DbAdapter via psycopg2.
   !
   ! Placeholder translation: ? in caller SQL → %s for psycopg2.
-  ! tables()      — queries information_schema (schema from DB_SCHEMA env, default 'public')
-  ! tableSchema() — reconstructs CREATE TABLE DDL from information_schema
+  ! loadMetadata() — tables, views and columns of the schema from pg_catalog
   ! script()      — splits on ";", executes each statement, then commits
 //]
 
@@ -14,12 +13,13 @@ import admin.DataSource
 
 class PostgresAdapter(ds: DataSource)
   private val port   = if ds.port != 0 then ds.port else 5432
-  private val schema = if ds.schema != "" then ds.schema else "public"
+  private val defaultSchema = if ds.schema != "" then ds.schema else "public"
   private val conn   =
     val c = py.module("psycopg2").connect(host=ds.host, user=ds.user, password=ds.password,
                                           dbname=ds.database, port=port)
     val cur = c.cursor()
-    cur.execute("SET search_path TO " + schema)
+    // Bare names must resolve where the access check assumes (defaultNamespace).
+    cur.execute("SET search_path TO \"" + defaultSchema.replace("\"", "\"\"") + "\"")
     if ds.queryTimeout > 0 then
       cur.execute("SET statement_timeout = " + (ds.queryTimeout * 1000).toString)
     c.commit()
@@ -45,51 +45,84 @@ class PostgresAdapter(ds: DataSource)
     case Err(e) => Err(e.message)
     case Ok(_)  => Ok(cur.rowcount.asInt)
 
-  def tables(): Result[List[String], String] =
+  //[ Tables, views, materialized views and foreign tables in the schema, from
+    ! pg_catalog. Row counts are pg_class.reltuples estimates; -1 when the table
+    ! has never been analyzed (DbPool then counts it exactly). Partitions are
+    ! listed through their parent only.
+  //]
+  def listNamespaces(): Result[List[String ~ String], String] =
     val cur = conn.cursor()
     match py.try(cur.execute("""
-      SELECT table_name
-      FROM information_schema.tables
-      WHERE table_schema = %s
-        AND table_type = 'BASE TABLE'
-      ORDER BY table_name
-    """, py.list(schema)))
-    case Err(e) => Err(e.message)
-    case Ok(_)  =>
-      var result: List[String] = []
+      SELECT nspname FROM pg_catalog.pg_namespace
+      WHERE left(nspname, 3) <> 'pg_' AND nspname <> 'information_schema'
+      ORDER BY nspname
+    """))
+    case Err(e) =>
+      conn.rollback()
+      Err(e.message)
+    case Ok(_) =>
+      var out: List[String ~ String] = []
       for row in py.iter(cur.fetchall()) do
-        result = result + row[0].asString
-      Ok(result)
+        out = out + (ds.database ~ row[0].asString)
+      Ok(out)
 
-  def tableColumns(name: String): Result[List[Column], String] =
+  // inSchema "" = the configured schema. The catalog is the connection's database.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val schema = if inSchema != "" then inSchema else defaultSchema
     val cur = conn.cursor()
     match py.try(cur.execute("""
-      SELECT a.attname,
+      SELECT c.relname,
+             c.relkind IN ('v', 'm'),
+             CASE WHEN c.relkind = 'v' OR c.reltuples < 0
+                    OR (c.reltuples = 0 AND c.relpages = 0) THEN -1
+                  ELSE c.reltuples::bigint END,
+             COALESCE(obj_description(c.oid, 'pg_class'), '')
+      FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = %s
+        AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+        AND NOT c.relispartition
+        AND left(c.relname, 4) <> '_sa_'
+      ORDER BY c.relname
+    """, py.list(schema)))
+    case Err(e) =>
+      conn.rollback()
+      return Err(e.message)
+    case Ok(_)  => pass
+    var infos: List[TableInfo] = []
+    for row in py.iter(cur.fetchall()) do
+      val count = rowCountOf(row[2])
+      infos = infos + new TableInfo(row[0].asString, row[1].asBool, count, false, strOf(row[3]))
+
+    match py.try(cur.execute("""
+      SELECT c.relname, a.attname,
              format_type(a.atttypid, a.atttypmod),
              a.attnotnull,
-             EXISTS (
-               SELECT 1 FROM pg_catalog.pg_constraint pk
-               WHERE pk.conrelid = a.attrelid
-                 AND pk.contype  = 'p'
-                 AND a.attnum    = ANY(pk.conkey)
-             )
-      FROM pg_catalog.pg_attribute a
-      JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+             COALESCE(a.attnum = ANY(pk.conkey), false)
+      FROM pg_catalog.pg_class c
       JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relname = %s AND n.nspname = %s
-        AND a.attnum > 0 AND NOT a.attisdropped
-      ORDER BY a.attnum
-    """, py.list(name, schema)))
-    case Err(e) => Err(e.message)
-    case Ok(_)  =>
-      var result: List[Column] = []
-      for row in py.iter(cur.fetchall()) do
-        result = result + new Column(
-          name     = row[0].asString,
-          colType  = row[1].asString,
-          nullable = !row[2].asBool,
-          pk       = row[3].asBool)
-      Ok(result)
+      JOIN pg_catalog.pg_attribute a
+        ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+      LEFT JOIN pg_catalog.pg_constraint pk
+        ON pk.conrelid = c.oid AND pk.contype = 'p'
+      WHERE n.nspname = %s
+        AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+        AND NOT c.relispartition
+        AND left(c.relname, 4) <> '_sa_'
+      ORDER BY c.relname, a.attnum
+    """, py.list(schema)))
+    case Err(e) =>
+      conn.rollback()
+      return Err(e.message)
+    case Ok(_)  => pass
+    var rows: List[String ~ Column] = []
+    for row in py.iter(cur.fetchall()) do
+      rows = rows + (row[0].asString ~ new Column(
+        name     = row[1].asString,
+        colType  = row[2].asString,
+        nullable = !row[3].asBool,
+        pk       = row[4].asBool))
+    Ok(new MetaSnapshot(infos, groupColumns(rows)))
 
   def ping(): Bool ~ String =
     match query("SELECT 1", py.list())

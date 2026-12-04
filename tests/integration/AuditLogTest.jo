@@ -1,0 +1,103 @@
+//[ AuditLogTest.jo
+  !
+  ! Integration tests for AuditLog: every logged query records the data source
+  ! it ran against, and older admin DBs gain the column on startup.
+  !
+  ! Uses real (temporary) SQLite files; each test cleans up after itself.
+//]
+
+namespace tests.integration.AuditLogTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.*
+import admin.db.DB
+
+def auditLogSuite(): Unit receives thisSuite =
+  suite: "AuditLog", () =>
+
+    test: "logQuery records the data source", () =>
+      val dsn = freshAdminDb()
+      AuditLog.logQuery(dsn, 1, "s1", "pg_main", "SELECT 1", "", 1, true, "")
+      checkEquals("datasource", lastDatasource(dsn), "pg_main")
+      cleanup(dsn)
+
+    test: "logTurn takes the data source from each step result", () =>
+      val dsn = freshAdminDb()
+      val result = py.dict("type" ~ "table", "sql" ~ "SELECT * FROM t",
+                           "datasource" ~ "dbx", "rowCount" ~ 3)
+      val step = py.dict("result" ~ result)
+      val row  = py.dict("steps" ~ py.list(step))
+      AuditLog.logTurn(dsn, 1, "s1", py.list(row))
+      checkEquals("datasource", lastDatasource(dsn), "dbx")
+      cleanup(dsn)
+
+    test: "logTurn records the qualified tables the sandbox reports", () =>
+      val dsn = freshAdminDb()
+      val result = py.dict("type" ~ "table", "sql" ~ "SELECT * FROM customer",
+                           "datasource" ~ "dbx", "tables" ~ "samples.tpch.customer", "rowCount" ~ 3)
+      AuditLog.logTurn(dsn, 1, "s1", py.list(py.dict("steps" ~ py.list(py.dict("result" ~ result)))))
+      checkEquals("tables", lastTables(dsn), "samples.tpch.customer")
+      cleanup(dsn)
+
+    test: "logTurn falls back to the names as written", () =>
+      val dsn = freshAdminDb()
+      val result = py.dict("type" ~ "table", "sql" ~ "SELECT * FROM b JOIN a",
+                           "datasource" ~ "old", "rowCount" ~ 1)
+      AuditLog.logTurn(dsn, 1, "s1", py.list(py.dict("steps" ~ py.list(py.dict("result" ~ result)))))
+      checkEquals("tables", lastTables(dsn), "a,b")
+      cleanup(dsn)
+
+    test: "failed queries record the data source too", () =>
+      val dsn = freshAdminDb()
+      AuditLog.logQuery(dsn, 1, "", "sf", "SELECT nope", "", 0, false, "boom")
+      checkEquals("datasource", lastDatasource(dsn), "sf")
+      cleanup(dsn)
+
+    test: "startup adds the column to an older audit table", () =>
+      val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
+      val dsn = "sqlite:///" + ret[1].asString
+      val db  = DB.openSqlite(dsn)
+      val _ = db.execute("""
+        CREATE TABLE _sa_audit_log (
+          id INTEGER PRIMARY KEY, user_id INTEGER, session_id TEXT,
+          sql_text TEXT NOT NULL, op_type TEXT, tables_used TEXT,
+          executed_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          success INTEGER, row_count INTEGER, error_text TEXT)
+      """, py.list())
+      db.commit()
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      db.close()
+      AuditLog.logQuery(dsn, 1, "", "mysql1", "SELECT 1", "", 1, true, "")
+      checkEquals("datasource", lastDatasource(dsn), "mysql1")
+      cleanup(dsn)
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+private def freshAdminDb(): String =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
+  val dsn = "sqlite:///" + ret[1].asString
+  val db  = DB.openSqlite(dsn)
+  Bootstrap.ensureAdmin(db, "admin", "pass")
+  db.close()
+  dsn
+
+private def lastDatasource(dsn: String): String =
+  val db  = DB.openSqlite(dsn)
+  val cur = db.execute("SELECT COALESCE(datasource, '') FROM _sa_audit_log ORDER BY id DESC LIMIT 1", py.list())
+  val rows = cur.fetchall()
+  db.close()
+  check("one entry logged", py.module("builtins").len(rows).asInt == 1)
+  rows[0][0].asString
+
+private def lastTables(dsn: String): String =
+  val db   = DB.openSqlite(dsn)
+  val rows = db.execute("SELECT COALESCE(tables_used, '') FROM _sa_audit_log ORDER BY id DESC LIMIT 1", py.list()).fetchall()
+  db.close()
+  rows[0][0].asString
+
+private def cleanup(dsn: String): Unit =
+  val _ = py.try(py.module("os").remove(dsn.split("///")[1]))

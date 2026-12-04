@@ -160,6 +160,32 @@ window.AppComponents.DataPane = {
       return AppStore.apiFileUrl(store.currentSession, dp.fileRef);
     }
 
+    var chartViewEl = ref(null);
+
+    var CHART_TYPES = [
+      { value: 'bar', label: 'Bar' },
+      { value: 'line', label: 'Line' },
+      { value: 'pie', label: 'Pie' },
+    ];
+
+    // A pie shows a single value column; keep only the first when switching.
+    function setChartType(t) {
+      dp.chartType = t;
+      if (t === 'pie' && dp.yCols.length > 1) dp.yCols = [dp.yCols[0]];
+    }
+
+    function toggleYCol(col) {
+      if (dp.chartType === 'pie') { dp.yCols = [col]; return; }
+      var i = dp.yCols.indexOf(col);
+      dp.yCols = i === -1 ? dp.yCols.concat([col]) : dp.yCols.filter(function (c) { return c !== col; });
+    }
+
+    function downloadChartPng() {
+      if (!chartViewEl.value) return;
+      var name = 'chart-' + dp.chartType + '-' + dp.yCols.join('_') + '.png';
+      chartViewEl.value.exportPng(name.replace(/[^\w.-]+/g, '_'));
+    }
+
     function downloadClientCsv() {
       var lines = [];
       function escapeCell(v) {
@@ -190,6 +216,11 @@ window.AppComponents.DataPane = {
       metaText: metaText,
       downloadUrl: downloadUrl,
       downloadClientCsv: downloadClientCsv,
+      chartViewEl: chartViewEl,
+      CHART_TYPES: CHART_TYPES,
+      setChartType: setChartType,
+      toggleYCol: toggleYCol,
+      downloadChartPng: downloadChartPng,
       TABLE_ACTIONS: AppStore.TABLE_ACTIONS,
       dpWidth: dpWidth,
       startResize: startResize,
@@ -303,57 +334,32 @@ window.AppComponents.DataPane = {
 
         <!-- Table / chart result -->
         <template v-else>
-          <div class="data-meta">{{ metaText }}</div>
-
-          <a v-if="dp.fileRef && store.currentSession"
-             class="data-download-btn"
-             :href="downloadUrl()"
-             :download="dp.fileRef">
-            Download CSV ({{ dp.rowCount }} rows)
-          </a>
-          <button v-else-if="dp.columns.length > 0"
-                  class="data-download-btn"
-                  @click="downloadClientCsv()">
-            Download CSV
-          </button>
-          <button v-if="dp.columns.length > 0 && dp.viewMode === 'table'"
-                  class="data-download-btn"
-                  :class="{ 'copy-flash': copyFlash }"
-                  @click="copyMarkdown()">
-            {{ copyFlash ? 'Copied!' : 'Copy as Markdown' }}
-          </button>
-
-          <!-- View controls -->
-          <div class="data-controls">
-            <div class="view-toggle">
-              <button class="view-btn" :class="{ active: dp.viewMode === 'table' }" @click="dp.viewMode = 'table'">Table</button>
-              <button v-if="dp.hasChart" class="view-btn" :class="{ active: dp.viewMode === 'chart' }" @click="dp.viewMode = 'chart'">Chart</button>
-            </div>
-
-            <div class="chart-opts" v-show="dp.viewMode === 'chart' && dp.hasChart">
-              <span class="chart-opt-label">Type</span>
-              <select class="chart-sel" v-model="dp.chartType">
-                <option value="bar">Bar</option>
-                <option value="line">Line</option>
-                <option value="pie">Pie</option>
-              </select>
-
-              <span class="chart-opt-label">X</span>
-              <select class="chart-sel" v-model="dp.xCol">
-                <option v-for="col in dp.columns" :key="col" :value="col">{{ col }}</option>
-              </select>
-
-              <span class="chart-opt-label">Y</span>
-              <div class="chart-y-checks">
-                <label v-for="col in dp.numericCols" :key="col" class="chart-y-item">
-                  <input type="checkbox" :value="col" v-model="dp.yCols"> {{ col }}
-                </label>
-              </div>
-            </div>
+          <!-- Tabs: Table | Chart, with result meta on the right -->
+          <div class="data-tabs" role="tablist">
+            <button class="data-tab" role="tab" :aria-selected="dp.viewMode === 'table'"
+                    :class="{ active: dp.viewMode === 'table' }" @click="dp.viewMode = 'table'">Table</button>
+            <button v-if="dp.hasChart" class="data-tab" role="tab" :aria-selected="dp.viewMode === 'chart'"
+                    :class="{ active: dp.viewMode === 'chart' }" @click="dp.viewMode = 'chart'">Chart</button>
+            <span class="data-meta">{{ metaText }}</span>
           </div>
 
-          <!-- Table view -->
-          <div v-if="dp.viewMode === 'table'" class="data-view">
+          <!-- Table tab -->
+          <div v-if="dp.viewMode === 'table' || !dp.hasChart" class="data-view" role="tabpanel">
+            <div v-if="dp.columns.length > 0" class="data-toolbar">
+              <a v-if="dp.fileRef && store.currentSession"
+                 class="data-download-btn"
+                 :href="downloadUrl()"
+                 :download="dp.fileRef">
+                Download CSV ({{ dp.rowCount }} rows)
+              </a>
+              <button v-else class="data-download-btn" @click="downloadClientCsv()">Download CSV</button>
+              <button class="data-download-btn"
+                      :class="{ 'copy-flash': copyFlash }"
+                      @click="copyMarkdown()">
+                {{ copyFlash ? 'Copied!' : 'Copy as Markdown' }}
+              </button>
+            </div>
+
             <div v-if="!dp.columns.length" class="data-empty">No columns returned.</div>
             <div v-else class="data-table-wrap">
               <table class="data-table">
@@ -375,14 +381,48 @@ window.AppComponents.DataPane = {
             </div>
           </div>
 
-          <!-- Chart view -->
-          <chart-view v-else-if="dp.hasChart"
-            :columns="dp.columns"
-            :rows="dp.rows"
-            :chart-type="dp.chartType"
-            :x-col="dp.xCol"
-            :y-cols="dp.yCols"
-          />
+          <!-- Chart tab -->
+          <div v-else class="data-view" role="tabpanel">
+            <div class="chart-opts">
+              <div class="chart-opt-row">
+                <span class="chart-opt-label">Type</span>
+                <div class="chart-seg">
+                  <button v-for="t in CHART_TYPES" :key="t.value"
+                          class="chart-seg-btn" :class="{ active: dp.chartType === t.value }"
+                          @click="setChartType(t.value)">{{ t.label }}</button>
+                </div>
+              </div>
+              <div class="chart-opt-row">
+                <span class="chart-opt-label">{{ dp.chartType === 'pie' ? 'Label' : 'X axis' }}</span>
+                <select class="chart-sel" v-model="dp.xCol">
+                  <option v-for="col in dp.columns" :key="col" :value="col">{{ col }}</option>
+                </select>
+              </div>
+              <div class="chart-opt-row">
+                <span class="chart-opt-label">{{ dp.chartType === 'pie' ? 'Value' : 'Y axis' }}</span>
+                <div class="chart-pills">
+                  <button v-for="col in dp.numericCols" :key="col"
+                          class="chart-pill" :class="{ active: dp.yCols.indexOf(col) !== -1 }"
+                          @click="toggleYCol(col)">{{ col }}</button>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="!dp.yCols.length" class="data-empty">Select at least one {{ dp.chartType === 'pie' ? 'value' : 'Y axis' }} column.</div>
+            <template v-else>
+              <chart-view
+                ref="chartViewEl"
+                :columns="dp.columns"
+                :rows="dp.rows"
+                :chart-type="dp.chartType"
+                :x-col="dp.xCol"
+                :y-cols="dp.yCols"
+              />
+              <div class="data-chart-footer">
+                <button class="data-download-btn" @click="downloadChartPng()">Download PNG</button>
+              </div>
+            </template>
+          </div>
         </template>
       </div>
     </aside>

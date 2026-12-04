@@ -1,0 +1,66 @@
+//[ DsHeartbeatTest.jo
+  !
+  ! Unit tests for the heartbeat helpers in DataSourceHandlers.jo:
+  !   - isWarehouseKind: which kinds the 10 s heartbeat must never query
+  !   - connFingerprint: changes exactly when connection settings change,
+  !     so an edited warehouse source gets re-checked once
+  ! No I/O.
+//]
+
+namespace tests.unit.DsHeartbeatTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import admin.*
+import admin.db.isWarehouseKind
+
+def dsHeartbeatSuite(): Unit receives thisSuite =
+  suite: "Datasource heartbeat", () =>
+
+    test: "warehouse kinds are excluded from the periodic ping", () =>
+      check("databricks", isWarehouseKind("databricks"))
+      check("snowflake",  isWarehouseKind("snowflake"))
+      check("bigquery",   isWarehouseKind("bigquery"))
+
+    test: "cheap kinds keep the periodic ping", () =>
+      for k in ["sqlite", "postgres", "mysql", "redshift", "clickhouse"] do
+        check(k, !isWarehouseKind(k))
+
+    test: "fingerprint is stable for identical settings", () =>
+      check("same", connFingerprint(ds("/p", "WH", "tok")) == connFingerprint(ds("/p", "WH", "tok")))
+
+    test: "fingerprint changes when http_path changes", () =>
+      check("http_path", connFingerprint(ds("/a", "", "tok")) != connFingerprint(ds("/b", "", "tok")))
+
+    test: "fingerprint changes when warehouse changes", () =>
+      check("warehouse", connFingerprint(ds("", "WH1", "tok")) != connFingerprint(ds("", "WH2", "tok")))
+
+    test: "fingerprint changes when the token changes", () =>
+      check("token", connFingerprint(ds("/p", "", "old")) != connFingerprint(ds("/p", "", "new")))
+
+def databricksSchemaSuite(): Unit receives thisSuite =
+  suite: "Databricks schema field", () =>
+
+    test: "catalog.schema splits into both parts", () =>
+      val cat ~ sch = admin.db.splitCatalogSchema("main.default")
+      check("catalog", cat == "main")
+      check("schema",  sch == "default")
+
+    test: "bare schema has no catalog", () =>
+      val cat ~ sch = admin.db.splitCatalogSchema("default")
+      check("catalog", cat == "")
+      check("schema",  sch == "default")
+
+    test: "blank parts are trimmed", () =>
+      val cat ~ sch = admin.db.splitCatalogSchema(" main . sales ")
+      check("catalog", cat == "main")
+      check("schema",  sch == "sales")
+
+private def ds(httpPath: String, warehouse: String, password: String): DataSource =
+  new DataSource(
+    id = "x", name = "X", kind = "databricks", dsn = "",
+    host = "h.cloud.databricks.com", port = 0, user = "", password = password,
+    database = "", schema = "main.default", warehouse = warehouse, httpPath = httpPath,
+    scope = "", poolSize = 0, queryTimeout = 0)

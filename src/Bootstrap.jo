@@ -13,6 +13,7 @@
 namespace admin
 
 import admin.db.SqliteConn
+import admin.db.MetadataStore
 
 section Bootstrap
 
@@ -29,14 +30,9 @@ section Bootstrap
         id            INTEGER PRIMARY KEY,
         username      TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
-        role          TEXT NOT NULL DEFAULT 'viewer',
-        ds_blacklist  TEXT NOT NULL DEFAULT ''
+        role          TEXT NOT NULL DEFAULT 'user'
       )
     """, py.list())
-    // Migration: add ds_blacklist to existing databases that pre-date this column
-    match py.try(db.execute("ALTER TABLE _sa_users ADD COLUMN ds_blacklist TEXT NOT NULL DEFAULT ''", py.list()))
-    case Ok(_) => db.commit()
-    case Err(_) => pass  // column already exists — ignore
     // Migration: drop can_write column (write access is now derived from role)
     match py.try(db.execute("ALTER TABLE _sa_users DROP COLUMN can_write", py.list()))
     case Ok(_) => db.commit()
@@ -52,9 +48,14 @@ section Bootstrap
         executed_at TEXT DEFAULT CURRENT_TIMESTAMP,
         success     INTEGER,
         row_count   INTEGER,
-        error_text  TEXT
+        error_text  TEXT,
+        datasource  TEXT NOT NULL DEFAULT ''
       )
     """, py.list())
+    // Migration: add datasource to audit logs that pre-date this column
+    match py.try(db.execute("ALTER TABLE _sa_audit_log ADD COLUMN datasource TEXT NOT NULL DEFAULT ''", py.list()))
+    case Ok(_) => db.commit()
+    case Err(_) => pass  // column already exists — ignore
     val _ = db.execute("""
       CREATE TABLE IF NOT EXISTS _sa_saved_queries (
         id         INTEGER PRIMARY KEY,
@@ -83,6 +84,55 @@ section Bootstrap
         created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
       )
     """, py.list())
+    // Per-user, per-source grants (Access.jo). No row = full read, no write.
+    val _ = db.execute("""
+      CREATE TABLE IF NOT EXISTS _sa_user_access (
+        user_id    INTEGER NOT NULL,
+        ds_id      TEXT NOT NULL,
+        access     TEXT NOT NULL,
+        scope      TEXT NOT NULL DEFAULT '',
+        can_write  INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (user_id, ds_id)
+      )
+    """, py.list())
+    MetadataStore.createTables(db)
+    migrateRoles(db)
+    db.commit()
+
+  //[ Migration to two roles and per-source grants (M5.8), run once:
+    ! - each source in a user's ds_blacklist becomes a "none" grant
+    ! - each editor gets full access with write on every other source, so
+    !   editors keep the write access their role gave them
+    ! - viewer and editor become "user"; the ds_blacklist column is dropped
+  //]
+  def migrateRoles(db: SqliteConn): Unit =
+    var cols: List[String] = []
+    for r in py.iter(db.execute("SELECT name FROM pragma_table_info('_sa_users')", py.list()).fetchall()) do
+      cols = cols + r[0].asString
+    val hasBlacklist = cols.contains("ds_blacklist")
+    val old = db.execute("SELECT COUNT(*) FROM _sa_users WHERE role IN ('viewer', 'editor')", py.list()).fetchall()
+    if !hasBlacklist && old[0][0].asInt == 0 then return
+
+    var sources: List[String] = []
+    for r in py.iter(db.execute("SELECT id FROM _sa_datasources WHERE deleted_at IS NULL", py.list()).fetchall()) do
+      sources = sources + r[0].asString
+    val sel = if hasBlacklist then "SELECT id, role, ds_blacklist FROM _sa_users"
+              else "SELECT id, role, '' FROM _sa_users"
+    for u in py.iter(db.execute(sel, py.list()).fetchall()) do
+      val userId  = u[0].asInt
+      val blocked = u[2].asString.split(",").map(x => x.trim).select(x => x != "")
+      for dsId in blocked do
+        val _ = db.execute(
+          "INSERT OR IGNORE INTO _sa_user_access (user_id, ds_id, access, scope, can_write) VALUES (?, ?, 'none', '', 0)",
+          py.list(userId, dsId))
+      if u[1].asString == "editor" then
+        for dsId in sources if !blocked.contains(dsId) do
+          val _ = db.execute(
+            "INSERT OR IGNORE INTO _sa_user_access (user_id, ds_id, access, scope, can_write) VALUES (?, ?, 'full', '', 1)",
+            py.list(userId, dsId))
+    val _ = db.execute("UPDATE _sa_users SET role = 'user' WHERE role IN ('viewer', 'editor')", py.list())
+    if hasBlacklist then
+      val _ = db.execute("ALTER TABLE _sa_users DROP COLUMN ds_blacklist", py.list())
     db.commit()
 
   private def seedAdmin(db: SqliteConn, username: String, password: String): Unit =

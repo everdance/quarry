@@ -18,23 +18,23 @@ pyyaml>=6.0.3
 pandas>=2.0
 openpyxl>=3.1
 
-# PostgreSQL driver (optional — only needed when DB_DSN=postgresql://)
+# PostgreSQL driver (optional — only needed for postgres data sources)
 psycopg2-binary>=2.9
 
-# MySQL driver (optional — only needed when kind: mysql in config.yml)
+# MySQL driver (optional — only needed for mysql data sources)
 mysql-connector-python>=8.0
 
-# BigQuery driver (optional — only needed when kind: bigquery in config.yml)
+# BigQuery driver (optional — only needed for bigquery data sources)
 google-cloud-bigquery>=3.0
 
-# Snowflake driver (optional — only needed when kind: snowflake in config.yml)
+# Snowflake driver (optional — only needed for snowflake data sources)
 snowflake-connector-python>=3.0
 
-# Redshift driver (optional — only needed when kind: redshift in config.yml)
+# Redshift driver (optional — only needed for redshift data sources)
 redshift_connector>=2.1
 
-# ClickHouse driver (optional — only needed when kind: clickhouse in config.yml)
+# ClickHouse driver (optional — only needed for clickhouse data sources)
 clickhouse-connect>=0.7
 
-# Databricks driver (optional — only needed when kind: databricks in config.yml)
-databricks-sql-connector>=3.0
+# Databricks driver (optional — only needed for databricks data sources)
+databricks-sql-connector[pyarrow]>=3.0

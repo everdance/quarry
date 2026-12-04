@@ -14,6 +14,7 @@ namespace admin
 
 import jo.IO.stdout
 import harpe.util.Clock
+import harpe.util.Process
 import harpe.ffi.json
 import harpe.server.Http.Status
 import harpe.server.Http.Mime
@@ -21,55 +22,202 @@ import harpe.server.request
 import harpe.server.Response
 import admin.db.*
 
-class DsStatus(id: String, name: String, available: Bool, error: String, lastChecked: Float)
+//[ Cached liveness for one datasource.
+  ! failures = consecutive failed checks; drives the heartbeat backoff.
+//]
+class DsStatus(id: String, name: String, available: Bool, error: String, lastChecked: Float, failures: Int)
+
+//[ Connection settings of a datasource as one string; a change means its
+  ! cached status is stale and it should be checked again.
+//]
+def connFingerprint(ds: DataSource): String =
+  [ds.kind, ds.host, ds.port.toString, ds.user, ds.password, ds.database,
+   ds.schema, ds.warehouse, ds.httpPath, ds.dsn].join("\u{1}")
 
 class DataSourceHandlers(db: DbPool, adminDb: String)
   private var sourceStatus: Map[String, DsStatus] = Map()
   private var starterCache: Map[String, py.List]  = Map()
+  private var checkedConfig: Map[String, String]  = Map()   // dsId → fingerprint last checked
+  private var checking: List[String]             = []      // dsIds with a background check running
 
-  //[ Populate the schema cache for all datasources on startup. //]
+  private val HEARTBEAT_SECS   = 10.0
+  private val MAX_BACKOFF_SECS = 300.0
+
+  //[ Populate the schema cache for all datasources on startup.
+    ! - Stored metadata (MetadataStore) is loaded first, without connecting.
+    ! - Warehouses with stored metadata are not re-scanned; the heartbeat
+    !   pings them once, and the admin Test button reloads their schema.
+    ! - Other kinds are re-scanned live (cheap), recording the outcome as the
+    !   source's initial status; stored metadata stays if that fails.
+  //]
   def warmUp(): Unit receives stdout =
     for ds in db.listDatasources() do
-      match db.refreshSchema(ds.id)
-      case Err(msg) => println "  Warning: schema warm-up failed for \{ds.name}: \{msg}"
-      case Ok(_)    => pass
+      val stored = db.loadStoredSchema(ds.id)
+      if !(isWarehouseKind(ds.kind) && stored) then
+        checkedConfig = checkedConfig ++ Map(ds.id ~ connFingerprint(ds))
+        match db.refreshSchema(ds.id)
+        case Err(msg) =>
+          println "  Warning: schema warm-up failed for \{ds.name}: \{msg}"
+          record(ds.id, ds.name, false, msg)
+        case Ok(_)    => record(ds.id, ds.name, true, "")
 
-  //[ Ping every datasource once and update the cached status. Called from the
-    ! heartbeat daemon in Server.jo.
+  //[ Heartbeat tick, called every 10 s from the daemon in Server.jo.
+    !
+    ! - Warehouse kinds (Databricks, Snowflake, BigQuery) are checked once when
+    !   first seen or when their connection settings change (i.e. right after an
+    !   admin adds or edits one), then never again on a timer.
+    ! - Other kinds are pinged, backing off after consecutive failures
+    !   (10 s, 20 s, 40 s … capped at 5 min) so a dead host isn't hammered.
+    ! - Status entries for deleted datasources are dropped.
   //]
   def pingAll(): Unit receives stdout =
-    for ds in db.listDatasources() do
-      val ok ~ err = db.ping(ds.id)
-      if !ok then
-        println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
-      // Refresh schema when a DS becomes reachable after being down (or when warmUp
-      // had no prior status entry, meaning warmUp likely failed for this DS).
-      val needsRefresh = ok && (match sourceStatus.getOpt(ds.id)
-        case None    => true             // no prior entry — warmUp may have failed
-        case Some(s) => !s.available)    // was down, now up
-      if needsRefresh then
-        match db.refreshSchema(ds.id)
-        case Ok(_)    => pass
-        case Err(msg) => println("[heartbeat] schema refresh failed for '\{ds.name}': " + msg)
-      sourceStatus = sourceStatus ++ Map(ds.id ~
-        new DsStatus(ds.id, ds.name, ok, if ok then "" else err, Clock.now()))
+    val current = db.listDatasources()
+    var kept: Map[String, DsStatus] = Map()
+    var keptCfg: Map[String, String] = Map()
+    for ds in current do
+      // Drop status for deleted sources, and for sources whose settings changed.
+      val fp      = connFingerprint(ds)
+      val changed = checkedConfig.getOpt(ds.id).map(prev => prev != fp).getOrElse(true)
+      if !changed then
+        keptCfg = keptCfg ++ Map(ds.id ~ fp)
+        match sourceStatus.getOpt(ds.id)
+        case Some(s) => kept = kept ++ Map(ds.id ~ s)
+        case None    => pass
+    sourceStatus  = kept
+    checkedConfig = keptCfg
 
-  //[ GET /api/datasources/status — cached liveness for each datasource. //]
-  def handleSourceStatus(): Response =
+    for ds in current do
+      if isWarehouseKind(ds.kind) then
+        if sourceStatus.getOpt(ds.id) is None then
+          checkedConfig = checkedConfig ++ Map(ds.id ~ connFingerprint(ds))
+          val ok ~ err = testConnection(ds.id, false)
+          if !ok then
+            println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
+      else if dueForCheck(ds.id) then
+        checkedConfig = checkedConfig ++ Map(ds.id ~ connFingerprint(ds))
+        val ok ~ err = db.ping(ds.id)
+        if !ok then
+          println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
+        // Refresh schema when a DS becomes reachable after being down (or when warmUp
+        // had no prior status entry, meaning warmUp likely failed for this DS).
+        val needsRefresh = ok && (match sourceStatus.getOpt(ds.id)
+          case None    => true             // no prior entry — warmUp may have failed
+          case Some(s) => !s.available)    // was down, now up
+        if needsRefresh then
+          match db.refreshSchema(ds.id)
+          case Ok(_)    => pass
+          case Err(msg) => println("[heartbeat] schema refresh failed for '\{ds.name}': " + msg)
+        record(ds.id, ds.name, ok, err)
+
+  //[ Check one datasource. Pings it and, if reachable, loads its schema when
+    ! reloadSchema is set or nothing is cached yet. The admin Test button
+    ! reloads (the only way to pick up new tables on a warehouse); the
+    ! heartbeat doesn't, so a restart serves stored metadata without a re-scan.
+    ! Works for every kind, including warehouses (this may start the warehouse).
+  //]
+  def testConnection(dsId: String, reloadSchema: Bool): Bool ~ String =
+    val ds = db.listDatasources().find(d => d.id == dsId) rescue None =>
+      return false ~ ("Datasource '" + dsId + "' not found")
+    val ok ~ err = db.ping(dsId)
+    var finalOk  = ok
+    var finalErr = err
+    if ok && (reloadSchema || db.schema(dsId) is None) then
+      // py.try also catches adapter exceptions, so Test reports them instead of a 500.
+      match py.try(db.refreshSchema(dsId))
+      case Ok(Ok(_))    => pass
+      case Ok(Err(msg)) =>
+        finalOk  = false
+        finalErr = "Connected, but loading the schema failed: " + msg
+      case Err(e) =>
+        finalOk  = false
+        finalErr = "Connected, but loading the schema failed: " + e.message
+    record(dsId, ds.name, finalOk, finalErr)
+    finalOk ~ finalErr
+
+  //[ Check a just-saved datasource on a background thread: connect and load
+    ! its schema (testConnection with reload), so saving never waits on the
+    ! source. Until it finishes, the status endpoint reports it as checking.
+    ! Its fingerprint is recorded first so the heartbeat doesn't check it again.
+  //]
+  def checkInBackground(dsId: String): Unit =
+    match db.listDatasources().find(d => d.id == dsId)
+    case None     => pass
+    case Some(ds) =>
+      checkedConfig = checkedConfig ++ Map(dsId ~ connFingerprint(ds))
+      sourceStatus  = sourceStatus.remove(dsId)
+      checking      = checking + dsId
+      Process.daemon(() => backgroundCheck(ds)).start()
+
+  private def backgroundCheck(ds: DataSource): Unit =
+    match py.try(testConnection(ds.id, true))
+    case Ok(_)  => pass
+    case Err(e) => record(ds.id, ds.name, false, e.message)
+    checking = checking.select(c => c != ds.id)
+
+  //[ POST /admin/datasources/test — Body: { "id": "dsId" }. Returns { ok, error }. //]
+  def handleTestConnection(): Response receives request =
+    val body = request.json().getOrElse(py.dict())
+    val id   = body.get("id", "").asString.trim
+    if id == "" then
+      return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
+    val ok ~ err = testConnection(id, true)
+    Response.json(py.dict("ok" ~ ok, "error" ~ err))
+
+  //[ Record a check result; counts consecutive failures for the backoff. //]
+  private def record(dsId: String, name: String, ok: Bool, err: String): Unit =
+    val prevFailures = sourceStatus.getOpt(dsId).map(s => s.failures).getOrElse(0)
+    val failures     = if ok then 0 else prevFailures + 1
+    sourceStatus = sourceStatus ++ Map(dsId ~
+      new DsStatus(dsId, name, ok, if ok then "" else err, Clock.now(), failures))
+
+  //[ True when a non-warehouse source should be pinged on this tick. //]
+  private def dueForCheck(dsId: String): Bool =
+    match sourceStatus.getOpt(dsId)
+    case None    => true
+    case Some(s) =>
+      if s.failures == 0 then true
+      else
+        var wait = HEARTBEAT_SECS
+        var i    = 1
+        while i < s.failures && wait < MAX_BACKOFF_SECS do
+          wait = wait * 2.0
+          i    = i + 1
+        if wait > MAX_BACKOFF_SECS then wait = MAX_BACKOFF_SECS
+        Clock.now() - s.lastChecked >= wait
+
+  //[ GET /api/datasources/status — cached liveness for each datasource.
+    ! checking = a background check (after a save) is still running; such a
+    ! source has no result yet and is reported available so clients don't
+    ! flag it as down. Only sources the user can access are listed.
+  //]
+  def handleSourceStatus(user: UserAuth): Response =
     val arr = py.list()
-    for _ ~ s in sourceStatus do
+    val visible = Access.sources(db, user).map(p => p.fst.id)
+    val busy = checking.select(id => visible.contains(id))
+    for _ ~ s in sourceStatus if !busy.contains(s.id) && visible.contains(s.id) do
       arr.append(py.dict:
         "id"           ~ s.id
         "name"         ~ s.name
         "available"    ~ s.available
+        "checking"     ~ false
         "error"        ~ s.error
         "last_checked" ~ s.lastChecked)
+    for id in busy do
+      val name = db.listDatasources().find(d => d.id == id).map(d => d.name).getOrElse(id)
+      arr.append(py.dict:
+        "id"           ~ id
+        "name"         ~ name
+        "available"    ~ true
+        "checking"     ~ true
+        "error"        ~ ""
+        "last_checked" ~ 0.0)
     Response.json(py.dict("datasources" ~ arr))
 
   //[ GET /api/tables — all data tables across all datasources with column info. //]
   def handleTablesInfo(user: UserAuth): Response =
     val arr = py.list()
-    for s in db.schemas(user.dsBlacklist) do
+    for s in Access.schemas(db, user) do
+      val canWrite = user.grant(s.id).canWrite
       for tbl in s.tables do
         val colArr = py.list()
         for col in s.columns.getOpt(tbl).getOrElse([]) do
@@ -83,7 +231,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
           "datasource_name" ~ s.name
           "name"            ~ tbl
           "can_read"        ~ true
-          "can_write"       ~ user.canWrite
+          "can_write"       ~ canWrite
           "columns"         ~ colArr)
     Response.json(py.dict("tables" ~ arr))
 
@@ -92,7 +240,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     ! Bypasses the LLM agent loop. Runs the same SqlGuard-equivalent checks inline:
     !   1. Must be a SELECT (no DDL, no INSERT/UPDATE)
     !   2. No _sa_* internal table references
-    !   3. All referenced tables must be in the datasource's accessible set
+    !   3. All referenced tables must be within the user's access (Access.of)
     !
     ! Returns up to 100 rows. Never writes to the session transcript.
     ! Body: { datasource: String, sql: String }
@@ -105,19 +253,26 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     if dsId == "" || sql == "" then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"datasource and sql required\"}")
 
-    if user.dsBlacklist.contains(dsId) then
+    val source = db.listDatasources().find(d => d.id == dsId) rescue None =>
+      return Response.json(py.dict("type" ~ "error", "message" ~ "Datasource '\{dsId}' not found"))
+    val rule = Access.of(user, source) rescue None =>
       return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"datasource not accessible\"}")
-
-    val tables = db.schema(dsId).map(s => s.tables).getOrElse([])
-    if DB.validateQuery(sql, tables) is Some(err) then
+    val ns = namespaceOf(source)
+    if DB.validateQuery(sql, rule, ns) is Some(err) then
       return Response.json(py.dict("type" ~ "error", "message" ~ err))
+    val used   = tablesIn(sql, ns).join(",")
 
+    val dsName = source.name
     val conn = db.open(dsId) rescue Err(msg) =>
+      record(dsId, dsName, false, msg)
       return Response.json(py.dict("type" ~ "error", "message" ~ "Connection failed: \{msg}"))
+    // A real query reaching the database is the cheapest liveness signal,
+    // and the only automatic one for warehouse kinds.
+    record(dsId, dsName, true, "")
 
     val result = conn.query(sql, py.list()) rescue Err(msg) =>
       conn.close()
-      AuditLog.logQuery(adminDb, user.userId, "", sql, 0, false, "Query error: \{msg}")
+      AuditLog.logQuery(adminDb, user.userId, "", dsId, sql, used, 0, false, "Query error: \{msg}")
       return Response.json(py.dict("type" ~ "error", "message" ~ "Query error: \{msg}"))
 
     conn.close()
@@ -125,7 +280,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     for c in result.columns do colArr.append(c)
     val allRows  = result.rows
     val total    = py.module("builtins").len(allRows).asInt
-    AuditLog.logQuery(adminDb, user.userId, "", sql, total, true, "")
+    AuditLog.logQuery(adminDb, user.userId, "", dsId, sql, used, total, true, "")
     val rowArr   = py.list()
     var rowsSeen = 0
 
@@ -154,7 +309,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     ! Results are cached per schema fingerprint so subsequent loads are free.
   //]
   def handleStarterQuestions(user: UserAuth): Response =
-    val schemas  = db.schemas(user.dsBlacklist)
+    val schemas  = Access.schemas(db, user)
     var keyParts: List[String] = []
     for s in schemas do
       keyParts = keyParts + (s.id + ":" + s.tables.join(","))

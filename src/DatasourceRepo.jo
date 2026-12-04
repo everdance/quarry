@@ -92,6 +92,8 @@ section DatasourceRepo
 
     val warehouse = extra.get("warehouse", "").asString
     val httpPath  = extra.get("http_path", "").asString
+    // Sources saved before scopes have only a schema: it is their scope.
+    val scope     = scopeOf(row[8].asString, extra.get("scope", "").asString)
 
     // Reconstruct dsn for SQLite; hostCol holds the bare file path
     val dsn =
@@ -112,13 +114,15 @@ section DatasourceRepo
       schema       = row[8].asString,
       warehouse    = warehouse,
       httpPath     = httpPath,
+      scope        = scope,
       poolSize     = row[10].asInt,
       queryTimeout = row[11].asInt)
 
   private def buildExtra(ds: DataSource): String =
-    var extra: Map[String, String] = Map()
-    if ds.warehouse != "" then extra = extra.add("warehouse", ds.warehouse)
-    if ds.httpPath  != "" then extra = extra.add("http_path",  ds.httpPath)
-    if extra.size == 0 then ""
-    else json.dumps(extra)
+    // Build a Python dict, not a Jo Map: json.dumps can't serialize Jo maps.
+    val extra = py.dict()
+    if ds.warehouse != "" then extra.set("warehouse", ds.warehouse)
+    if ds.httpPath  != "" then extra.set("http_path", ds.httpPath)
+    if ds.scope     != "" then extra.set("scope", ds.scope)
+    if py.len(extra) == 0 then "" else json.dumps(extra)
 end

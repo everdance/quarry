@@ -1,4 +1,4 @@
-# Data Agent configuration.
+# Quarry configuration.
 # Only credential fields (user, password, token, api_key) use ${ENV_VAR} placeholders
 # resolved from .env at startup. All other values are set directly here.
 

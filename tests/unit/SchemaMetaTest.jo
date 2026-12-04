@@ -1,0 +1,52 @@
+//[ SchemaMetaTest.jo
+  !
+  ! Unit tests for schema metadata helpers:
+  !   - groupColumns: (table ~ column) rows → per-table column lists
+  !   - tableHeading: the per-table line in the agent's schema prompt
+  ! No I/O.
+//]
+
+namespace tests.unit.SchemaMetaTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.tableHeading
+import admin.db.*
+
+def schemaMetaSuite(): Unit receives thisSuite =
+  suite: "Schema metadata", () =>
+
+    test: "groupColumns keeps tables and column order", () =>
+      val m = groupColumns([
+        "a" ~ col("id"), "a" ~ col("name"),
+        "b" ~ col("x") ])
+      checkEquals("a", m.getOpt("a").getOrElse([]).map(c => c.name), ["id", "name"])
+      checkEquals("b", m.getOpt("b").getOrElse([]).map(c => c.name), ["x"])
+
+    test: "groupColumns on no rows is empty", () =>
+      check("empty", groupColumns([]).getOpt("a") is None)
+
+    test: "heading without metadata is just the name", () =>
+      checkEquals("plain", tableHeading("t", None), "Table: t")
+
+    test: "exact counts have no tilde", () =>
+      checkEquals("exact", tableHeading("t", Some(info(1200, true, false, ""))), "Table: t  (1200 rows)")
+
+    test: "estimates are marked with a tilde", () =>
+      checkEquals("estimate", tableHeading("t", Some(info(1200, false, false, ""))), "Table: t  (~1200 rows)")
+
+    test: "unknown counts are omitted, views flagged", () =>
+      checkEquals("view", tableHeading("v", Some(info(-1, false, true, ""))), "Table: v  [view]")
+
+    test: "comments are appended on one line", () =>
+      checkEquals("comment",
+        tableHeading("t", Some(info(-1, false, false, "Customer\norders"))),
+        "Table: t  -- Customer orders")
+
+private def col(name: String): Column = new Column(name, "int", true, false)
+
+private def info(count: Int, exact: Bool, isView: Bool, comment: String): TableInfo =
+  new TableInfo("t", isView, count, exact, comment)

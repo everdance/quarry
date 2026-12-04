@@ -2,32 +2,115 @@
   !
   ! SQL validation logic extracted from Runtime for testability.
   !
-  ! Enforces two layers of checks on every SQL string before execution:
-  !   1. Parse with sqlglot — reject malformed SQL immediately
+  ! Enforces these checks on every SQL string before execution:
+  !   1. Parse with sqlglot in the datasource's dialect — reject malformed SQL
   !   2. Detect DDL (CREATE/DROP/ALTER/TRUNCATE) — always blocked
   !   3. Check statement type matches the method (query=SELECT, mutate=INSERT/UPDATE/DELETE)
   !   4. Extract ALL table references including subqueries, CTEs, UNIONs
   !   5. Reject any _sa_* internal table reference
-  !   6. Reject any reference not in the supplied allowed-tables set
+  !   6. Resolve each reference to catalog.schema.table (missing parts come from
+  !      the connection's default Namespace); reject one still without a schema
+  !      (a bare name on a source with no default), and any that one of the
+  !      ScopeRules does not allow (the source's scope, and a user's grant)
+  !
+  ! Names compare case-insensitively at every level. A reference that names a
+  ! level explicitly must match it: `other_catalog.tpch.customer` is not
+  ! `customer` even when `customer` is allowed. CTE names are not tables.
 //]
 
 namespace sandbox.guard
 
+//[ A table name with the levels its kind of database has (see the name model
+  ! in MILESTONES.md, Milestone 5). Empty parts mean "the connection's default".
+//]
+class TableRef(catalog: String, schema: String, name: String)
+  //[ Dotted name of the non-empty parts, e.g. "samples.tpch.customer". //]
+  def qualified: String = [catalog, schema, name].select(p => p != "").join(".")
+end
+
+//[ Where unqualified names resolve for one connection (its default catalog
+  ! and schema), and the sqlglot dialect its SQL is parsed with ("" = generic).
+//]
+class Namespace(dialect: String, catalog: String, schema: String)
+  //[ Fill the parts a reference leaves out from this namespace. //]
+  def resolve(r: TableRef): TableRef =
+    new TableRef(
+      if r.catalog != "" then r.catalog else catalog,
+      if r.schema  != "" then r.schema  else schema,
+      r.name)
+
+  //[ The shortest name that resolves to r from this namespace. //]
+  def shortName(r: TableRef): String =
+    val full = resolve(r)
+    if full.catalog.toLower == catalog.toLower && full.schema.toLower == schema.toLower then full.name
+    else if full.catalog.toLower == catalog.toLower then full.schema + "." + full.name
+    else full.qualified
+end
+
+//[ Which tables a capability may touch: glob triples (`*`, `?`) to include
+  ! and exclude, matched case-insensitively against fully resolved names.
+  ! A pattern part of "" (an unknown default catalog) matches anything; a
+  ! namespace pattern has table "*". Built by the server from the source's
+  ! Scope (admin.db.scopeRule, which has the same matching rules).
+  !
+  ! System namespaces (information_schema, pg_catalog, …) are only matched
+  ! by an inclusion whose catalog and schema have no wildcard.
+  ! An empty include list allows nothing.
+//]
+class ScopeRule(include: List[TableRef], exclude: List[TableRef])
+  //[ May a fully resolved table be used? //]
+  def allows(r: TableRef): Bool =
+    if r.schema == "" || r.name == "" then return false
+    val inc = include.exists(p => nsMatches(p, r) && globMatch(p.name, r.name))
+    inc && !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema) &&
+                                globMatch(p.name, r.name))
+
+  private def nsMatches(p: TableRef, r: TableRef): Bool =
+    val wild = hasWildcard(p.catalog) || hasWildcard(p.schema)
+    globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema) &&
+      !(wild && isSystemNamespace(r.catalog, r.schema))
+end
+
+section ScopeRule
+  //[ Exactly these tables of one schema, any catalog (tests). //]
+  def tables(schema: String, names: List[String]): ScopeRule =
+    new ScopeRule(names.map(t => new TableRef("", schema, t)), [])
+end
+
+private def hasWildcard(p: String): Bool = p.contains("*") || p.contains("?")
+
+private def globMatch(glob: String, value: String): Bool =
+  glob == "" || py.module("fnmatch").fnmatchcase(value.toLower, glob.toLower).asBool
+
+private def isSystemNamespace(catalog: String, schema: String): Bool =
+  val s = schema.toLower
+  val c = catalog.toLower
+  s == "information_schema" || s == "pg_catalog" || s.startsWith("pg_toast") ||
+  s == "mysql" || s == "performance_schema" || s == "sys" || s == "system" ||
+  c == "system" || c.startsWith("__databricks")
+
 section SqlGuard
 
-  //[ Validate sql against allowed tables and method type.
+  //[ Validate sql against bare table names in the generic dialect, default
+    ! schema "main" (tests). See checkIn.
+  //]
+  def check(sql: String, isDml: Bool, tables: List[String]): Option[String] =
+    checkIn(sql, isDml, [ScopeRule.tables("main", tables)], new Namespace("", "", "main"))
+
+  //[ Validate sql against the access rules and method type.
     !
     ! isDml: true for INSERT/UPDATE/DELETE (mutate), false for SELECT (query)
-    ! tables: the tables this capability grants access to
+    ! rules: the tables this capability grants access to; a table must be
+    !        allowed by every rule (none = nothing allowed)
+    ! ns:    the connection's default catalog/schema and SQL dialect
     !
     ! Returns None if the SQL passes all checks, or Some(error message) if blocked.
   //]
-  def check(sql: String, isDml: Bool, tables: List[String]): Option[String] =
-    val sqlglot  = py.module("sqlglot")
+  def checkIn(sql: String, isDml: Bool, rules: List[ScopeRule], ns: Namespace): Option[String] =
     val expMod   = py.module("sqlglot.expressions")
     val builtins = py.module("builtins")
 
-    match py.try(sqlglot.parse_one(sql))
+    match py.try(parse(sql, ns.dialect))
     case Err(_) => Some("SQL parse error: could not parse the statement")
     case Ok(ast) =>
 
@@ -51,35 +134,66 @@ section SqlGuard
               Some("Only SELECT statements are permitted via query()")
             else
 
-              match py.try(collectTableNames(ast, expMod))
+              match py.try(referencedTables(ast, expMod))
               case Err(e) => Some("Table reference extraction failed: " + e.message)
-              case Ok(sqlTables) =>
-                val saBlocked = sqlTables.select(t => t.toLower().startsWith("_sa_"))
+              case Ok(refs) =>
+                val saBlocked = refs.select(r => r.name.toLower.startsWith("_sa_"))
                 if !saBlocked.isEmpty then
-                  Some("Access denied: internal tables are not accessible: [" + saBlocked.join(", ") + "]")
+                  Some("Access denied: internal tables are not accessible: [" +
+                       saBlocked.map(r => r.qualified).join(", ") + "]")
                 else
-                  // Empty table list means no static whitelist (e.g. uploads datasource)
-                  if tables.isEmpty then None
-                  else
-                    val allowedLower = tables.map(t => t.toLower())
-                    var blocked: List[String] = []
-                    for t in sqlTables do
-                      if !allowedLower.contains(t.toLower()) then blocked = blocked + t
-                    if !blocked.isEmpty then
-                      Some("Access denied: tables not in your accessible set: [" + blocked.join(", ") + "]")
-                    else None
+                  val full = refs.map(r => ns.resolve(r))
+                  val bare = full.select(r => r.schema == "")
+                  val blocked = full.select(r => r.schema != "" && !allowedByAll(rules, r))
+                  if !bare.isEmpty then
+                    Some("Qualify these tables with their schema; this data source has no default schema: [" +
+                         bare.map(r => r.qualified).join(", ") + "]")
+                  else if !blocked.isEmpty then
+                    Some("Access denied: tables outside your access on this data source: [" +
+                         blocked.map(r => r.qualified).join(", ") + "]")
+                  else None
+
+  //[ The fully qualified tables sql references, deduplicated and sorted, for
+    ! the audit log. Empty when the SQL does not parse.
+  //]
+  def tablesIn(sql: String, ns: Namespace): List[String] =
+    match py.try(parse(sql, ns.dialect))
+    case Err(_) => []
+    case Ok(ast) =>
+      match py.try(referencedTables(ast, py.module("sqlglot.expressions")))
+      case Err(_) => []
+      case Ok(refs) =>
+        var names: List[String] = []
+        for r in refs do
+          val q = ns.resolve(r).qualified
+          if !names.contains(q) then names = names + q
+        names.sortBy(n => n)
 
   // ── private ──────────────────────────────────────────────────────────────
 
-  //[ Walk the AST and collect every Table node's name (handles subqueries/CTEs/UNIONs) //]
-  private def collectTableNames(ast: py.Dynamic, expMod: py.Dynamic): List[String] =
-    var result: List[String] = []
-    for tableExp in py.iter(ast.find_all(expMod.Table)) do
-      match py.try(tableExp.name)
-      case Ok(nameVal) =>
-        val s = nameVal.asString
-        if s != "" then result = result + s
-      case Err(_) => pass
+  private def allowedByAll(rules: List[ScopeRule], r: TableRef): Bool =
+    !rules.isEmpty && rules.forall(x => x.allows(r))
+
+  private def parse(sql: String, dialect: String): py.Dynamic =
+    val sqlglot = py.module("sqlglot")
+    if dialect == "" then sqlglot.parse_one(sql)
+    else sqlglot.parse_one(sql, read = dialect)
+
+  //[ Every Table node in the AST (subqueries, CTE bodies, UNIONs, DML targets)
+    ! as written. Unqualified names that refer to a CTE of the statement are
+    ! skipped: they are not tables.
+  //]
+  private def referencedTables(ast: py.Dynamic, expMod: py.Dynamic): List[TableRef] =
+    var ctes: List[String] = []
+    for cte in py.iter(ast.find_all(expMod.CTE)) do
+      ctes = ctes + cte.alias.asString.toLower
+    var result: List[TableRef] = []
+    for t in py.iter(ast.find_all(expMod.Table)) do
+      val name    = t.name.asString
+      val schema  = t.db.asString
+      val catalog = t.catalog.asString
+      val isCte   = schema == "" && catalog == "" && ctes.contains(name.toLower)
+      if name != "" && !isCte then result = result + new TableRef(catalog, schema, name)
     result
 
 end

@@ -3,9 +3,8 @@
   ! SQLite implementation of DbAdapter. Holds a single open sqlite3 connection.
   !
   ! Placeholder style: ? (native sqlite3)
-  ! tables()      — excludes _sa_* via sqlite_master filter
-  ! tableSchema() — returns raw CREATE TABLE DDL from sqlite_master
-  ! script()      — uses executescript() which auto-commits
+  ! loadMetadata() — tables and views from sqlite_master, columns via
+  !                  pragma_table_info, exact COUNT(*) row counts
 //]
 
 namespace admin.db
@@ -38,31 +37,45 @@ class SqliteAdapter(ds: DataSource)
       conn.commit()
       Ok(count)
 
-  def tables(): Result[List[String], String] =
-    match py.try(conn.execute(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '_sa_%' ORDER BY name", py.list()))
-    case Err(e)  => Err(e.message)
-    case Ok(cur) =>
-      var result: List[String] = []
-      for row in py.iter(cur.fetchall()) do
-        result = result + row[0].asString
-      Ok(result)
+  //[ Tables and views with exact row counts (COUNT(*) is cheap on a local
+    ! file), columns via the pragma_table_info table-valued function.
+    ! Excludes _sa_* app tables and sqlite_* internals (e.g. sqlite_sequence).
+  //]
+  def listNamespaces(): Result[List[String ~ String], String] = Ok(["" ~ "main"])
 
-  def tableColumns(name: String): Result[List[Column], String] =
-    // PRAGMA does not support parameterised queries; quote the identifier manually.
-    val quoted = "\"" + name.replace("\"", "\"\"") + "\""
-    match py.try(conn.execute("PRAGMA table_info(" + quoted + ")", py.list()))
-    case Err(e)  => Err(e.message)
-    case Ok(cur) =>
-      // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
-      var result: List[Column] = []
-      for row in py.iter(cur.fetchall()) do
-        result = result + new Column(
-          name     = row[1].asString,
-          colType  = row[2].asString,
-          nullable = row[3].asInt == 0,
-          pk       = row[5].asInt > 0)
-      Ok(result)
+  // A SQLite file has one namespace ("main"); the arguments are ignored.
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val filter = "m.type IN ('table', 'view')" +
+                 " AND m.name NOT LIKE '\\_sa\\_%' ESCAPE '\\'" +
+                 " AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
+    val tcur = py.try(conn.execute(
+      "SELECT m.name, m.type FROM sqlite_master m WHERE " + filter + " ORDER BY m.name",
+      py.list())) rescue Err(e) => return Err(e.message)
+    var infos: List[TableInfo] = []
+    for row in py.iter(tcur.fetchall()) do
+      val name   = row[0].asString
+      val isView = row[1].asString == "view"
+      val count  =
+        if isView then -1
+        else match py.try(conn.execute("SELECT COUNT(*) FROM " + quoteIdentifier(name), py.list()))
+          case Ok(c)  => c.fetchone()[0].asInt
+          case Err(_) => -1
+      infos = infos + new TableInfo(name, isView, count, count >= 0, "")
+
+    // pragma_table_info columns: cid, name, type, notnull, dflt_value, pk
+    val ccur = py.try(conn.execute(
+      "SELECT m.name, p.name, p.type, p.\"notnull\", p.pk" +
+      " FROM sqlite_master m JOIN pragma_table_info(m.name) p" +
+      " WHERE " + filter + " ORDER BY m.name, p.cid",
+      py.list())) rescue Err(e) => return Err(e.message)
+    var rows: List[String ~ Column] = []
+    for row in py.iter(ccur.fetchall()) do
+      rows = rows + (row[0].asString ~ new Column(
+        name     = row[1].asString,
+        colType  = row[2].asString,
+        nullable = row[3].asInt == 0,
+        pk       = row[4].asInt > 0))
+    Ok(new MetaSnapshot(infos, groupColumns(rows)))
 
 
   def ping(): Bool ~ String = true ~ ""

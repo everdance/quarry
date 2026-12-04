@@ -5,10 +5,6 @@
   ! Opens a fresh connection per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
   !
-  ! fetchSchema() uses information_schema to reconstruct a CREATE TABLE–style
-  ! description and includes PRIMARY KEY constraints detected via
-  ! information_schema.table_constraints.
-  !
   ! executeSql() executes verbatim LLM-generated SQL (already validated by
   ! SqlGuard). DML is explicitly committed before closing the connection.
 //]
@@ -19,49 +15,6 @@ import sandbox.api.*
 
 class RedshiftDriver(host: String, port: Int, user: String, password: String, database: String, schema: String, timeoutSecs: Int)
   view Driver
-
-  def fetchSchema(table: String): String =
-    val conn = connect()
-    val cur  = conn.cursor()
-
-    cur.execute("""
-      SELECT c.column_name, c.data_type, c.is_nullable,
-             CASE WHEN pk.column_name IS NOT NULL THEN true ELSE false END
-      FROM information_schema.columns c
-      LEFT JOIN (
-        SELECT kcu.column_name
-        FROM information_schema.table_constraints tc
-        JOIN information_schema.key_column_usage kcu
-          ON tc.constraint_name = kcu.constraint_name
-         AND tc.table_schema    = kcu.table_schema
-         AND tc.table_name      = kcu.table_name
-        WHERE tc.constraint_type = 'PRIMARY KEY'
-          AND tc.table_schema = %s AND tc.table_name = %s
-      ) pk ON c.column_name = pk.column_name
-      WHERE c.table_schema = %s AND c.table_name = %s
-      ORDER BY c.ordinal_position
-    """, py.list(schema, table, schema, table))
-    val colRows = cur.fetchall()
-
-    if py.len(colRows) == 0 then
-      conn.close()
-      ""
-    else
-      var lines: List[String] = []
-      var pkCols: List[String] = []
-      for row in py.iter(colRows) do
-        val colName  = row[0].asString
-        val dataType = row[1].asString
-        val nullable = row[2].asString == "YES"
-        val isPk     = row[3].asBool
-        var colDef   = "  " + colName + " " + dataType
-        if !nullable then colDef = colDef + " NOT NULL"
-        lines = lines + colDef
-        if isPk then pkCols = pkCols + colName
-      if !pkCols.isEmpty then
-        lines = lines + "  PRIMARY KEY (" + pkCols.join(", ") + ")"
-      conn.close()
-      "CREATE TABLE " + table + " (\n" + lines.join(",\n") + "\n)"
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
     val conn = connect()
@@ -95,10 +48,12 @@ class RedshiftDriver(host: String, port: Int, user: String, password: String, da
     match py.try(rs.connect(host=host, database=database, user=user, password=password, port=p))
     case Err(e)   => abort("RedshiftDriver: cannot connect: " + e.message)
     case Ok(conn) =>
+      val cur = conn.cursor()
+      // schema is the default namespace the guard resolves bare names in.
+      cur.execute("SET search_path TO \"" + schema.replace("\"", "\"\"") + "\"")
       if timeoutSecs > 0 then
-        val cur = conn.cursor()
         cur.execute("SET statement_timeout = " + (timeoutSecs * 1000).toString)
-        conn.commit()
+      conn.commit()
       conn
 
 end

@@ -10,6 +10,8 @@ window.AppComponents.AuditModal = {
     var loading = ref(false);
     var filterUser = ref('');
     var filterSession = ref('');
+    var filterDs = ref('');
+    var dsOptions = ref([]);
     var filterSuccess = ref('');
     var filterLimit = ref(200);
     var expandedId = ref(null);
@@ -19,6 +21,7 @@ window.AppComponents.AuditModal = {
       AppStore.loadAuditLog({
         userId: filterUser.value,
         sessionId: filterSession.value,
+        datasource: filterDs.value,
         success: filterSuccess.value,
         limit: filterLimit.value,
       }).then(function (list) {
@@ -28,7 +31,9 @@ window.AppComponents.AuditModal = {
     }
 
     watch(function () { return store.auditOpen; }, function (open) {
-      if (open) refresh();
+      if (!open) return;
+      refresh();
+      AppStore.loadAdminDatasources().then(function (list) { dsOptions.value = list || []; });
     });
 
     function toggleExpand(id) {
@@ -53,6 +58,8 @@ window.AppComponents.AuditModal = {
       loading: loading,
       filterUser: filterUser,
       filterSession: filterSession,
+      filterDs: filterDs,
+      dsOptions: dsOptions,
       filterSuccess: filterSuccess,
       filterLimit: filterLimit,
       expandedId: expandedId,
@@ -77,6 +84,10 @@ window.AppComponents.AuditModal = {
         <div class="audit-filters">
           <input class="audit-filter-input" type="text" placeholder="User" v-model="filterUser" @keydown.enter="refresh()">
           <input class="audit-filter-input" type="text" placeholder="Session ID" v-model="filterSession" @keydown.enter="refresh()">
+          <select class="audit-filter-select" v-model="filterDs" @change="refresh()">
+            <option value="">All sources</option>
+            <option v-for="d in dsOptions" :key="d.id" :value="d.id">{{ d.name }}</option>
+          </select>
           <select class="audit-filter-select" v-model="filterSuccess">
             <option value="">All</option>
             <option value="1">Success</option>
@@ -105,6 +116,7 @@ window.AppComponents.AuditModal = {
                 <th>Time</th>
                 <th>User</th>
                 <th>Session</th>
+                <th>Source</th>
                 <th>Op</th>
                 <th>Tables</th>
                 <th>Rows</th>
@@ -118,6 +130,7 @@ window.AppComponents.AuditModal = {
                   <td class="audit-td-time">{{ formatTime(e.executed_at) }}</td>
                   <td>{{ e.username }}</td>
                   <td class="audit-td-session" :title="e.session_id">{{ shortSession(e.session_id) }}</td>
+                  <td class="audit-td-ds" :title="e.datasource">{{ e.datasource_name || '—' }}</td>
                   <td><span class="audit-op" :class="'audit-op-' + e.op_type">{{ e.op_type || '?' }}</span></td>
                   <td class="audit-td-tables">{{ e.tables_used || '—' }}</td>
                   <td class="audit-td-rows">{{ e.success ? e.row_count : '—' }}</td>
@@ -131,7 +144,7 @@ window.AppComponents.AuditModal = {
                   </td>
                 </tr>
                 <tr v-if="expandedId === e.id" class="audit-expand-row">
-                  <td colspan="8">
+                  <td colspan="9">
                     <div class="audit-expand-panel">
                       <div class="audit-expand-sql">{{ e.sql_text }}</div>
                       <div v-if="!e.success && e.error_text" class="audit-expand-error">{{ e.error_text }}</div>

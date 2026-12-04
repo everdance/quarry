@@ -5,11 +5,13 @@
   ! DSN format:   databricks://token@server_hostname/sql/1.0/warehouses/warehouse_id
   !               The token is the Databricks personal access token (encoded as the
   !               username component). The path is the SQL Warehouse HTTP path.
-  ! Schema field: catalog.schema or just schema (e.g. "main.default" or "default").
+  ! Schema field: catalog.schema or just schema (e.g. "main.default" or "default"):
+  !               the default namespace. Scope adds more (e.g. "samples.*"),
+  !               listed from system.information_schema.schemata.
   !               If schema contains a dot, the first segment is treated as the catalog.
   !
-  ! Placeholder style: databricks-sql-connector uses %s (DB-API 2.0 pyformat).
-  ! translatePlaceholders() converts ? → %s.
+  ! Placeholder style: databricks-sql-connector >= 3.0 uses native `?` parameters,
+  ! so SQL is passed through unchanged (`%s` is rejected).
   !
   ! Transaction model: Databricks SQL supports transactions for Delta tables.
   ! exec() does not auto-commit — call commit() when ready. script() commits.
@@ -23,17 +25,32 @@ namespace admin.db
 
 import admin.DataSource
 
+// Split the schema field into catalog ~ schema (catalog is "" when absent).
+def splitCatalogSchema(raw: String): String ~ String =
+  val parts = raw.split(".")
+  if parts.size > 1 then parts[0].trim ~ parts[1].trim
+  else "" ~ raw.trim
+
+// Set the session catalog/schema so information_schema and unqualified
+// table names resolve against the configured location.
+private def connectDatabricks(ds: DataSource): py.Dynamic =
+  val catalog ~ schema = splitCatalogSchema(ds.schema)
+  val sql = py.module("databricks.sql")
+  if catalog != "" then
+    sql.connect(server_hostname=ds.host, http_path=ds.httpPath,
+                access_token=ds.password, catalog=catalog, schema=schema)
+  else
+    sql.connect(server_hostname=ds.host, http_path=ds.httpPath,
+                access_token=ds.password, schema=schema)
+
 class DatabricksAdapter(ds: DataSource)
-  private val schema = ds.schema
-  private val conn   =
-    py.module("databricks.sql").connect(server_hostname=ds.host, http_path=ds.httpPath,
-                                        access_token=ds.password)
+  private val conn = connectDatabricks(ds)
 
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
     val cur = conn.cursor()
-    match py.try(cur.execute(translatePlaceholders(sql), params))
+    match py.try(cur.execute(sql, params))
     case Err(e) => Err(e.message)
     case Ok(_) =>
       val desc = cur.description
@@ -45,49 +62,93 @@ class DatabricksAdapter(ds: DataSource)
 
   def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
-    match py.try(cur.execute(translatePlaceholders(sql), params))
+    match py.try(cur.execute(sql, params))
     case Err(e) => Err(e.message)
     case Ok(_)  => Ok(cur.rowcount.asInt)
 
-  def tables(): Result[List[String], String] =
-    val parts    = schema.split("\\.")
-    val dbSchema = if py.len(py.dynamic(parts)) > 1 then parts[1] else parts[0]
+  //[ Tables, views and shared tables of the schema from information_schema
+    ! (no table_type filter: Databricks reports MANAGED / EXTERNAL / VIEW /
+    ! MATERIALIZED_VIEW / … and never the standard 'BASE TABLE'). Databricks
+    ! keeps no cheap row counts, so they are -1. pk is always false.
+  //]
+  //[ Every catalog.schema the token can see, from system.information_schema
+    ! (one query across all catalogs; Unity Catalog filters it by grants).
+  //]
+  def listNamespaces(): Result[List[String ~ String], String] =
     val cur = conn.cursor()
     match py.try(cur.execute("""
-      SELECT table_name
-      FROM information_schema.tables
-      WHERE table_schema = %s
-        AND table_type = 'BASE TABLE'
-        AND table_name NOT LIKE '\\_sa\\_%'
-      ORDER BY table_name
-    """, py.list(dbSchema)))
+      SELECT catalog_name, schema_name FROM system.information_schema.schemata
+      WHERE schema_name <> 'information_schema'
+      ORDER BY catalog_name, schema_name
+    """))
     case Err(e) => Err(e.message)
-    case Ok(_)  =>
-      var result: List[String] = []
+    case Ok(_) =>
+      var out: List[String ~ String] = []
       for row in py.iter(cur.fetchall()) do
-        result = result + row[0].asString
-      Ok(result)
+        out = out + (row[0].asString ~ row[1].asString)
+      Ok(out)
 
-  def tableColumns(name: String): Result[List[Column], String] =
-    val parts    = schema.split("\\.")
-    val dbSchema = if parts.size > 1 then parts[1] else parts[0]
+  // inCatalog/inSchema "" = the configured catalog/schema (the session's).
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    val cfgCatalog ~ cfgSchema = splitCatalogSchema(ds.schema)
+    val catalog  = if inCatalog != "" then inCatalog else cfgCatalog
+    val dbSchema = if inSchema  != "" then inSchema  else cfgSchema
+    val infoSchema =
+      if catalog == "" then "information_schema"
+      else "`" + catalog.replace("`", "``") + "`.information_schema"
     val cur = conn.cursor()
-    match py.try(cur.execute("""
-      SELECT column_name, full_data_type, is_nullable
-      FROM information_schema.columns
-      WHERE table_schema = %s AND table_name = %s
-      ORDER BY ordinal_position
-    """, py.list(dbSchema, name)))
-    case Err(e) => Err(e.message)
+    val _ = py.try(cur.execute(
+      "SELECT table_name, table_type, COALESCE(comment, '')" +
+      " FROM " + infoSchema + ".tables" +
+      " WHERE table_schema = ? AND left(table_name, 4) <> '_sa_'" +
+      " ORDER BY table_name",
+      py.list(dbSchema))) rescue Err(e) => return Err(e.message)
+    var infos: List[TableInfo] = []
+    for row in py.iter(cur.fetchall()) do
+      val isView = strOf(row[1]).endsWith("VIEW")
+      infos = infos + new TableInfo(row[0].asString, isView, -1, false, strOf(row[2]))
+
+    val _ = py.try(cur.execute(
+      "SELECT table_name, column_name, full_data_type, is_nullable" +
+      " FROM " + infoSchema + ".columns" +
+      " WHERE table_schema = ? AND left(table_name, 4) <> '_sa_'" +
+      " ORDER BY table_name, ordinal_position",
+      py.list(dbSchema))) rescue Err(e) => return Err(e.message)
+    var rows: List[String ~ Column] = []
+    for row in py.iter(cur.fetchall()) do
+      rows = rows + (row[0].asString ~ new Column(
+        name     = row[1].asString,
+        colType  = row[2].asString,
+        nullable = row[3].asString == "YES",
+        pk       = false))
+    var columns = groupColumns(rows)
+
+    // information_schema.columns is filled lazily for some catalogs (e.g.
+    // `samples`): a table nobody has touched has no rows there. DESCRIBE TABLE
+    // always answers (and fills it for next time); one query per such table,
+    // and the result is stored, so this is a one-time cost.
+    for t in infos do
+      if columns.getOpt(t.name).getOrElse([]).isEmpty then
+        val cols = describeColumns(cur, [catalog, dbSchema, t.name])
+        if !cols.isEmpty then columns = columns ++ Map(t.name ~ cols)
+    Ok(new MetaSnapshot(infos, columns))
+
+  //[ Columns from DESCRIBE TABLE: rows of (col_name, data_type, comment);
+    ! a blank row or "# Partition Information" ends the column list.
+    ! Empty when the table can't be described.
+  //]
+  private def describeColumns(cur: py.Dynamic, parts: List[String]): List[Column] =
+    val target = parts.select(p => p != "").map(p => quoteIdentifier(p)).join(".")
+    match py.try(cur.execute("DESCRIBE TABLE " + target))
+    case Err(_) => []
     case Ok(_)  =>
-      var result: List[Column] = []
+      var cols: List[Column] = []
+      var done = false
       for row in py.iter(cur.fetchall()) do
-        result = result + new Column(
-          name     = row[0].asString,
-          colType  = row[1].asString,
-          nullable = row[2].asString == "YES",
-          pk       = false)
-      Ok(result)
+        val name = strOf(row[0])
+        if name == "" || name.startsWith("#") then done = true
+        if !done then cols = cols + new Column(name, strOf(row[1]), true, false)
+      cols
 
   def ping(): Bool ~ String =
     match query("SELECT 1", py.list())
@@ -101,9 +162,5 @@ class DatabricksAdapter(ds: DataSource)
 
   def quoteIdentifier(name: String): String =
     "`" + name.replace("`", "``") + "`"
-
-  //[ Translate ? placeholders to %s for databricks-sql-connector. //]
-  private def translatePlaceholders(sql: String): String =
-    sql.replace("?", "%s")
 end
 

@@ -21,22 +21,379 @@ import harpe.ffi.threading
 import harpe.util.File
 import admin.DataSource
 
+//[ Cloud warehouses that bill while running and auto-suspend when idle.
+  ! - The heartbeat never queries these: a SELECT 1 every 10 s opens a new
+  !   session each time and keeps the warehouse awake (billed) forever. Their
+  !   status comes from startup, the schema load on save, real queries, and
+  !   Test connection.
+  ! - Schema refresh skips SELECT COUNT(*) for these: it scans every table and
+  !   can cost minutes of warehouse time on large tables.
+//]
+def isWarehouseKind(kind: String): Bool =
+  kind == "databricks" || kind == "snowflake" || kind == "bigquery"
+
+//[ Where a source's tables live and unqualified names resolve: catalog ~ schema,
+  ! using only the levels the kind has (the name model in MILESTONES.md, M5):
+  !   sqlite               "" ~ "main"
+  !   mysql, clickhouse    "" ~ database
+  !   postgres, redshift   database ~ schema (default "public")
+  !   snowflake            database ~ schema
+  !   bigquery             project  ~ dataset
+  !   databricks           catalog  ~ schema  (from "catalog.schema")
+  ! A part is "" when the connection leaves it to the server's default; the
+  ! sandbox guard then rejects SQL that names that level explicitly.
+//]
+def defaultNamespace(ds: DataSource): String ~ String =
+  match ds.kind
+  case "sqlite"     => "" ~ "main"
+  case "mysql"      => "" ~ ds.database
+  case "clickhouse" => "" ~ (if ds.database != "" then ds.database else "default")
+  case "postgres"   => ds.database ~ (if ds.schema != "" then ds.schema else "public")
+  case "redshift"   => ds.database ~ (if ds.schema != "" then ds.schema else "public")
+  case "snowflake"  => ds.database ~ ds.schema
+  case "bigquery"   => ds.host ~ ds.schema
+  case "databricks" => splitCatalogSchema(ds.schema)
+  case _            => "" ~ ""
+
+//[ A table name with the levels its kind has; "" parts mean "the default".
+  ! Server-side twin of the sandbox's sandbox.guard.TableRef.
+//]
+class SqlTableRef(catalog: String, schema: String, name: String)
+  def qualified: String = [catalog, schema, name].select(p => p != "").join(".")
+end
+
+//[ Where unqualified names resolve, and the dialect SQL is parsed with.
+  ! Server-side twin of the sandbox's sandbox.guard.Namespace.
+//]
+class SqlNamespace(dialect: String, catalog: String, schema: String)
+  def resolve(r: SqlTableRef): SqlTableRef =
+    new SqlTableRef(
+      if r.catalog != "" then r.catalog else catalog,
+      if r.schema  != "" then r.schema  else schema,
+      r.name)
+end
+
+def namespaceOf(ds: DataSource): SqlNamespace =
+  val catalog ~ schema = defaultNamespace(ds)
+  new SqlNamespace(sqlDialect(ds.kind), catalog, schema)
+
+def parseSql(sql: String, dialect: String): py.Dynamic =
+  val sqlglot = py.module("sqlglot")
+  if dialect == "" then sqlglot.parse_one(sql)
+  else sqlglot.parse_one(sql, read = dialect)
+
+//[ Every table a parsed statement references (subqueries, CTE bodies,
+  ! UNIONs), resolved against ns and deduplicated. Unqualified names of the
+  ! statement's own CTEs are skipped: they are not tables.
+//]
+def referencedTables(ast: py.Dynamic, ns: SqlNamespace): List[SqlTableRef] =
+  val exp = py.module("sqlglot.expressions")
+  var ctes: List[String] = []
+  for cte in py.iter(ast.find_all(exp.CTE)) do
+    ctes = ctes + cte.alias.asString.toLower
+  var seen: List[String] = []
+  var refs: List[SqlTableRef] = []
+  for t in py.iter(ast.find_all(exp.Table)) do
+    val name    = t.name.asString
+    val schema  = t.db.asString
+    val catalog = t.catalog.asString
+    if name != "" && !(schema == "" && catalog == "" && ctes.contains(name.toLower)) then
+      val full = ns.resolve(new SqlTableRef(catalog, schema, name))
+      if !seen.contains(full.qualified.toLower) then
+        seen = seen + full.qualified.toLower
+        refs = refs + full
+  refs
+
+//[ Qualified tables sql references, sorted; [] when it does not parse. //]
+def tablesIn(sql: String, ns: SqlNamespace): List[String] =
+  match py.try(parseSql(sql, ns.dialect))
+  case Err(_)  => []
+  case Ok(ast) =>
+    match py.try(referencedTables(ast, ns))
+    case Err(_)  => []
+    case Ok(refs) => refs.map(r => r.qualified).sortBy(n => n)
+
+//[ sqlglot dialect for a kind's SQL (identifier quoting, name parsing). //]
+def sqlDialect(kind: String): String =
+  val known = ["sqlite", "postgres", "redshift", "mysql", "clickhouse",
+               "snowflake", "bigquery", "databricks"]
+  if known.contains(kind) then kind else ""
+
 //[ Result of a SELECT query.
   ! rows — Python list of Python row objects; access cells via row[i].asString / .asInt
 //]
 class QueryResult(columns: List[String], rows: py.List)
 
-//[ Metadata for a single column returned by tableColumns(). //]
+//[ Metadata for a single column. //]
 class Column(name: String, colType: String, nullable: Bool, pk: Bool)
 
-//[ Row-count statistics for one table, collected lazily during schema refresh. //]
-class TableStats(rowCount: Int)
-
-//[ Cached schema for one datasource: its display name, table list, per-table columns,
-  ! and per-table row-count stats.
-  ! Returned by DbPool.schema(dsId) and DbPool.schemas(blacklist).
+//[ Table-level metadata.
+  ! rowCount — -1 when unknown. exact = false when it is the database's own
+  !            estimate (pg_class.reltuples, information_schema.table_rows, …).
+  ! comment  — the table comment, "" when none.
 //]
-class DsSchema(id: String, name: String, tables: List[String], columns: Map[String, List[Column]], stats: Map[String, TableStats])
+class TableInfo(name: String, isView: Bool, rowCount: Int, exact: Bool, comment: String)
+
+//[ Everything loadMetadata() learns about one source, in two bulk queries. //]
+class MetaSnapshot(tables: List[TableInfo], columns: Map[String, List[Column]])
+
+//[ Cached schema for one datasource: its display name, table keys, and per
+  ! key the columns, info (view flag, row count, comment) and full reference.
+  ! Keys are the shortest names from the default namespace ("orders",
+  ! "tpch_sf1.orders", "main.x.t"); refs gives each key's catalog/schema/name.
+  ! Returned by DbPool.schema(dsId) and DbPool.schemas().
+//]
+class DsSchema(id: String, name: String, tables: List[String], columns: Map[String, List[Column]],
+               info: Map[String, TableInfo], refs: Map[String, SqlTableRef])
+
+//[ One table of one namespace, as loaded and stored. info.name is bare. //]
+class TableEntry(catalog: String, schema: String, info: TableInfo, columns: List[Column])
+  def ref: SqlTableRef = new SqlTableRef(catalog, schema, info.name)
+end
+
+//[ The shortest name for r seen from ns: bare inside it, schema.name when
+  ! only the catalog matches, fully qualified otherwise.
+//]
+def shortName(ns: SqlNamespace, r: SqlTableRef): String =
+  val full = ns.resolve(r)
+  if full.catalog.toLower == ns.catalog.toLower && full.schema.toLower == ns.schema.toLower then full.name
+  else if full.catalog.toLower == ns.catalog.toLower then full.schema + "." + full.name
+  else full.qualified
+
+// ── Scope ───────────────────────────────────────────────────────────────────
+//
+// A source's Scope says which tables it covers. It is the access rule: the
+// sandbox guard, direct queries and the discovery tools all check it, and
+// loaded metadata is only a cache of what it covers.
+//
+// Comma- or newline-separated patterns, `*` and `?` wildcards, matched
+// case-insensitively. A pattern is written like a name. With as many parts
+// as the kind's full table name (nameDepth) it matches tables; with fewer it
+// matches whole namespaces:
+//   Databricks  tpch (schema in the default catalog), samples.tpch, samples.tpch.orders
+//   Postgres    public (schema), public.orders (table)
+// A leading `!` excludes: `samples.*, !samples.tpch_sf1000*`. An exclusion
+// beats any inclusion, whatever the order.
+//
+// The first inclusion, when its namespace part has no wildcard, is the
+// default namespace: the connection's session schema, where bare table names
+// resolve. It is kept in DataSource.schema (derived on save by scopeDefault,
+// never typed), so adapters and drivers connect exactly as they did with a
+// schema field. MySQL and ClickHouse are the exception: their Database field
+// (needed to connect) is the default, and Scope lists more.
+// The default namespace is covered whole unless a pattern names it, so an
+// empty scope means the kind's own default (e.g. Postgres "public").
+
+//[ The patterns of a scope string, exclusions included (with their `!`). //]
+def scopePatterns(scope: String): List[String] =
+  scope.replace("\n", ",").split(",").map(p => p.trim).select(p => p != "" && p != "!")
+
+def hasWildcard(p: String): Bool = p.contains("*") || p.contains("?")
+
+//[ Parts in a kind's fully qualified table name: SQLite `table`; MySQL,
+  ! ClickHouse, Postgres, Redshift `schema.table`; the warehouses
+  ! `catalog.schema.table`.
+//]
+def nameDepth(kind: String): Int =
+  match kind
+  case "sqlite"                                         => 1
+  case "mysql" | "clickhouse" | "postgres" | "redshift" => 2
+  case _                                                => 3
+
+//[ The namespace part of a pattern (its parts before the table, when it has
+  ! a table part). //]
+private def namespacePart(p: String, depth: Int): String =
+  val parts = p.split(".").map(x => x.trim)
+  if parts.size >= depth then parts.take(parts.size - 1).join(".") else parts.join(".")
+
+//[ The default namespace a scope names: the namespace part of its first
+  ! inclusion, if that has no wildcard ("" otherwise: no default, every
+  ! table is named qualified). Stored as DataSource.schema.
+//]
+def scopeDefault(scope: String, kind: String): String =
+  val ps = scopePatterns(scope).select(p => !p.startsWith("!"))
+  if ps.isEmpty then return ""
+  val ns = namespacePart(ps[0], nameDepth(kind))
+  if hasWildcard(ns) then "" else ns
+
+//[ A legacy source (schema field, no scope) as a scope: its schema. //]
+def scopeOf(schema: String, scope: String): String =
+  if scope.trim != "" then scope.trim else schema.trim
+
+//[ System namespaces: only a pattern whose namespace part has no wildcard includes them. //]
+def isSystemNamespace(catalog: String, schema: String): Bool =
+  val s = schema.toLower
+  val c = catalog.toLower
+  s == "information_schema" || s == "pg_catalog" || s.startsWith("pg_toast") ||
+  s == "mysql" || s == "performance_schema" || s == "sys" || s == "system" ||
+  c == "system" || c.startsWith("__databricks")
+
+//[ One glob part against one name part, case-insensitively. A pattern part
+  ! of "" (an unknown default catalog) matches anything.
+//]
+def globMatch(glob: String, value: String): Bool =
+  glob == "" || py.module("fnmatch").fnmatchcase(value.toLower, glob.toLower).asBool
+
+//[ Which tables a source covers: glob triples to include and exclude, with
+  ! every level filled (the default catalog fills patterns that leave it out;
+  ! "" = unknown, matches any; a namespace pattern has table "*").
+  ! The same rule is sent to the sandbox guard (see guestEnv).
+//]
+class ScopeRule(include: List[SqlTableRef], exclude: List[SqlTableRef])
+  //[ May a fully resolved table be used? //]
+  def allows(r: SqlTableRef): Bool =
+    if r.schema == "" || r.name == "" then return false
+    val inc = include.exists(p => nsMatches(p, r.catalog, r.schema) && globMatch(p.name, r.name))
+    inc && !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema) &&
+                                globMatch(p.name, r.name))
+
+  //[ Does the rule cover any table of catalog.schema? (Whether to load it.) //]
+  def allowsNamespace(catalog: String, schema: String): Bool =
+    include.exists(p => nsMatches(p, catalog, schema)) &&
+      !exclude.exists(p => p.name == "*" && globMatch(p.catalog, catalog) && globMatch(p.schema, schema))
+
+  //[ The namespaces inclusions name without wildcards, in order: loaded as
+    ! written, with no listing query. //]
+  def exactNamespaces: List[String ~ String] =
+    var out: List[String ~ String] = []
+    var seen: List[String] = []
+    for p in include if !hasWildcard(p.catalog) && !hasWildcard(p.schema) do
+      val k = p.catalog.toLower + "." + p.schema.toLower
+      if !seen.contains(k) then
+        seen = seen + k
+        out = out + (p.catalog ~ p.schema)
+    out
+
+  //[ Does some inclusion's namespace part have a wildcard? (Then the
+    ! database's namespaces must be listed.) //]
+  def needsListing: Bool = include.exists(p => hasWildcard(p.catalog) || hasWildcard(p.schema))
+
+  private def nsMatches(p: SqlTableRef, catalog: String, schema: String): Bool =
+    val wild = hasWildcard(p.catalog) || hasWildcard(p.schema)
+    globMatch(p.catalog, catalog) && globMatch(p.schema, schema) &&
+      !(wild && isSystemNamespace(catalog, schema))
+end
+
+//[ One pattern as a glob triple. dflt fills the catalog (and SQLite's
+  ! schema) when the pattern leaves it out. None for a pattern with more
+  ! parts than a name can have.
+//]
+private def scopeEntry(p: String, depth: Int, dflt: String ~ String): Option[SqlTableRef] =
+  val defC ~ defS = dflt
+  val parts = p.split(".").map(x => x.trim)
+  val n = parts.size
+  if n > 3 || (n > depth && depth < 2) then return None
+  if n >= depth then
+    // table-level: right-aligned catalog.schema.table
+    val table  = parts[n - 1]
+    val schema = if n >= 2 then parts[n - 2] else defS
+    val cat    = if n >= 3 then parts[n - 3] else defC
+    Some(new SqlTableRef(cat, schema, table))
+  else
+    val schema = parts[n - 1]
+    val cat    = if n >= 2 then parts[n - 2] else defC
+    Some(new SqlTableRef(cat, schema, "*"))
+
+//[ The access rule of a source (see the Scope notes above). //]
+def scopeRule(ds: DataSource): ScopeRule =
+  // SQLite has no scope field: the whole file.
+  parseRule(ds, if ds.kind == "sqlite" then "" else ds.scope, true)
+
+//[ A user's grant patterns on a source as a rule: the Scope grammar, names
+  ! relative to the source's default namespace, but the default namespace is
+  ! never added implicitly (`nyctaxi` means only nyctaxi; empty allows nothing).
+//]
+def grantRule(ds: DataSource, patterns: String): ScopeRule =
+  parseRule(ds, patterns, false)
+
+private def parseRule(ds: DataSource, scope: String, withDefault: Bool): ScopeRule =
+  val dflt = defaultNamespace(ds)
+  val defC ~ defS = dflt
+  val depth = nameDepth(ds.kind)
+  var include: List[SqlTableRef] = []
+  var exclude: List[SqlTableRef] = []
+  for p in scopePatterns(scope) do
+    if p.startsWith("!") then
+      match scopeEntry(p.substring(1, p.size).trim, depth, dflt)
+      case Some(e) => exclude = exclude + e
+      case None    => pass
+    else
+      match scopeEntry(p, depth, dflt)
+      case Some(e) => include = include + e
+      case None    => pass
+  // The default namespace is covered whole unless a pattern names it.
+  if withDefault && defS != "" then
+    val named = include.exists(p => !hasWildcard(p.catalog) && !hasWildcard(p.schema) &&
+                                    globMatch(p.catalog, defC) && p.schema.toLower == defS.toLower)
+    if !named then include = [new SqlTableRef(defC, defS, "*")] ++ include
+  new ScopeRule(include, exclude)
+
+//[ What one user may do on one source: every rule must allow a table (the
+  ! source's scope, and for a limited grant the user's patterns too), and
+  ! canWrite says whether mutate is allowed on those tables.
+//]
+class AccessRule(rules: List[ScopeRule], canWrite: Bool)
+  def allows(r: SqlTableRef): Bool = !rules.isEmpty && rules.forall(x => x.allows(r))
+  def allowsNamespace(catalog: String, schema: String): Bool =
+    !rules.isEmpty && rules.forall(x => x.allowsNamespace(catalog, schema))
+end
+
+//[ Namespaces to load for a source: the default one, plus every namespace
+  ! of listed that its scope covers (in listed order), at most maxNamespaces.
+//]
+def namespacesToLoad(ds: DataSource, listed: List[String ~ String]): List[String ~ String] =
+  val rule     = scopeRule(ds)
+  val default  = defaultNamespace(ds)
+  val defC ~ defS = default
+  var out: List[String ~ String] = if defS != "" && rule.allowsNamespace(defC, defS) then [default] else []
+  var seen: List[String] = if defS != "" then [defC.toLower + "." + defS.toLower] else []
+  for c ~ s in listed do
+    // The default with an unknown catalog ("") is the same namespace as any listed c.defS.
+    val isDefault = s.toLower == defS.toLower && (defC == "" || c.toLower == defC.toLower)
+    val k = c.toLower + "." + s.toLower
+    if !isDefault && !seen.contains(k) && rule.allowsNamespace(c, s) then
+      seen = seen + k
+      out = out + (c ~ s)
+  out.take(maxNamespaces)
+
+//[ Cap on namespaces loaded per source (a scope of `*` on a large workspace). //]
+def maxNamespaces: Int = 100
+
+//[ Group (table ~ column) rows, already ordered by table and position, into
+  ! a per-table column list. Used by every adapter's loadMetadata().
+//]
+def groupColumns(rows: List[String ~ Column]): Map[String, List[Column]] =
+  var out: Map[String, List[Column]] = Map()
+  var cur = ""
+  var cols: List[Column] = []
+  for tbl ~ col in rows do
+    if tbl != cur then
+      if cur != "" then out = out ++ Map(cur ~ cols)
+      cur  = tbl
+      cols = []
+    cols = cols + col
+  if cur != "" then out = out ++ Map(cur ~ cols)
+  out
+
+//[ Table names from loadMetadata(), sorted. //]
+def tableNames(conn: DbAdapter): Result[List[String], String] =
+  val snap = conn.loadMetadata("", "") rescue Err(msg) => return Err(msg)
+  Ok(snap.tables.map(t => t.name).sortBy(t => t))
+
+//[ Columns of one table of the default namespace; empty if the table is absent. //]
+def columnsOf(conn: DbAdapter, table: String): Result[List[Column], String] =
+  val snap = conn.loadMetadata("", "") rescue Err(msg) => return Err(msg)
+  Ok(snap.columns.getOpt(table).getOrElse([]))
+
+//[ Parse a nullable driver value into a row count; -1 when NULL or not a number. //]
+def rowCountOf(v: py.Dynamic): Int =
+  match py.try(py.module("builtins").int(v))
+  case Ok(n)  => if n.asInt < 0 then -1 else n.asInt
+  case Err(_) => -1
+
+//[ A nullable driver value as a string; "" when NULL. //]
+def strOf(v: py.Dynamic): String =
+  if py.module("builtins").isinstance(v, py.module("builtins").str).asBool then v.asString else ""
 
 //[ Abstraction over a live SQL database connection. //]
 interface DbAdapter
@@ -50,13 +407,19 @@ interface DbAdapter
   //]
   def exec(sql: String, params: py.List): Result[Int, String]
 
-  //[ List all non-app user tables. Excludes _sa_* and any driver system tables. //]
-  def tables(): Result[List[String], String]
-
-  //[ Return structured column info for the named table.
-    ! Returns an empty list if the table is not found.
+  //[ The namespaces (catalog ~ schema) this connection can browse, minus the
+    ! database's own system namespaces. catalog is "" for kinds without one.
   //]
-  def tableColumns(name: String): Result[List[Column], String]
+  def listNamespaces(): Result[List[String ~ String], String]
+
+  //[ Load tables, views and their columns of one namespace in bulk (one query
+    ! for tables, one for all columns — never one per table). "" for a part
+    ! means the connection's configured default. Excludes _sa_* and driver
+    ! system tables. Row counts are the database's own estimates where it
+    ! keeps them (-1 otherwise); never a COUNT(*), except SQLite, which counts
+    ! exactly because it is local. Table names in the snapshot are bare.
+  //]
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String]
 
   //[ Test liveness of this connection. Returns true ~ "" if the connection
     ! is healthy, or false ~ errorMessage if it has gone stale.
@@ -101,8 +464,9 @@ private class PooledAdapter(inner: DbAdapter, pool: ConnPool)
   view DbAdapter
   def query(sql: String, params: py.List): Result[QueryResult, String] = inner.query(sql, params)
   def exec(sql: String, params: py.List): Result[Int, String]           = inner.exec(sql, params)
-  def tables(): Result[List[String], String]                            = inner.tables()
-  def tableColumns(name: String): Result[List[Column], String]          = inner.tableColumns(name)
+  def listNamespaces(): Result[List[String ~ String], String]           = inner.listNamespaces()
+  def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
+    inner.loadMetadata(inCatalog, inSchema)
   def ping(): Bool ~ String                                             = inner.ping()
   def close(): Unit                                                     = pool.release(inner)
   def quoteIdentifier(name: String): String                            = inner.quoteIdentifier(name)
@@ -158,16 +522,17 @@ end
   ! pool_size > 0 are pooled; all other drivers open a fresh connection.
   !
   ! Pool state is fully encapsulated — callers use open(dsId) and ping(dsId).
-  ! Obtain via: val db = new DbPool(initialDatasources)
+  ! Obtain via: val db = new DbPool(initialDatasources, adminDsn)
+  ! metaDsn — admin DB where schema metadata is persisted ("" = memory only).
   !
   ! Datasources may be replaced at runtime with setDatasources(); this
   ! is used by the admin API to add or remove datasources without restart.
 //]
-class DbPool(initialDatasources: List[DataSource])
+class DbPool(initialDatasources: List[DataSource], metaDsn: String)
   private var activeDatasources: List[DataSource] = initialDatasources
   private var poolRegistry: Map[String, ConnPool] = Map()
   private val poolLock     = threading.Lock()
-  private val schemaCache  = new SchemaCache(300)
+  private val schemaCache  = new SchemaCache()
 
   //[ The current active (non-deleted) datasource list. //]
   def listDatasources(): List[DataSource] =
@@ -203,36 +568,119 @@ class DbPool(initialDatasources: List[DataSource])
       conn.close()
       result
 
-  //[ Fetch tables and column metadata from the live database and update the schema cache.
-    ! For pooled drivers (Snowflake, Databricks) this also warms up the connection pool.
+  //[ Load metadata from the live database, fill the schema cache and persist
+    ! it to the metadata store. Loads the default namespace and, when the
+    ! source has a scope, every listed namespace it matches (namespacesToLoad);
+    ! each with adapter.loadMetadata (bulk, no per-table queries).
+    ! Tables whose row count the database doesn't estimate are counted
+    ! exactly, except on warehouses (a COUNT(*) bills warehouse time).
+    ! Fails if listing or the default namespace fails; another namespace that
+    ! fails (e.g. no permission) is skipped with a warning.
+    ! For pooled drivers (Snowflake, Databricks) this also warms up the pool.
   //]
   def refreshSchema(dsId: String): Result[Unit, String] =
     val ds = activeDatasources.find(d => d.id == dsId) rescue None =>
       return Err("Datasource '" + dsId + "' not found")
     val conn = open(dsId) rescue Err(msg) => return Err(msg)
-    val tables = conn.tables() rescue Err(msg) =>
-      conn.close()
-      return Err(msg)
-    var colMap: Map[String, List[Column]] = Map()
-    for tbl in tables do
-      val cols = conn.tableColumns(tbl) rescue Err(_) => []
-      colMap = colMap ++ Map(tbl ~ cols)
 
-    // Collect row counts (best-effort; individual failures are silently skipped)
-    var statsMap: Map[String, TableStats] = Map()
-    for tbl in tables do
-      val qtbl = conn.quoteIdentifier(tbl)
-      match conn.query("SELECT COUNT(*) FROM " + qtbl, py.list())
-      case Err(_) => pass
-      case Ok(r) =>
-        var rowCount = 0
-        for pyRow in py.iter(r.rows) do
-          for cell in py.iter(pyRow) do
-            rowCount = cell.asInt
-        statsMap = statsMap ++ Map(tbl ~ new TableStats(rowCount))
-
+    // Only wildcards need the database's namespace list; exact entries are
+    // taken as written (a plain one-schema scope costs no extra query).
+    val rule = scopeRule(ds)
+    var listed: List[String ~ String] = rule.exactNamespaces
+    if rule.needsListing then
+      match conn.listNamespaces()
+      case Ok(l)    => for n in l do listed = listed + n
+      case Err(msg) =>
+        conn.close()
+        return Err("Cannot list schemas: " + msg)
+    val defC ~ defS = defaultNamespace(ds)
+    var entries: List[TableEntry] = []
+    for c ~ s in namespacesToLoad(ds, listed) do
+      match loadEntries(conn, ds, rule, c, s)
+      case Err(msg) =>
+        if c == defC && s == defS then
+          conn.close()
+          return Err(msg)
+        py.module("builtins").print("  Warning: skipped \{c}.\{s} in \{ds.name}: \{msg}")
+      case Ok(es) => entries = entries ++ es
     conn.close()
-    Ok(schemaCache.update(dsId, ds.name, tables, colMap, statsMap))
+    Ok(store(ds, entries))
+
+  //[ Load one namespace the scope covers (a discovery tool asked about a
+    ! namespace that isn't loaded yet), and merge it into the cached and
+    ! stored metadata. Returns the namespace's tables.
+  //]
+  def loadNamespace(dsId: String, catalog: String, schema: String): Result[List[TableEntry], String] =
+    val ds = activeDatasources.find(d => d.id == dsId) rescue None =>
+      return Err("Datasource '" + dsId + "' not found")
+    val rule = scopeRule(ds)
+    if !rule.allowsNamespace(catalog, schema) then
+      return Err("\{[catalog, schema].select(p => p != "").join(".")} is outside this data source's scope")
+    val conn = open(dsId) rescue Err(msg) => return Err(msg)
+    val loaded = loadEntries(conn, ds, rule, catalog, schema)
+    conn.close()
+    val es = loaded rescue Err(msg) => return Err(msg)
+    val same = (e: TableEntry) => e.catalog.toLower == catalog.toLower && e.schema.toLower == schema.toLower
+    store(ds, entries(dsId).select(e => !same(e)) ++ es)
+    Ok(es)
+
+  //[ Every cached table of a source, with its namespace. //]
+  def entries(dsId: String): List[TableEntry] =
+    match schemaCache.get(dsId)
+    case None    => []
+    case Some(s) =>
+      var out: List[TableEntry] = []
+      for k in s.tables do
+        match s.refs.getOpt(k)
+        case None    => pass
+        case Some(r) =>
+          val info = s.info.getOpt(k).getOrElse(new TableInfo(r.name, false, -1, false, ""))
+          out = out + new TableEntry(r.catalog, r.schema, info, s.columns.getOpt(k).getOrElse([]))
+      out
+
+  // One namespace's tables the scope covers. The default namespace loads
+  // with "" parts: the adapter's configured session defaults, exactly as
+  // before scopes existed. Tables whose row count the database doesn't
+  // estimate are counted exactly, except on warehouses.
+  private def loadEntries(conn: DbAdapter, ds: DataSource, rule: ScopeRule,
+                          c: String, s: String): Result[List[TableEntry], String] =
+    val defC ~ defS = defaultNamespace(ds)
+    val isDefault = c.toLower == defC.toLower && s.toLower == defS.toLower
+    val snap = conn.loadMetadata(if isDefault then "" else c, if isDefault then "" else s) rescue Err(msg) =>
+      return Err(msg)
+    var out: List[TableEntry] = []
+    // Table-level patterns and exclusions: keep only what the scope covers.
+    for t in snap.tables if rule.allows(new SqlTableRef(c, s, t.name)) do
+      val info =
+        if t.rowCount < 0 && !t.isView && !isWarehouseKind(ds.kind) then
+          val n = countRows(conn, s, t.name)
+          new TableInfo(t.name, t.isView, n, n >= 0, t.comment)
+        else t
+      out = out + new TableEntry(c, s, info, snap.columns.getOpt(t.name).getOrElse([]))
+    Ok(out)
+
+  // Cache and persist a source's tables.
+  private def store(ds: DataSource, entries: List[TableEntry]): Unit =
+    if metaDsn != "" then
+      match py.try(MetadataStore.save(metaDsn, ds.id, entries))
+      case Err(e) => py.module("builtins").print("  Warning: could not store schema metadata for \{ds.name}: \{e.message}")
+      case Ok(_)  => pass
+    schemaCache.update(ds.id, ds.name, entries, namespaceOf(ds))
+
+  //[ Fill the schema cache from the metadata store, without connecting.
+    ! Tables the source's current scope doesn't cover are left out.
+    ! Returns true if stored metadata was found.
+  //]
+  def loadStoredSchema(dsId: String): Bool =
+    if metaDsn == "" then return false
+    val ds = activeDatasources.find(d => d.id == dsId) rescue None => return false
+    match py.try(MetadataStore.load(metaDsn, dsId))
+    case Ok(Some(entries)) =>
+      val rule = scopeRule(ds)
+      val ns   = namespaceOf(ds)
+      schemaCache.update(dsId, ds.name, entries.select(e => rule.allows(ns.resolve(e.ref))), namespaceOf(ds))
+      true
+    case _ => false
 
   //[ Refresh schema for all datasources. Per-datasource errors are silently ignored. //]
   def refreshAllSchemas(): Unit =
@@ -243,15 +691,33 @@ class DbPool(initialDatasources: List[DataSource])
   def schema(dsId: String): Option[DsSchema] =
     schemaCache.get(dsId)
 
-  //[ Return cached schemas for all datasources not in the blacklist.
-    ! Datasources with no cached entry are omitted. Order follows the active list.
+  //[ Return cached schemas for all datasources (not filtered for any user:
+    ! see Access.schemas). Datasources with no cached entry are omitted.
+    ! Order follows the active list.
   //]
-  def schemas(blacklist: List[String]): List[DsSchema] =
-    schemaCache.getAll(activeDatasources, blacklist)
+  def schemas(): List[DsSchema] =
+    schemaCache.getAll(activeDatasources)
 
-  //[ Evict the schema cache entry for a deleted datasource. //]
+  //[ Forget a datasource's schema, cached and stored (deleted or edited source). //]
   def evictSchema(dsId: String): Unit =
     schemaCache.evict(dsId)
+    if metaDsn != "" then
+      val _ = py.try(MetadataStore.remove(metaDsn, dsId))
+
+  // Exact count of schema.table (only non-warehouse kinds, where the
+  // connection's database is the catalog, so schema.table is enough).
+  private def countRows(conn: DbAdapter, schema: String, table: String): Int =
+    val target =
+      if schema == "" then conn.quoteIdentifier(table)
+      else conn.quoteIdentifier(schema) + "." + conn.quoteIdentifier(table)
+    match conn.query("SELECT COUNT(*) FROM " + target, py.list())
+    case Err(_) => -1
+    case Ok(r)  =>
+      var n = -1
+      for pyRow in py.iter(r.rows) do
+        for cell in py.iter(pyRow) do
+          n = cell.asInt
+      n
 
   private def pool(ds: DataSource): ConnPool =
     poolLock.acquire()
@@ -306,6 +772,10 @@ section DB
       case Err(e) => Err("Cannot connect to ClickHouse: " + e.message)
       case Ok(a)  => Ok(a)
     case "databricks" =>
+      // Without a token the connector falls back to browser OAuth and opens
+      // a Databricks login page on the server's machine — never do that.
+      if ds.password == "" then
+        return Err("Databricks access token is not set for datasource '" + ds.id + "'")
       match py.try(new DatabricksAdapter(ds))
       case Err(e) => Err("Cannot connect to Databricks: " + e.message)
       case Ok(a)  => Ok(a)
@@ -314,17 +784,18 @@ section DB
   //[ Validate a direct SELECT query before execution.
     !
     ! Checks (in order):
-    !   1. SQL is parseable
+    !   1. SQL is parseable in the source's dialect
     !   2. Statement is a SELECT (no DDL, no DML)
+    !   3. No _sa_* table, and every table resolves (against ns) to a table
+    !      the source's scope rule allows (checkTables).
     !
     ! Returns None on success or Some(errorMessage) on the first violation.
   //]
-  def validateQuery(sql: String, allowedTables: List[String]): Option[String] =
-    val sqlglot  = py.module("sqlglot")
+  def validateQuery(sql: String, rule: AccessRule, ns: SqlNamespace): Option[String] =
     val expMod   = py.module("sqlglot.expressions")
     val builtins = py.module("builtins")
 
-    val ast = py.try(sqlglot.parse_one(sql)) rescue Err(e) =>
+    val ast = py.try(parseSql(sql, ns.dialect)) rescue Err(e) =>
       return Some("SQL parse error: could not parse the statement \{e.message}")
 
     val ddlTuple = py.tuple(expMod.Create, expMod.Drop, expMod.Alter, expMod.TruncateTable, expMod.Command)
@@ -334,8 +805,32 @@ section DB
     if isDdlVal.asBool then return Some("DDL statements are not permitted")
 
     if !builtins.isinstance(ast, expMod.Select).asBool then
-      Some("Only SELECT statements are allowed for direct queries")
-    else None
+      return Some("Only SELECT statements are allowed for direct queries")
+
+    checkTables(referencedTables(ast, ns), rule)
+
+  //[ The access check on resolved references, shared by direct queries and
+    ! the discovery tools; the sandbox guard applies the same rule.
+    !   - _sa_* tables are internal and never accessible
+    !   - a reference with no schema (bare name on a source without a default
+    !     namespace) must be qualified: the guard never guesses where the
+    !     database would resolve it
+    !   - every other reference must be allowed by the access rule (the
+    !     source's scope and the user's grant)
+  //]
+  def checkTables(used: List[SqlTableRef], rule: AccessRule): Option[String] =
+    val internal = used.select(r => r.name.toLower.startsWith("_sa_"))
+    if !internal.isEmpty then
+      return Some("Access denied: internal tables are not accessible: [" +
+                  internal.map(r => r.qualified).join(", ") + "]")
+    val bare = used.select(r => r.schema == "")
+    if !bare.isEmpty then
+      return Some("Qualify these tables with their schema; this data source has no default schema: [" +
+                  bare.map(r => r.qualified).join(", ") + "]")
+    val blocked = used.select(r => !rule.allows(r))
+    if blocked.isEmpty then None
+    else Some("Access denied: tables outside your access on this data source: [" +
+              blocked.map(r => r.qualified).join(", ") + "]")
 
   //[ Return the DSN for the local SQLite database that stores _sa_* app tables.
     ! Always lives at {appHome}/data/admin.db regardless of the target DB.

@@ -30,10 +30,11 @@ class DataSource(
   user:         String,
   password:     String,
   database:     String,
-  schema:       String,
+  schema:       String,  // default namespace; derived from scope on save (scopeDefault)
   warehouse:    String,
   httpPath:     String,
-  poolSize:     Int,     // 0 = no pooling; only used for snowflake and databricks
+  scope:        String,  // namespaces covered, e.g. "samples.tpch, samples.*"; schema = its first exact entry
+  poolSize:     Int,    // 0 = no pooling; only used for snowflake and databricks
   queryTimeout: Int)     // 0 = no timeout; seconds applied at the driver level
 
 //[ Full application configuration loaded from config.yml. //]
