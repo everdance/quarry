@@ -1,0 +1,124 @@
+//[ CatalogHandlers.jo
+  !
+  ! The help panel's table finder: the Catalog (what the user may see) as
+  ! JSON. Names are in the shortest form the guard accepts, so a name the
+  ! user copies or inserts runs as written.
+  !
+  !   GET /api/tables                              per source: table count, schemas, a few names
+  !   GET /api/tables/search?q=&ds=                ranked hits by name, column or comment
+  !   GET /api/tables/list?ds=&namespace=&offset=  one schema's tables, a page at a time
+  !   GET /api/tables/describe?ds=&name=           one table's columns
+  !
+  ! Search reads loaded metadata only. Listing a schema, or describing a
+  ! table in a schema, that isn't loaded yet loads it (a click, never a
+  ! keystroke). Uploads are not included: they belong to a session and the
+  ! agent finds them itself.
+//]
+
+namespace admin
+
+import harpe.server.Http.Status
+import harpe.server.request
+import harpe.server.Response
+import admin.db.*
+
+class CatalogHandlers(db: DbPool)
+
+  private val previewCount = 4     // table names per source in the overview
+  private val searchCap    = 50
+  private val pageSize     = 200
+
+  //[ GET /api/tables — every source the user may see with its loaded tables:
+    ! {datasources: [{id, name, kind, table_count, tables: [first names],
+    !   namespaces: [{name, tables, default}]}]}
+  //]
+  def overview(user: UserAuth): Response =
+    val catalog = new Catalog(db, user, "")
+    val arr = py.list()
+    for v in catalog.sources() do
+      val names = py.list()
+      for e in v.tables.take(previewCount) do names.append(v.nameOf(e))
+      val nss = py.list()
+      for n in catalog.namespaces(v) do
+        nss.append(py.dict("name" ~ n.name, "tables" ~ n.tables, "default" ~ n.isDefault))
+      arr.append(py.dict:
+        "id"          ~ v.id
+        "name"        ~ v.name
+        "kind"        ~ v.kind
+        "table_count" ~ v.tables.size
+        "tables"      ~ names
+        "namespaces"  ~ nss)
+    Response.json(py.dict("datasources" ~ arr))
+
+  //[ GET /api/tables/search?q=&ds= — {hits: [{ds, ds_name, name, match,
+    ! columns, view, rows, exact, comment}], total}. ds "" searches every source.
+  //]
+  def search(user: UserAuth): Response receives request =
+    val q  = request.query("q").getOrElse("").trim
+    val ds = request.query("ds").getOrElse("").trim
+    if q == "" then return Response.json(py.dict("hits" ~ py.list(), "total" ~ 0))
+    match new Catalog(db, user, "").search(ds, q, searchCap)
+    case Err(msg) => notFound(msg)
+    case Ok(res)  =>
+      val arr = py.list()
+      for h in res.hits do
+        val d = tableDict(h.source, h.entry)
+        d.set("ds", h.source.id)
+        d.set("ds_name", h.source.name)
+        d.set("match", h.matchKind)
+        val cols = py.list()
+        for c in h.columns do cols.append(c)
+        d.set("columns", cols)
+        arr.append(d)
+      Response.json(py.dict("hits" ~ arr, "total" ~ res.total))
+
+  //[ GET /api/tables/list?ds=&namespace=&offset= — {tables: [{name, view,
+    ! rows, exact, comment}], total, offset}, pageSize at a time.
+  //]
+  def list(user: UserAuth): Response receives request =
+    val ds     = request.query("ds").getOrElse("").trim
+    val nsText = request.query("namespace").getOrElse("").trim
+    val offset = match py.try(py.module("builtins").int(request.query("offset").getOrElse("0").trim))
+      case Ok(n)  => n.asInt
+      case Err(_) => 0
+    match new Catalog(db, user, "").tables(ds, nsText, "")
+    case Err(msg) => notFound(msg)
+    case Ok(v ~ entries) =>
+      val start = if offset < 0 then 0 else offset
+      val arr = py.list()
+      for e in entries.drop(start).take(pageSize) do arr.append(tableDict(v, e))
+      Response.json(py.dict("tables" ~ arr, "total" ~ entries.size, "offset" ~ start))
+
+  //[ GET /api/tables/describe?ds=&name= — {name, namespace, view, rows,
+    ! exact, comment, columns: [{name, type, pk, nullable}]}.
+  //]
+  def describe(user: UserAuth): Response receives request =
+    val ds   = request.query("ds").getOrElse("").trim
+    val name = request.query("name").getOrElse("").trim
+    if name == "" then return Response.json(py.dict("error" ~ "name required"), Status.BadRequest)
+    match new Catalog(db, user, "").describe(ds, [name])
+    case Err(msg) => notFound(msg)
+    case Ok(v ~ found) =>
+      match found[0].entry
+      case None    => notFound(found[0].error)
+      case Some(e) =>
+        val d = tableDict(v, e)
+        d.set("namespace", v.namespaceOf(e))
+        val cols = py.list()
+        for c in e.columns do
+          cols.append(py.dict("name" ~ c.name, "type" ~ c.colType, "pk" ~ c.pk, "nullable" ~ c.nullable))
+        d.set("columns", cols)
+        Response.json(d)
+
+  private def tableDict(v: CatalogSource, e: TableEntry): py.Dict =
+    py.dict:
+      "name"    ~ v.nameOf(e)
+      "view"    ~ e.info.isView
+      "rows"    ~ e.info.rowCount
+      "exact"   ~ e.info.exact
+      "comment" ~ e.info.comment
+
+  private def notFound(msg: String): Response =
+    Response.json(py.dict("error" ~ msg), Status.NotFound)
+
+end

@@ -39,6 +39,7 @@ private def suites(): Unit receives thisSuite =
     DatasourceRepoTest.datasourceRepoSuite()
     DbAdapterTest.dbAdapterSuite()
     DiscoveryToolsTest.discoveryToolsSuite()
+    DiscoveryToolsTest.catalogSuite()
     MetadataStoreTest.metadataStoreSuite()
     SavedQueriesTest.savedQueriesSuite()
     UploadHandlerTest.uploadHandlerSuite()

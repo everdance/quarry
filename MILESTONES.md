@@ -308,7 +308,30 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 - **Uploads.** The tools read `__uploads__` live from the session's `uploads.db`. **Changed from the plan:** the per-turn uploads note stays in the prompt, so the agent notices files uploaded mid-chat without having to call a tool.
 - **Tests:** `tests/integration/DiscoveryToolsTest.jo` covers list, describe and search from loaded metadata; live describe of a table created after the load; scope filtering (table exclusion, other schema, namespace refused); blocked and unknown sources; live uploads.
 - **Not done:** namespace comments, which aren't loaded.
-- **Dropped: the tree sidebar (was §7).** It was planned so the agent and people could find tables in a large catalog. The discovery tools cover the agent, and naming a table in the question does what pinning would have. `/api/tables` now sends per source only its table count and first four names (for the welcome screen), not every table with its columns.
+- **Dropped: the tree sidebar (planned as §7).** The discovery tools cover the agent, and naming a table in the question does what pinning would have. People get the table finder (§7) instead.
+
+### 7. Table finder in the help panel ✓
+**Why.** The help panel showed each source with four table names. On a warehouse, people had no way to see what else exists, or what a table's columns are, without asking the agent.
+
+**Shared data layer.** `src/Catalog.jo` returns what a user can find as data: sources, schemas with counts, a schema's tables, ranked search hits, and table descriptions. It applies the access rule and the loading rules (live load of a schema in scope that isn't loaded; no re-scan on warehouses). `DiscoveryTools` renders it as text for the agent, and `CatalogHandlers` as JSON, so the agent and the panel can't drift apart.
+- Search ranks exact name, name prefix, name contains, column, then comment, and reads loaded metadata only.
+- Unknown and hidden sources give the same error, so the API doesn't reveal which hidden sources exist.
+- Fixed on the way: listing a schema loaded live returned tables outside a limited grant (the load applied only the source scope).
+
+**API**
+- `GET /api/tables`: per source, table count, schemas with counts, first four names.
+- `GET /api/tables/search?q=&ds=`: up to 50 hits by rank, with the total.
+- `GET /api/tables/list?ds=&namespace=&offset=`: one schema's tables, 200 per page.
+- `GET /api/tables/describe?ds=&name=`: one table's columns (404 with the reason if not found or not allowed).
+
+**UI** (`assets/components/TableFinder.js`, in the welcome screen and the help overlay)
+- A search box over every source (debounced, from two characters).
+- Source cards with schema chips (or table chips for one-schema sources); a schema opens its table list with a name filter and paging.
+- A table opens its columns, with **Preview rows** (direct query into the data pane), **Ask about it** and **Copy name**.
+
+**Not done:** uploads aren't in the finder (they belong to a session, and direct queries don't run on them). Search doesn't reach schemas that aren't loaded.
+
+**Tests:** `DiscoveryToolsTest` (Catalog suite): ranking and cap, a limited grant on a schema loaded live, hidden and unknown sources.
 
 ### 8. Per-user access on scopes ✓
 **Why.** Per-user access was a per-source blocklist (`_sa_users.ds_blacklist`) plus three roles, designed before sources covered whole catalogs:
@@ -482,6 +505,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.4 | Scope instead of a schema field | High | Medium | ✓ |
 | M5.5 | Access by scope, not by table list | High | Medium | ✓ |
 | M5.6 | Discovery tools for the agent | High | Medium | ✓ partial |
+| M5.7 | Table finder in the help panel | Medium | Medium | ✓ |
 | M5.8 | Per-user access on scopes | High | Medium | ✓ |
 | M6.1 | Docker image | High | Medium | pending |
 | M6.2 | Release & versioning | Medium | Low | pending |

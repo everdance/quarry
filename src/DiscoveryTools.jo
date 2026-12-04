@@ -1,36 +1,23 @@
 //[ DiscoveryTools.jo
   !
   ! The tools the agent finds tables with: listNamespaces, listTables,
-  ! describeTables and searchTables. They read the metadata the server has
-  ! loaded (no warehouse cost) and load a namespace live only when a table or
-  ! namespace in scope isn't loaded yet. The sandbox only runs queries; it
-  ! knows nothing about which tables exist (Milestone 5.5/5.6).
-  !
-  ! Every answer is limited to what the user may query (Access.of: the
-  ! source's scope ∩ the user's grant, the rules the sandbox guard applies). The session's uploads are the "__uploads__" source, read live
-  ! from its uploads.db.
+  ! describeTables and searchTables. They render the Catalog (what the user
+  ! may see, and when a schema is loaded live) as text for the model. The
+  ! sandbox only runs queries; it knows nothing about which tables exist
+  ! (Milestone 5.5/5.6).
 //]
 
 namespace admin
 
-import harpe.ffi.os
 import harpe.Tool
 import harpe.Toolset
 import harpe.Interact
 import harpe.Tool.*
 import admin.db.*
 
-//[ One source as the tools see it: where bare names resolve, what the user
-  ! may touch, and the tables known so far. live = read per call (uploads);
-  ! warehouse = metadata queries bill warehouse time.
-//]
-private class SourceView(id: String, label: String, ns: SqlNamespace, rule: AccessRule,
-                         tables: List[TableEntry], live: Bool, warehouse: Bool)
-
-//[ The uploads datasource's rule: every table of the session's uploads.db. //]
-def uploadsScope: ScopeRule = new ScopeRule([new SqlTableRef("", "main", "*")], [])
-
 class DiscoveryTools(db: DbPool, user: UserAuth, uploadsPath: String)
+
+  private val catalog = new Catalog(db, user, uploadsPath)
 
   //[ Every discovery tool, for one session's user. //]
   def toolset: Toolset =
@@ -73,190 +60,68 @@ class DiscoveryTools(db: DbPool, user: UserAuth, uploadsPath: String)
   // ── handlers ──────────────────────────────────────────────────────────────
 
   def listNamespaces(dsId: String): ToolOutcome =
-    val v = source(dsId) rescue Err(msg) => return refused(msg, "listNamespaces")
-    var names: List[String] = []
-    var counts: Map[String, Int] = Map()
-    for e in v.tables do
-      val n = namespaceName(v.ns, e.catalog, e.schema)
-      if !names.contains(n) then names = names + n
-      counts = counts ++ Map(n ~ (counts.getOpt(n).getOrElse(0) + 1))
-    val dflt = namespaceName(v.ns, v.ns.catalog, v.ns.schema)
-    var out = v.label
+    val v = catalog.source(dsId) rescue Err(msg) => return refused(msg, "listNamespaces")
+    var out = label(v)
     out = out + "\nDefault schema: " +
           (if v.ns.schema == "" then "none (write every table as catalog.schema.table)"
            else [v.ns.catalog, v.ns.schema].select(p => p != "").join(".") + " (unqualified table names resolve here)")
-    if names.isEmpty then out = out + "\nNo tables loaded."
+    val counts = catalog.namespaces(v)
+    if counts.isEmpty then out = out + "\nNo tables loaded."
     else
       out = out + "\nSchemas:"
-      for n in names do
-        val c = counts.getOpt(n).getOrElse(0)
-        out = out + "\n  " + n + "  (" + c.toString + (if c == 1 then " table" else " tables") + ")" +
-              (if n == dflt then "  [default]" else "")
+      for n in counts do
+        out = out + "\n  " + n.name + "  (" + n.tables.toString + (if n.tables == 1 then " table" else " tables") + ")" +
+              (if n.isDefault then "  [default]" else "")
     new ToolOutcome(out, "namespaces · \{dsId}", attachments = [])
 
   def listTables(dsId: String, nsText: String, filter: String): ToolOutcome =
-    val v = source(dsId) rescue Err(msg) => return refused(msg, "listTables")
-    var inNs = v.tables
-    if nsText.trim != "" then
-      val c ~ s = parseNamespace(v.ns, nsText)
-      if !v.rule.allowsNamespace(c, s) then
-        return refused("\{nsText} is outside the scope of \{dsId}.", "listTables")
-      inNs = v.tables.select(e => sameNamespace(e, c, s))
-      if inNs.isEmpty && !v.live then
-        // In scope but not loaded yet: load it now.
-        inNs = db.loadNamespace(dsId, c, s) rescue Err(msg) =>
-          return refused("Could not load \{nsText}: \{msg}", "listTables")
-    val glob = globOf(filter)
-    val shown = inNs.select(e => globMatch(glob, e.info.name))
+    val v ~ shown = catalog.tables(dsId, nsText, filter) rescue Err(msg) => return refused(msg, "listTables")
     if shown.isEmpty then
       return new ToolOutcome("No tables match.", "tables · \{dsId}", attachments = [])
     val cap = 300
     var out = ""
     for e in shown.take(cap) do
-      val line = tableHeading(shortName(v.ns, e.ref), Some(e.info))
+      val line = tableHeading(v.nameOf(e), Some(e.info))
       out = out + line.substring(7, line.size) + "\n"    // drop "Table: "
     if shown.size > cap then
       out = out + "... and \{shown.size - cap} more; narrow with namespace or pattern\n"
     new ToolOutcome(out, "\{shown.size} tables · \{dsId}", attachments = [])
 
   def describeTables(dsId: String, names: List[String]): ToolOutcome =
-    val v = source(dsId) rescue Err(msg) => return refused(msg, "describeTables")
-    if names.isEmpty then return refused("Name at least one table.", "describeTables")
-    var known = v.tables
-    var reloaded: List[String] = []
+    val v ~ found = catalog.describe(dsId, names) rescue Err(msg) => return refused(msg, "describeTables")
     var blocks: List[String] = []
-    for name in names.take(25) do
-      val ref = v.ns.resolve(parseName(name))
-      match DB.checkTables([ref], v.rule)
-      case Some(err) => blocks = blocks + (name + ": " + err)
-      case None =>
-        var found = known.find(e => sameTable(e, ref))
-        var loadErr = ""
-        // Not loaded: load its namespace live, once per call. A namespace
-        // nobody asked about yet always loads; a loaded one only reloads
-        // (to catch tables created since) where that costs no warehouse time,
-        // so a misspelled name can't re-scan a warehouse schema.
-        val nsKey = ref.catalog.toLower + "." + ref.schema.toLower
-        val nsLoaded = known.exists(e => sameNamespace(e, ref.catalog, ref.schema))
-        if found is None && !v.live && !reloaded.contains(nsKey) && (!nsLoaded || !v.warehouse) then
-          reloaded = reloaded + nsKey
-          match db.loadNamespace(dsId, ref.catalog, ref.schema)
-          case Ok(es) =>
-            known = known.select(e => !sameNamespace(e, ref.catalog, ref.schema)) ++ es
-            found = known.find(e => sameTable(e, ref))
-          case Err(msg) => loadErr = msg
-        match found
-        case None    =>
-          blocks = blocks + (name + ": " + (if loadErr != "" then "could not load its schema: " + loadErr
-                                             else "table not found"))
-        case Some(e) => blocks = blocks + tableBlock(shortName(v.ns, e.ref), e.info, e.columns)
+    for d in found do
+      match d.entry
+      case Some(e) => blocks = blocks + tableBlock(v.nameOf(e), e.info, e.columns)
+      case None    => blocks = blocks + (d.asked + ": " + d.error)
     var out = blocks.join("\n\n")
-    if names.size > 25 then out = out + "\n\n(Only the first 25 tables were described.)"
+    if names.size > catalog.describeCap then
+      out = out + "\n\n(Only the first \{catalog.describeCap} tables were described.)"
     new ToolOutcome(out, "described \{blocks.size} · \{dsId}", attachments = [])
 
   def searchTables(dsId: String, keyword: String): ToolOutcome =
-    val k = keyword.trim.toLower
-    if k == "" then return refused("Give a keyword.", "searchTables")
-    var views: List[SourceView] = []
-    if dsId.trim == "" then
-      for ds ~ _ in Access.sources(db, user) do
-        match source(ds.id)
-        case Ok(v)  => views = views + v
-        case Err(_) => pass
-      match source("__uploads__")
-      case Ok(v)  => views = views + v
-      case Err(_) => pass
-    else
-      val v = source(dsId) rescue Err(msg) => return refused(msg, "searchTables")
-      views = [v]
     val cap = 50
-    var hits: List[String] = []
-    var total = 0
-    for v in views do
-      for e in v.tables do
-        val cols = e.columns.select(c => c.name.toLower.contains(k)).map(c => c.name)
-        val inName = e.info.name.toLower.contains(k)
-        val inComment = e.info.comment.toLower.contains(k)
-        if inName || inComment || !cols.isEmpty then
-          total = total + 1
-          if hits.size < cap then
-            val why =
-              if !cols.isEmpty then "  columns: " + cols.join(", ")
-              else if inComment then "  -- " + e.info.comment.replace("\n", " ")
-              else ""
-            hits = hits + (v.id + ": " + shortName(v.ns, e.ref) + why)
-    if hits.isEmpty then
+    val res = catalog.search(dsId, keyword, cap) rescue Err(msg) => return refused(msg, "searchTables")
+    if res.hits.isEmpty then
       return new ToolOutcome("No tables match \"\{keyword}\".", "search · \{keyword}", attachments = [])
-    var out = hits.join("\n")
-    if total > cap then out = out + "\n... and \{total - cap} more matches; use a more specific keyword"
-    new ToolOutcome(out, "\{total} matches · \{keyword}", attachments = [])
+    var lines: List[String] = []
+    for h in res.hits do
+      val why =
+        if !h.columns.isEmpty then "  columns: " + h.columns.join(", ")
+        else if h.matchKind == "comment" then "  -- " + h.entry.info.comment.replace("\n", " ")
+        else ""
+      lines = lines + (h.source.id + ": " + h.source.nameOf(h.entry) + why)
+    var out = lines.join("\n")
+    if res.total > cap then out = out + "\n... and \{res.total - cap} more matches; use a more specific keyword"
+    new ToolOutcome(out, "\{res.total} matches · \{keyword}", attachments = [])
 
   // ── helpers ───────────────────────────────────────────────────────────────
 
-  //[ A source the user may see, with its scope-filtered tables. //]
-  private def source(dsId: String): Result[SourceView, String] =
-    if dsId == "__uploads__" then return Ok(uploads())
-    if dsId == "" then return Err("Name a data source id.")
-    val ds = db.listDatasources().find(d => d.id == dsId) rescue None =>
-      return Err("No data source '\{dsId}'. Ids are listed in the datasource context.")
-    val rule = Access.of(user, ds) rescue None => return Err("Data source '\{dsId}' is not accessible.")
-    val ns   = namespaceOf(ds)
-    val scope = if ds.kind == "sqlite" || ds.scope.trim == "" then "" else "; scope: " + ds.scope.replace("\n", ", ")
-    val label = "Data source: \{ds.name}  id: \{ds.id}  (\{ds.kind}\{scope})"
-    val tables = db.entries(dsId).select(e => rule.allows(ns.resolve(e.ref)))
-    Ok(new SourceView(dsId, label, ns, rule, tables, false, isWarehouseKind(ds.kind)))
-
-  //[ The session's uploads, read live (they change during a chat). //]
-  private def uploads(): SourceView =
-    val ns   = new SqlNamespace("sqlite", "", "main")
-    var tables: List[TableEntry] = []
-    if os.path.isfile(uploadsPath) then
-      val uds = new DataSource(
-        id = "__uploads__", name = "Uploaded data", kind = "sqlite", dsn = "sqlite:///" + uploadsPath,
-        host = "", port = 0, user = "", password = "", database = "", schema = "", warehouse = "",
-        httpPath = "", scope = "", poolSize = 0, queryTimeout = 0)
-      match DB.connect(uds)
-      case Err(_)   => pass
-      case Ok(conn) =>
-        match conn.loadMetadata("", "")
-        case Err(_)   => pass
-        case Ok(snap) =>
-          for t in snap.tables do
-            tables = tables + new TableEntry("", "main", t, snap.columns.getOpt(t.name).getOrElse([]))
-        conn.close()
-    new SourceView("__uploads__", "Data source: Uploaded data  id: __uploads__  (sqlite)", ns, new AccessRule([uploadsScope], true), tables, true, false)
+  private def label(v: CatalogSource): String =
+    val scope = if v.scope == "" then "" else "; scope: " + v.scope
+    "Data source: \{v.name}  id: \{v.id}  (\{v.kind}\{scope})"
 
   private def refused(msg: String, tool: String): ToolOutcome =
     new ToolOutcome(msg, "refused · \{tool}", attachments = [], success = false)
 
 end
-
-//[ A schema as the tools show it: bare in the default catalog, else catalog.schema. //]
-def namespaceName(ns: SqlNamespace, catalog: String, schema: String): String =
-  if catalog == "" || catalog.toLower == ns.catalog.toLower then schema else catalog + "." + schema
-
-//[ "tpch" (in the default catalog) or "samples.tpch" as catalog ~ schema. //]
-def parseNamespace(ns: SqlNamespace, text: String): String ~ String =
-  val parts = text.trim.split(".").map(p => p.trim)
-  if parts.size >= 2 then parts[parts.size - 2] ~ parts[parts.size - 1] else ns.catalog ~ parts[0]
-
-//[ A table name as written (bare, schema.table, catalog.schema.table). //]
-def parseName(text: String): SqlTableRef =
-  val parts = text.trim.split(".").map(p => p.trim.replace("`", "").replace("\"", ""))
-  if parts.size >= 3 then new SqlTableRef(parts[parts.size - 3], parts[parts.size - 2], parts[parts.size - 1])
-  else if parts.size == 2 then new SqlTableRef("", parts[0], parts[1])
-  else new SqlTableRef("", "", parts[0])
-
-//[ A name filter as a glob: a plain substring matches anywhere. //]
-def globOf(filter: String): String =
-  val f = filter.trim
-  if f == "" then "*" else if hasWildcard(f) then f else "*" + f + "*"
-
-// Catalogs compare loosely: "" is the connection's default catalog.
-private def sameCatalog(a: String, b: String): Bool = a == "" || b == "" || a.toLower == b.toLower
-
-private def sameNamespace(e: TableEntry, catalog: String, schema: String): Bool =
-  sameCatalog(e.catalog, catalog) && e.schema.toLower == schema.toLower
-
-private def sameTable(e: TableEntry, r: SqlTableRef): Bool =
-  sameNamespace(e, r.catalog, r.schema) && e.info.name.toLower == r.name.toLower

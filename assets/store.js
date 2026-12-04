@@ -20,8 +20,8 @@
     usersOpen: false,
     auditOpen: false,
 
-    // ── Welcome screen: per source, its table count and first few names ──────
-    tableList: [],
+    // ── Table finder: per source, table count, schemas, first few names ─────
+    catalog: [],
     dsErrors: [],
     tableListLoading: true,
     dsStatusCache: {}, // { [dsId]: bool }
@@ -629,10 +629,36 @@
     apiFetch('/api/tables', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        store.tableList = data.datasources || [];
+        store.catalog = (data.datasources || []).map(function (ds) {
+          return {
+            id: ds.id, name: ds.name, kind: ds.kind || '',
+            table_count: ds.table_count || 0, tables: ds.tables || [], namespaces: ds.namespaces || []
+          };
+        });
         store.tableListLoading = false;
       })
       .catch(function () { store.tableListLoading = false; });
+  }
+
+  // The table finder's lookups (/api/tables/*). Each resolves to the JSON
+  // body; failures resolve to { error } so the finder can show them.
+  function catalogGet(url) {
+    return apiFetch(url, { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .catch(function () { return { error: 'Request failed.' }; });
+  }
+
+  function catalogSearch(q) {
+    return catalogGet('/api/tables/search?q=' + encodeURIComponent(q));
+  }
+
+  function catalogList(dsId, ns, offset) {
+    return catalogGet('/api/tables/list?ds=' + encodeURIComponent(dsId) +
+                      '&namespace=' + encodeURIComponent(ns || '') + '&offset=' + (offset || 0));
+  }
+
+  function catalogDescribe(dsId, name) {
+    return catalogGet('/api/tables/describe?ds=' + encodeURIComponent(dsId) + '&name=' + encodeURIComponent(name));
   }
 
   function loadStarterQuestions() {
@@ -803,7 +829,7 @@
 
   function dsDisplayName(dsId) {
     if (DS_DISPLAY_NAMES[dsId]) return DS_DISPLAY_NAMES[dsId];
-    var entry = store.tableList.find(function (ds) { return ds.id === dsId; });
+    var entry = store.catalog.find(function (ds) { return ds.id === dsId; });
     if (entry && entry.name) return entry.name;
     var errEntry = store.dsErrors.find(function (ds) { return ds.id === dsId; });
     if (errEntry && errEntry.name) return errEntry.name;
@@ -886,6 +912,9 @@
     sendMessage: sendMessage,
     cancelTurn: cancelTurn,
     loadTableList: loadTableList,
+    catalogSearch: catalogSearch,
+    catalogList: catalogList,
+    catalogDescribe: catalogDescribe,
     loadStarterQuestions: loadStarterQuestions,
     startDsHeartbeat: startDsHeartbeat,
     stopDsHeartbeat: stopDsHeartbeat,

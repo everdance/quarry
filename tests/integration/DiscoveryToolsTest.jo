@@ -131,7 +131,59 @@ def discoveryToolsSuite(): Unit receives thisSuite =
       check("search all", tools.searchTables("", "region").result.contains("__uploads__: sales_2024"))
       removeFile(path)
 
+def catalogSuite(): Unit receives thisSuite =
+  suite: "Catalog", () =>
+
+    test: "search ranks exact, prefix, contains, column, comment", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "dbx", [
+        entry("samples", "tpch", "big_orders", ["id"]),
+        noted("samples", "tpch", "notes", ["x"], "lists every order"),
+        entry("samples", "tpch", "customer", ["last_order"]),
+        entry("samples", "tpch", "orders", ["id"]),
+        entry("samples", "tpch", "order", ["id"]) ])
+      val pool = new DbPool([dbx("samples.tpch")], dsn)
+      check("loaded", pool.loadStoredSchema("dbx"))
+      match new Catalog(pool, user([]), "").search("dbx", "Order", 50)
+      case Err(msg) => abort(msg)
+      case Ok(res)  =>
+        checkEquals("ranks", res.hits.map(h => h.rank), [0, 1, 2, 3, 4])
+        checkEquals("names", res.hits.map(h => h.entry.info.name), ["order", "orders", "big_orders", "customer", "notes"])
+        checkEquals("kinds", res.hits.map(h => h.matchKind), ["name", "name", "name", "column", "comment"])
+        checkEquals("column", res.hits[3].columns, ["last_order"])
+        checkEquals("total", res.total, 5)
+      match new Catalog(pool, user([]), "").search("dbx", "order", 2)
+      case Err(msg) => abort(msg)
+      case Ok(res)  =>
+        checkEquals("capped", res.hits.size, 2)
+        checkEquals("total counts all", res.total, 5)
+      cleanup(dsn)
+
+    test: "a limited grant applies to a schema loaded live", () =>
+      val path = tempSqliteWith("CREATE TABLE apples (x INTEGER); CREATE TABLE pears (y INTEGER)")
+      val pool = new DbPool([sqliteDs("s", path)], "")
+      val u = new UserAuth(1, "u", "user", Map("s" ~ new Grant("limited", "a*", false)))
+      match new Catalog(pool, u, "").tables("s", "main", "")
+      case Err(msg)    => abort(msg)
+      case Ok(_ ~ es)  => checkEquals("only granted", es.map(e => e.info.name), ["apples"])
+      removeFile(path)
+
+    test: "hidden and unknown sources give the same error", () =>
+      val path = tempSqliteWith("CREATE TABLE a (x INTEGER)")
+      val pool = new DbPool([sqliteDs("s", path)], "")
+      val c = new Catalog(pool, user(["s"]), "")
+      val hidden  = c.source("s").map(v => v.id) rescue Err(msg) => msg
+      val unknown = c.source("t").map(v => v.id) rescue Err(msg) => msg
+      checkEquals("hidden", hidden, "No data source 's'. Ids are listed in the datasource context.")
+      checkEquals("unknown", unknown, "No data source 't'. Ids are listed in the datasource context.")
+      check("no sources", c.sources().isEmpty)
+      removeFile(path)
+
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+private def noted(catalog: String, schema: String, name: String, cols: List[String], comment: String): TableEntry =
+  new TableEntry(catalog, schema, new TableInfo(name, false, -1, false, comment),
+                 cols.map(c => new Column(c, "string", true, false)))
 
 private def user(blocked: List[String]): UserAuth =
   var grants: Map[String, Grant] = Map()

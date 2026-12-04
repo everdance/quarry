@@ -1,7 +1,10 @@
 // ChatPane — message list, streaming bubbles, composer
 window.AppComponents = window.AppComponents || {};
 window.AppComponents.ChatPane = {
-  components: { 'message-bubble': window.AppComponents.MessageBubble },
+  components: {
+    'message-bubble': window.AppComponents.MessageBubble,
+    'table-finder': window.AppComponents.TableFinder
+  },
   setup: function () {
     var ref = Vue.ref;
     var watch = Vue.watch;
@@ -33,11 +36,9 @@ window.AppComponents.ChatPane = {
       longChatDismissed.value = false;
     });
 
-    // One card per source: its first few tables and how many there are.
+    // The sources shown as chips under the composer.
     var dsGroups = computed(function () {
-      return store.tableList.map(function (ds) {
-        return { id: ds.id, name: ds.name, tables: ds.tables, more: ds.table_count - ds.tables.length };
-      });
+      return store.catalog.map(function (ds) { return { id: ds.id, name: ds.name }; });
     });
 
     var starterPrompts = computed(function () {
@@ -229,31 +230,7 @@ window.AppComponents.ChatPane = {
             </button>
           </div>
           <template v-if="!store.tableListLoading">
-            <div v-if="dsGroups.length || store.dsErrors.length" class="welcome-ds-grid">
-              <div v-for="ds in dsGroups" :key="ds.id" class="welcome-ds-card">
-                <div class="welcome-ds-header">
-                  <span class="ds-status-dot"
-                        :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"></span>
-                  <span class="welcome-ds-name">{{ ds.name }}</span>
-                </div>
-                <div class="welcome-ds-tables">
-                  <button v-for="tbl in ds.tables" :key="tbl"
-                          class="welcome-tbl-chip"
-                          @click="insertTemplate('Show me the first 10 rows from ' + tbl, false); helpOpen = false">
-                    {{ tbl }}
-                  </button>
-                  <span v-if="ds.more > 0" class="welcome-tbl-more">+{{ ds.more }} more</span>
-                </div>
-              </div>
-              <div v-for="ds in store.dsErrors" :key="ds.id" class="welcome-ds-error" :data-tooltip="ds.error">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <line x1="12" y1="8" x2="12" y2="12"></line>
-                  <line x1="12" y1="16" x2="12.01" y2="16"></line>
-                </svg>
-                {{ ds.name }} \u2014 Cannot connect to data source
-              </div>
-            </div>
+            <table-finder @done="helpOpen = false"></table-finder>
             <div v-if="starterPrompts.length" class="welcome-prompts">
               <button v-for="p in starterPrompts" :key="p" class="welcome-prompt-chip"
                       @click="insertTemplate(p, false); helpOpen = false">{{ p }}</button>
@@ -269,31 +246,7 @@ window.AppComponents.ChatPane = {
              class="welcome">
           <template v-if="!store.tableListLoading">
             <div class="welcome-heading">What would you like to explore?</div>
-            <div v-if="dsGroups.length || store.dsErrors.length" class="welcome-ds-grid">
-              <div v-for="ds in dsGroups" :key="ds.id" class="welcome-ds-card">
-                <div class="welcome-ds-header">
-                  <span class="ds-status-dot"
-                        :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"></span>
-                  <span class="welcome-ds-name">{{ ds.name }}</span>
-                </div>
-                <div class="welcome-ds-tables">
-                  <button v-for="tbl in ds.tables" :key="tbl"
-                          class="welcome-tbl-chip"
-                          @click="insertTemplate('Show me the first 10 rows from ' + tbl, false)">
-                    {{ tbl }}
-                  </button>
-                  <span v-if="ds.more > 0" class="welcome-tbl-more">+{{ ds.more }} more</span>
-                </div>
-              </div>
-              <div v-for="ds in store.dsErrors" :key="ds.id" class="welcome-ds-error" :data-tooltip="ds.error">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <line x1="12" y1="8" x2="12" y2="12"></line>
-                  <line x1="12" y1="16" x2="12.01" y2="16"></line>
-                </svg>
-                {{ ds.name }} \u2014 Cannot connect to data source
-              </div>
-            </div>
+            <table-finder></table-finder>
             <div v-if="starterPrompts.length" class="welcome-prompts">
               <button v-for="p in starterPrompts" :key="p" class="welcome-prompt-chip"
                       @click="insertTemplate(p, false)">{{ p }}</button>

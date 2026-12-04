@@ -769,6 +769,90 @@ body.collapsed .opener { display: grid; }
   white-space: pre-wrap; word-break: break-word; max-width: 320px;
   box-shadow: 0 2px 8px rgba(0,0,0,.3); z-index: 100; pointer-events: none;
 }
+/* Table finder (TableFinder.js) */
+.tf { display: flex; flex-direction: column; gap: 14px; }
+.tf-search {
+  display: flex; align-items: center; gap: 8px;
+  border: 1px solid var(--line); border-radius: 8px; padding: 0 12px;
+  background: var(--panel);
+}
+.tf-search:focus-within { border-color: var(--accent); }
+.tf-search svg { width: 15px; height: 15px; flex: none; color: var(--muted); }
+.tf-search input, .tf-filter {
+  flex: 1; border: none; outline: none; background: transparent;
+  font: inherit; font-size: 13px; color: var(--ink); padding: 9px 0;
+}
+.tf-filter {
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: var(--panel);
+}
+.tf-filter:focus { border-color: var(--accent); }
+.tf-count { margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tf-chip-count { color: var(--muted); font-size: 11px; margin-left: 3px; }
+.tf-ns-chip:hover .tf-chip-count { color: inherit; }
+.tf-more {
+  border: none; background: none; padding: 3px 4px; cursor: pointer;
+  font: inherit; font-size: 12px; color: var(--muted);
+}
+.tf-more:hover { color: var(--accent); }
+.tf-load { align-self: flex-start; margin-top: 4px; }
+.tf-pane { display: flex; flex-direction: column; gap: 10px; }
+.tf-crumbs { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
+.tf-back {
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+  width: 26px; height: 26px; cursor: pointer; color: var(--muted); font-size: 14px; line-height: 1; flex: none;
+}
+.tf-back:hover { border-color: var(--accent); color: var(--accent); }
+.tf-crumb {
+  border: none; background: none; padding: 0; cursor: pointer;
+  font: inherit; color: var(--muted);
+}
+.tf-crumb:hover { color: var(--accent); text-decoration: underline; }
+.tf-crumb-cur { color: var(--ink); font-weight: 600; }
+.tf-sep { color: var(--muted); }
+.tf-list { display: flex; flex-direction: column; }
+.tf-row {
+  display: flex; flex-direction: column; gap: 2px; text-align: left;
+  border: none; border-bottom: 1px solid var(--line); background: none;
+  padding: 8px 6px; cursor: pointer; font: inherit; color: var(--ink);
+}
+.tf-row:hover { background: rgba(76,99,182,.06); }
+.tf-row:hover .tf-name { color: var(--accent); }
+.tf-row-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.tf-name {
+  font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tf-src { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; }
+.tf-why {
+  font-size: 12px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tf-tag {
+  font-size: 10px; text-transform: uppercase; letter-spacing: .4px; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; flex: none;
+}
+.tf-note { font-size: 12.5px; color: var(--muted); padding: 8px 6px; }
+.tf-err { color: var(--error); }
+.tf-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.tf-title-name {
+  font-family: var(--mono, ui-monospace, monospace); font-size: 15px; font-weight: 600; color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.tf-comment { font-size: 13px; color: var(--fg); line-height: 1.45; }
+.tf-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.tf-action {
+  padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer;
+}
+.tf-action:hover { border-color: var(--accent); color: var(--accent); }
+.tf-action-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.tf-action-primary:hover { color: #fff; filter: brightness(1.08); }
+.tf-cols { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.tf-cols td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tf-col-name { font-family: var(--mono, ui-monospace, monospace); color: var(--ink); overflow-wrap: anywhere; }
+.tf-col-type { font-family: var(--mono, ui-monospace, monospace); color: var(--muted); }
+.tf-col-ann { color: var(--muted); font-size: 11px; text-align: right; white-space: nowrap; }
+
 .welcome-prompts {
   display: flex; flex-direction: column; gap: 8px;
 }
