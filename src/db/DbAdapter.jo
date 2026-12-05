@@ -7,7 +7,8 @@
   ! Obtain a connection via DbPool.open(dsId).
   ! Always call close() when done — connections are held open until explicitly closed.
   !
-  ! Transaction model: exec() does NOT auto-commit — call commit() explicitly.
+  ! Transaction model: exec() commits each statement (the server only reads;
+  ! exec is for setup and tests — the sandbox drivers do the agent's writes).
   !
   ! Parameter placeholders: always use ? in SQL passed to query() and exec().
   ! Each driver translates to its own native style internally.
@@ -402,8 +403,8 @@ interface DbAdapter
   //]
   def query(sql: String, params: py.List): Result[QueryResult, String]
 
-  //[ Execute a parameterized INSERT / UPDATE / DELETE. Use ? placeholders.
-    ! Does NOT auto-commit — call commit() when ready.
+  //[ Execute a parameterized statement (INSERT / UPDATE / DELETE / DDL) and
+    ! commit it. Use ? placeholders. Returns the affected row count.
   //]
   def exec(sql: String, params: py.List): Result[Int, String]
 

@@ -4,7 +4,7 @@
   !
   ! Placeholder translation: ? in caller SQL → %s for psycopg2.
   ! loadMetadata() — tables, views and columns of the schema from pg_catalog
-  ! script()      — splits on ";", executes each statement, then commits
+  ! exec()        — runs one statement and commits it
 //]
 
 namespace admin.db
@@ -42,8 +42,12 @@ class PostgresAdapter(ds: DataSource)
   def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
     match py.try(cur.execute(translatePlaceholders(sql), params))
-    case Err(e) => Err(e.message)
-    case Ok(_)  => Ok(cur.rowcount.asInt)
+    case Err(e) =>
+      val _ = py.try(conn.rollback())   // leave the connection usable
+      Err(e.message)
+    case Ok(_)  =>
+      conn.commit()
+      Ok(cur.rowcount.asInt)
 
   //[ Tables, views, materialized views and foreign tables in the schema, from
     ! pg_catalog. Row counts are pg_class.reltuples estimates; -1 when the table

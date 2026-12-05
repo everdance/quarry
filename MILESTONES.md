@@ -39,7 +39,7 @@ Long-running queries block the HTTP worker thread and produce no feedback to the
 - **Done**: `Session.since(cursor)` — lock-free per-turn event buffer; safe for concurrent HTTP poll threads.
 - **Done**: Frontend `pollTurn` replaces the streaming body reader; `loadHistory` reconnects automatically to in-progress turns on page reload/navigation.
 - **Done**: UI — animated progress bar on the streaming bubble; pulsing-dot thinking indicator; active tool step label shown mid-stream.
-- **Pending**: Enforce `queryTimeout` from `config.yml` in each DB adapter's `query()` and `exec()` via driver-native timeout parameters (`src/db/*Db.jo`).
+- **Done (4b)**: Query timeout is a per-source setting (`query_timeout`, Data Sources panel), applied natively by each adapter (`src/db/*Db.jo`: Postgres/Redshift `statement_timeout`, MySQL `max_execution_time`, Snowflake `STATEMENT_TIMEOUT_IN_SECONDS`, BigQuery job timeout, ClickHouse `max_execution_time`) and by the sandbox drivers. Databricks relies on the warehouse's own statement timeout; SQLite has none.
 
 ### 5. Pagination & Large Result Performance ✓
 Results were hard-capped at 100 rows for display; the full set is written to a CSV file.
@@ -87,7 +87,7 @@ User personas:
 
 **Datasource hint near input ✓** — Datasource chips (name + green/red status dot) rendered on the right of the hint line below the composer, using existing `dsGroups` and `dsStatusCache`.
 
-**Copy result as Markdown** — Add a "Copy as Markdown table" button to small results. Paste directly into Slack, Notion, email.
+**Copy result as Markdown ✓** — Add a "Copy as Markdown table" button to small results. Paste directly into Slack, Notion, email.
 - `DataPane.js`: add `copyFlash` ref (mirrors `saveFlash`); `copyMarkdown()` builds a GFM table from `dp.columns` + `sortedRows` and calls `navigator.clipboard.writeText()`.
 - Button appears next to "Download CSV" only when `dp.columns.length > 0 && dp.viewMode === 'table'`; flashes "Copied!" for 1.5s.
 - No backend changes.
@@ -125,7 +125,7 @@ When a datasource has hundreds of tables, the full schema context blows the toke
 - Heuristic pre-filter strips temp/staging/backup/archive/date-stamped/versioned tables by name pattern before applying the cap; falls back to full list if filter is too aggressive (< 5 tables left).
 - Dynamic per-query relevance ranking and frontend table browser/pin deferred — static heuristic is sufficient for the individual-user use case.
 
-### 7. Drag & Drop Data Ingestion ✓
+### 5. Drag & Drop Data Ingestion ✓
 Lower the friction for the most common individual-user workflow: "I have a file, I want to ask questions about it."
 
 - Excel (`.xlsx`/`.xls`) confirmed supported end-to-end — backend calls `pandas.read_excel()` via `openpyxl`; frontend file input already accepted these extensions.
@@ -454,11 +454,12 @@ Visual assets (`docs/assets/`):
 
 README rewrite: hero GIF, Docker quick start in under 5 lines, features with screenshots, links into `docs/`.
 
-### 5. Cleanup Found While Planning
-- **CI silently skips Postgres/MySQL/BigQuery tests.** `.github/workflows/ci.yml` starts Postgres and MySQL service containers but sets `_DA_TEST_PG_DSN` / `_DA_TEST_MY_DSN` / `_DA_TEST_BQ_DSN`; the tests read `_DA_TEST_PG_HOST`, `_DA_TEST_MY_HOST`, `_DA_TEST_BQ_PROJECT` etc., so they all report "skipped".
-- `.env.example` still lists per-database credentials nothing reads, and leads with `ANTHROPIC_API_KEY` while `config.yml` uses OpenAI.
-- `src/Config.jo:59` tells users to copy `config.yml.example`, which doesn't exist.
-- This file: section bodies for query timeout (4b) and Copy as Markdown don't match the ✓ in the summary table; Milestone 3 numbering jumps from 4 to 7.
+### 5. Cleanup Found While Planning ✓
+- **CI silently skipped the Postgres/MySQL/BigQuery tests.** The workflow set `_DA_TEST_*_DSN` variables, but the tests read one variable per field (`_DA_TEST_PG_HOST`, …). Fixed. CI now also fails if the Postgres or MySQL suites report "skipped". BigQuery runs once the `BQ_TEST_PROJECT`, `BQ_TEST_DATASET` and `BQ_TEST_CREDENTIALS` (service-account JSON) repository secrets are set.
+- **What the skipped tests hid:** `exec()` on the Postgres, MySQL, Redshift and Snowflake adapters never committed (the interface said "call commit()" but has no `commit()`), so a table created in a test's setup was gone when the test ran. `exec()` now commits each statement. No server code path writes through it.
+- `.env.example` lists only what is read: the provider key (OpenAI first, matching `config.yml`), `ADMIN_PASSWORD`, `GOOGLE_APPLICATION_CREDENTIALS`.
+- `src/Config.jo`: a missing `config.yml` now says to restore it from git (there is no `config.yml.example`).
+- This file: query timeout (4b) and Copy as Markdown bodies marked done; Milestone 3 renumbered (Drag & drop is §5 / M3.5).
 
 ### Open Questions
 - Main audience: individuals on a laptop, or small teams on a shared server? Teams would need HTTPS, reverse-proxy and backup docs.
@@ -491,7 +492,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M3.2 | Table metadata in schema context | High | Medium | ✓ |
 | M3.3 | LLM data feeding strategy | High | Low | ✓ |
 | M3.4 | Schema scoping for large sources | High | High | ✓ partial |
-| M3.6 | Drag & drop + Excel upload | Medium | Low | ✓ |
+| M3.5 | Drag & drop + Excel upload | Medium | Low | ✓ |
 | M4.1 | Dynamic datasource add/remove | Medium | Medium | ✓ |
 | M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
 | M4.3 | Live testing: MySQL, Redshift, ClickHouse, Snowflake, Databricks | High | Medium | pending |
@@ -507,7 +508,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M6.2 | Release & versioning | Medium | Low | pending |
 | M6.3 | Native install (contributors) | Low | Low | pending |
 | M6.4 | Documentation & visual assets | High | Medium | pending |
-| M6.5 | Cleanup found while planning | Medium | Low | pending |
+| M6.5 | Cleanup found while planning | Medium | Low | ✓ |
 
 ---
 

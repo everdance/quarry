@@ -39,14 +39,27 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+    # The tests read one variable per connection field (see the header of
+    # tests/integration/DbAdapterTest.jo). The Postgres and MySQL suites must
+    # run here: "Check nothing was skipped" below fails the job if they don't.
     env:
-      _DA_TEST_PG_DSN: postgresql://postgres:testpass@localhost:5432/testdb
-      _DA_TEST_MY_DSN: mysql://root:testpass@localhost:3306/testdb
+      _DA_TEST_PG_HOST: localhost
+      _DA_TEST_PG_PORT: "5432"
+      _DA_TEST_PG_USER: postgres
+      _DA_TEST_PG_PASSWORD: testpass
+      _DA_TEST_PG_DATABASE: testdb
+      _DA_TEST_PG_SCHEMA: public
+      # 127.0.0.1, not localhost: the MySQL connector would try a Unix socket.
+      _DA_TEST_MY_HOST: 127.0.0.1
+      _DA_TEST_MY_PORT: "3306"
+      _DA_TEST_MY_USER: root
+      _DA_TEST_MY_PASSWORD: testpass
       _DA_TEST_MY_DATABASE: testdb
-      # BigQuery tests require GCP credentials — configure via repository secrets.
-      # Tests are skipped automatically when these are not set.
-      _DA_TEST_BQ_DSN: ${{ secrets.BQ_TEST_DSN }}
+      # BigQuery runs only when these repository secrets are set (project,
+      # dataset, and a service-account key JSON); otherwise it is skipped.
+      _DA_TEST_BQ_PROJECT: ${{ secrets.BQ_TEST_PROJECT }}
       _DA_TEST_BQ_DATASET: ${{ secrets.BQ_TEST_DATASET }}
+      BQ_TEST_CREDENTIALS: ${{ secrets.BQ_TEST_CREDENTIALS }}
 
     steps:
       - name: Checkout
@@ -76,6 +89,12 @@ jobs:
       - name: Install Python dependencies
         run: pip install -r requirements.txt
 
+      - name: BigQuery credentials
+        if: env.BQ_TEST_CREDENTIALS != ''
+        run: |
+          printf '%s' "$BQ_TEST_CREDENTIALS" > "$RUNNER_TEMP/bq.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/bq.json" >> "$GITHUB_ENV"
+
       # ── Build ──────────────────────────────────────────────────────────────
       # Verify every module compiles cleanly before running any tests.
 
@@ -101,7 +120,18 @@ jobs:
       # Hit real SQLite files and the PostgreSQL and MySQL service containers above.
 
       - name: Integration tests
-        run: jo exec test-integration
+        run: jo exec test-integration 2>&1 | tee "$RUNNER_TEMP/integration.log"
+        shell: bash -o pipefail {0}
 
       - name: Sandbox integration tests
-        run: jo exec test-sandbox-integration
+        run: jo exec test-sandbox-integration 2>&1 | tee "$RUNNER_TEMP/sandbox-integration.log"
+        shell: bash -o pipefail {0}
+
+      # The Postgres and MySQL suites print "skipped — set _DA_TEST_…" and pass
+      # when their variables are missing; here that is a misconfiguration.
+      - name: Check nothing was skipped
+        run: |
+          if grep -h "skipped — set _DA_TEST_\(PG\|MY\)_" "$RUNNER_TEMP"/*integration.log; then
+            echo "::error::Postgres or MySQL tests were skipped; check the _DA_TEST_* variables"
+            exit 1
+          fi

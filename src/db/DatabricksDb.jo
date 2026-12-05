@@ -13,8 +13,8 @@
   ! Placeholder style: databricks-sql-connector >= 3.0 uses native `?` parameters,
   ! so SQL is passed through unchanged (`%s` is rejected).
   !
-  ! Transaction model: Databricks SQL supports transactions for Delta tables.
-  ! exec() does not auto-commit — call commit() when ready. script() commits.
+  ! Transaction model: each statement commits on its own (the connector has
+  ! no transactions), so exec() needs no commit.
   !
   ! Query timeout: not enforced at the driver level. Configure statement timeout
   ! directly on the SQL Warehouse in the Databricks UI (Compute → SQL Warehouses

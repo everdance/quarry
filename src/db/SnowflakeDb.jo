@@ -12,8 +12,7 @@
   ! Placeholder style: snowflake-connector-python uses %s (pyformat).
   ! translatePlaceholders() converts ? → %s.
   !
-  ! Transaction model: Snowflake supports transactions. exec() does not
-  ! auto-commit — call commit() after a logical unit of work. script() commits.
+  ! Transaction model: exec() commits each statement.
   !
   ! Identifier case: Snowflake uppercases unquoted identifiers. loadMetadata()
   ! compares the uppercased schema name, so lookups are case-safe.
@@ -51,8 +50,12 @@ class SnowflakeAdapter(ds: DataSource)
   def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
     match py.try(cur.execute(translatePlaceholders(sql), params))
-    case Err(e) => Err(e.message)
-    case Ok(_)  => Ok(cur.rowcount.asInt)
+    case Err(e) =>
+      val _ = py.try(conn.rollback())   // leave the connection usable
+      Err(e.message)
+    case Ok(_)  =>
+      conn.commit()
+      Ok(cur.rowcount.asInt)
 
   //[ Tables and views of the schema from information_schema. Row counts are
     ! information_schema.tables.row_count, which Snowflake keeps exact for

@@ -11,8 +11,7 @@
   ! Placeholder style: redshift_connector uses %s (psycopg2-compatible).
   ! translatePlaceholders() converts ? → %s.
   !
-  ! Transaction model: Redshift supports transactions. exec() does not
-  ! auto-commit — call commit() after a logical unit of work. script() commits.
+  ! Transaction model: exec() commits each statement.
 //]
 
 namespace admin.db
@@ -50,8 +49,12 @@ class RedshiftAdapter(ds: DataSource)
   def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
     match py.try(cur.execute(translatePlaceholders(sql), params))
-    case Err(e) => Err(e.message)
-    case Ok(_)  => Ok(cur.rowcount.asInt)
+    case Err(e) =>
+      val _ = py.try(conn.rollback())   // leave the connection usable
+      Err(e.message)
+    case Ok(_)  =>
+      conn.commit()
+      Ok(cur.rowcount.asInt)
 
   //[ Tables and views of the schema from information_schema. Row counts come
     ! from svv_table_info.tbl_rows, which only lists tables the user may see

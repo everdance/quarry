@@ -4,7 +4,7 @@
   !
   ! Placeholder translation: ? in caller SQL → %s for mysql-connector-python.
   ! loadMetadata() — tables, views and columns from information_schema
-  ! script()       — splits on ";", executes each statement, then commits
+  ! exec()         — runs one statement and commits it
 //]
 
 namespace admin.db
@@ -39,8 +39,12 @@ class MysqlAdapter(ds: DataSource)
   def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
     match py.try(cur.execute(translatePlaceholders(sql), params))
-    case Err(e) => Err(e.message)
-    case Ok(_)  => Ok(cur.rowcount.asInt)
+    case Err(e) =>
+      val _ = py.try(conn.rollback())   // leave the connection usable
+      Err(e.message)
+    case Ok(_)  =>
+      conn.commit()
+      Ok(cur.rowcount.asInt)
 
   //[ Tables and views of the database from information_schema. Row counts are
     ! information_schema.tables.table_rows (an estimate for InnoDB; NULL for views).
