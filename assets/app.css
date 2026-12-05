@@ -847,26 +847,22 @@ body.collapsed .opener { display: grid; }
 .tf-action:hover { border-color: var(--accent); color: var(--accent); }
 .tf-action-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .tf-action-primary:hover { color: #fff; filter: brightness(1.08); }
+.tf-action-primary:disabled { cursor: default; opacity: .85; filter: none; }
+.tf-action-primary { display: inline-flex; align-items: center; gap: 6px; }
+.tf-spinner {
+  width: 11px; height: 11px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.4); border-top-color: #fff;
+  animation: tf-spin .7s linear infinite;
+}
+@keyframes tf-spin { to { transform: rotate(360deg); } }
+.tf-done { align-self: center; font-size: 12px; color: var(--muted); }
 .tf-cols { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .tf-cols td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.tf-col-name { font-family: var(--mono, ui-monospace, monospace); color: var(--ink); overflow-wrap: anywhere; }
-.tf-col-type { font-family: var(--mono, ui-monospace, monospace); color: var(--muted); }
+/* Names keep their width (break-word doesn't shrink the cell's minimum);
+   long types (struct<…>, decimal(38,10)) wrap anywhere instead. */
+.tf-col-name { font-family: var(--mono, ui-monospace, monospace); color: var(--ink); overflow-wrap: break-word; min-width: 120px; }
+.tf-col-type { font-family: var(--mono, ui-monospace, monospace); color: var(--muted); overflow-wrap: anywhere; }
 .tf-col-ann { color: var(--muted); font-size: 11px; text-align: right; white-space: nowrap; }
-
-.welcome-prompts {
-  display: flex; flex-direction: column; gap: 8px;
-}
-.welcome-prompt-chip {
-  display: block; width: fit-content;
-  padding: 7px 14px; border: 1px solid var(--line); border-radius: 20px;
-  background: var(--panel); color: var(--fg);
-  font: inherit; font-size: 13px; cursor: pointer; text-align: left;
-  transition: border-color .12s, color .12s, background .12s;
-}
-.welcome-prompt-chip:hover {
-  border-color: var(--accent); color: var(--accent);
-  background: rgba(76,99,182,.06);
-}
 
 /* ── Admin button ────────────────────────────────────────────────────────── */
 

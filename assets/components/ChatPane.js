@@ -41,10 +41,6 @@ window.AppComponents.ChatPane = {
       return store.catalog.map(function (ds) { return { id: ds.id, name: ds.name }; });
     });
 
-    var starterPrompts = computed(function () {
-      return store.starterQuestions;
-    });
-
     function scrollDown() {
       nextTick(function () {
         if (mainEl.value) mainEl.value.scrollTop = mainEl.value.scrollHeight;
@@ -181,7 +177,6 @@ window.AppComponents.ChatPane = {
       onMainScroll: onMainScroll,
       renderMarkdown: AppUtils.renderMarkdown,
       dsGroups: dsGroups,
-      starterPrompts: starterPrompts,
       insertTemplate: AppStore.insertTemplate,
       helpOpen: helpOpen,
       showScrollBtn: showScrollBtn,
@@ -231,10 +226,6 @@ window.AppComponents.ChatPane = {
           </div>
           <template v-if="!store.tableListLoading">
             <table-finder @done="helpOpen = false"></table-finder>
-            <div v-if="starterPrompts.length" class="welcome-prompts">
-              <button v-for="p in starterPrompts" :key="p" class="welcome-prompt-chip"
-                      @click="insertTemplate(p, false); helpOpen = false">{{ p }}</button>
-            </div>
           </template>
           <div v-else class="welcome-loading"><span class="dot"></span>Loading\u2026</div>
         </div>
@@ -247,10 +238,6 @@ window.AppComponents.ChatPane = {
           <template v-if="!store.tableListLoading">
             <div class="welcome-heading">What would you like to explore?</div>
             <table-finder></table-finder>
-            <div v-if="starterPrompts.length" class="welcome-prompts">
-              <button v-for="p in starterPrompts" :key="p" class="welcome-prompt-chip"
-                      @click="insertTemplate(p, false)">{{ p }}</button>
-            </div>
           </template>
           <div v-else class="welcome-loading"><span class="dot"></span>Loading\u2026</div>
         </div>

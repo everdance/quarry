@@ -3,7 +3,7 @@
   ! What a user may do on each data source: the one place that turns a
   ! source's Scope and the user's grant into an AccessRule (Milestone 5.8).
   ! The prompt listing, the sandbox environment, direct queries, the
-  ! discovery tools, /api/tables and starter questions all go through here.
+  ! discovery tools and the table finder (/api/tables) all go through here.
   !
   !   admin            the source's scope, with write
   !   no grant         the source's scope, read only

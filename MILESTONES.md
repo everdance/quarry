@@ -72,10 +72,7 @@ User personas:
 
 **Timestamps + datasource label ✓** — `relativeTime()` helper renders "just now / Xm / Xh / Xd / Mon D" below each session title in the sidebar. `metaText` in DataPane now includes the datasource display name.
 
-**Suggested starter questions** — The empty state is hardcoded and unhelpful on any non-demo deployment. Render 3–5 starter questions derived from the live schema at load time. One click inserts and sends.
-- **Backend**: new `GET /api/starter-questions` endpoint in `src/SessionHandlers.jo`; calls the LLM with the schema block (same `buildSchemaBlock` output) and a tight prompt to generate 3–5 concrete questions. Returns `{ questions: [...] }`. Results are cached in memory per datasource fingerprint so repeated page loads don't re-call the LLM.
-- **Frontend store** (`assets/store.js`): add `starterQuestions: []`; fetch on `checkAuth` after `loadTableList` resolves.
-- **Frontend UI** (`assets/components/ChatPane.js`): in the empty-chat state, render question chips in place of the current placeholder text. Click calls `AppStore.insertTemplate(text, true)`. Hide once the first message is sent.
+**Suggested starter questions (removed)** — Shown as chips in the empty state, generated from table and column names (not by the LLM, as first planned). Removed once the table finder (M5.7) took over the panel: they were generic ("Show me the first 10 rows from …") and pushed the finder down. `/api/starter-questions` is gone.
 
 ### Weekly Friction
 
@@ -327,7 +324,7 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 **UI** (`assets/components/TableFinder.js`, in the welcome screen and the help overlay)
 - A search box over every source (debounced, from two characters).
 - Source cards with schema chips (or table chips for one-schema sources); a schema opens its table list with a name filter and paging.
-- A table opens its columns, with **Preview rows** (direct query into the data pane), **Ask about it** and **Copy name**.
+- A table opens its columns, with **Preview rows** (direct query into the data pane; the finder stays open, the button shows the query running, then a note that the rows, or the error, are in the data pane), **Ask about it** and **Copy name**.
 
 **Not done:** uploads aren't in the finder (they belong to a session, and direct queries don't run on them). Search doesn't reach schemas that aren't loaded.
 
@@ -361,7 +358,6 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
   - direct queries (403 without access);
   - the discovery tools;
   - `/api/tables`;
-  - starter questions;
   - `/api/datasources/status` (now filtered too, so names and connection errors of hidden sources don't leak).
 - `DbPool.schemas()` no longer takes a blocklist. The metadata cache stays per source, and users' views are filtered on read.
 - The sandbox guard (`SqlGuard.checkIn`) takes a list of `ScopeRule`s, and a table must pass all of them. An empty list allows nothing.
@@ -462,7 +458,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 - **CI silently skips Postgres/MySQL/BigQuery tests.** `.github/workflows/ci.yml` starts Postgres and MySQL service containers but sets `_DA_TEST_PG_DSN` / `_DA_TEST_MY_DSN` / `_DA_TEST_BQ_DSN`; the tests read `_DA_TEST_PG_HOST`, `_DA_TEST_MY_HOST`, `_DA_TEST_BQ_PROJECT` etc., so they all report "skipped".
 - `.env.example` still lists per-database credentials nothing reads, and leads with `ANTHROPIC_API_KEY` while `config.yml` uses OpenAI.
 - `src/Config.jo:59` tells users to copy `config.yml.example`, which doesn't exist.
-- This file: section bodies for query timeout (4b), starter questions and Copy as Markdown don't match the ✓ in the summary table; Milestone 3 numbering jumps from 4 to 7.
+- This file: section bodies for query timeout (4b) and Copy as Markdown don't match the ✓ in the summary table; Milestone 3 numbering jumps from 4 to 7.
 
 ### Open Questions
 - Main audience: individuals on a laptop, or small teams on a shared server? Teams would need HTTPS, reverse-proxy and backup docs.
@@ -489,7 +485,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | UX | Queue input while busy | Medium | Low | ✓ |
 | UX | Datasource hint near input | Low | Low | ✓ |
 | UX | Copy result as Markdown | Medium | Low | ✓ |
-| UX | Suggested starter questions | Medium | Medium | ✓ |
+| UX | Suggested starter questions | Medium | Medium | removed |
 | UX | Multi-result navigation | Medium | Medium | ✓ |
 | M3.1 | Test database suite | High | Medium | pending |
 | M3.2 | Table metadata in schema context | High | Medium | ✓ |

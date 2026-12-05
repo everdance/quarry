@@ -1,7 +1,9 @@
 // TableFinder — the help panel's table finder: search every source the user
 // can see, browse a schema's tables, open one table's columns.
 // Views: overview (source cards) · search hits · one schema's tables · one table.
-// Emits 'done' after an action that moves focus elsewhere (insert / preview).
+// Emits 'done' after Ask about it, which moves focus to the composer. Preview
+// keeps the finder open: its button shows the query running, then where the
+// rows went (the data pane opens beside it).
 window.AppComponents = window.AppComponents || {};
 window.AppComponents.TableFinder = {
   emits: ['done'],
@@ -19,6 +21,7 @@ window.AppComponents.TableFinder = {
     var detail = ref({ loading: false, table: null, error: '' });
     var nsFilter = ref('');
     var copied = ref(false);
+    var previewState = ref('');             // '' | 'running' | 'done'
     var expanded = ref({});                  // source id -> all its schemas shown
     var searchTimer = null;
     var searchSeq = 0;
@@ -38,6 +41,11 @@ window.AppComponents.TableFinder = {
           search.value = { loading: false, hits: data.hits || [], total: data.total || 0, error: data.error || '' };
         });
       }, 200);
+    });
+
+    // runDirectQuery clears directLoading when its result (or error) is shown.
+    watch(function () { return store.dataPane.directLoading; }, function (loading) {
+      if (!loading && previewState.value === 'running') previewState.value = 'done';
     });
 
     function go(next) { back.push(view.value); view.value = next; }
@@ -69,6 +77,7 @@ window.AppComponents.TableFinder = {
     function openTable(ds, dsName, name) {
       go({ kind: 'table', ds: ds, dsName: dsName, name: name });
       copied.value = false;
+      previewState.value = '';
       detail.value = { loading: true, table: null, error: '' };
       var v = view.value;
       AppStore.catalogDescribe(ds, name).then(function (data) {
@@ -77,6 +86,11 @@ window.AppComponents.TableFinder = {
                                   : { loading: false, table: data, error: '' };
       });
     }
+
+    // Sources whose last check failed get only the "Cannot connect" line below.
+    var connected = computed(function () {
+      return store.catalog.filter(function (ds) { return store.dsStatusCache[ds.id] !== false; });
+    });
 
     var shownTables = computed(function () {
       var f = nsFilter.value.trim().toLowerCase();
@@ -106,8 +120,8 @@ window.AppComponents.TableFinder = {
 
     function preview() {
       var v = view.value;
+      previewState.value = 'running';
       AppStore.runDirectQuery(v.ds, 'SELECT * FROM ' + v.name + ' LIMIT 10');
-      ctx.emit('done');
     }
 
     function ask() {
@@ -123,7 +137,7 @@ window.AppComponents.TableFinder = {
 
     return {
       store: store, query: query, view: view, search: search, listing: listing, detail: detail,
-      nsFilter: nsFilter, copied: copied, searching: searching, shownTables: shownTables,
+      nsFilter: nsFilter, copied: copied, previewState: previewState, searching: searching, connected: connected, shownTables: shownTables,
       goBack: goBack, home: home, schemasOf: schemasOf, expand: expand, openNamespace: openNamespace, openTable: openTable, openSource: openSource,
       loadPage: loadPage, rowsText: rowsText, preview: preview, ask: ask, copyName: copyName,
       PAGE: 200
@@ -162,10 +176,9 @@ window.AppComponents.TableFinder = {
 
       <!-- Overview: one card per source -->
       <div v-else-if="view.kind === 'overview'" class="welcome-ds-grid">
-        <div v-for="ds in store.catalog" :key="ds.id" class="welcome-ds-card">
+        <div v-for="ds in connected" :key="ds.id" class="welcome-ds-card">
           <div class="welcome-ds-header">
-            <span class="ds-status-dot"
-                  :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"></span>
+            <span class="ds-status-dot ds-status-ok"></span>
             <span class="welcome-ds-name">{{ ds.name }}</span>
             <span class="tf-count">{{ ds.table_count.toLocaleString() }} {{ ds.table_count === 1 ? 'table' : 'tables' }}</span>
           </div>
@@ -248,9 +261,15 @@ window.AppComponents.TableFinder = {
           </div>
           <div v-if="detail.table.comment" class="tf-comment">{{ detail.table.comment }}</div>
           <div class="tf-actions">
-            <button class="tf-action tf-action-primary" @click="preview">Preview rows</button>
+            <button class="tf-action tf-action-primary" :disabled="previewState === 'running'" @click="preview">
+              <span v-if="previewState === 'running'" class="tf-spinner"></span>
+              {{ previewState === 'running' ? 'Running\u2026' : 'Preview rows' }}
+            </button>
             <button class="tf-action" @click="ask">Ask about it</button>
             <button class="tf-action" @click="copyName">{{ copied ? 'Copied' : 'Copy name' }}</button>
+            <span v-if="previewState === 'done'" class="tf-done" :class="{ 'tf-err': store.dataPane.errorMessage }">
+              {{ store.dataPane.errorMessage ? 'Preview failed: see the data pane \u2192' : 'First 10 rows are in the data pane \u2192' }}
+            </span>
           </div>
           <table class="tf-cols">
             <tr v-for="c in detail.table.columns" :key="c.name">
