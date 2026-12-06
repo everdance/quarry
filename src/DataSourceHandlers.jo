@@ -15,7 +15,6 @@ namespace admin
 import jo.IO.stdout
 import harpe.util.Clock
 import harpe.util.Process
-import harpe.ffi.json
 import harpe.server.Http.Status
 import harpe.server.Http.Mime
 import harpe.server.request
@@ -264,11 +263,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     for pyRow in py.iter(allRows) do
       if rowsSeen < 100 then
         val cells = py.list()
-        for cell in py.iter(pyRow) do
-          match py.try(json.dumps(cell))
-          case Ok(_) => cells.append(cell)
-          // date, datetime, Decimal, …: their text form (dates as ISO).
-          case Err(_) => cells.append(py.module("builtins").str(cell))
+        for cell in py.iter(pyRow) do cells.append(jsonCell(cell))
         rowArr.append(cells)
       rowsSeen = rowsSeen + 1
     val obj = py.dict:

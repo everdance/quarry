@@ -39,9 +39,23 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8
+        env:
+          CLICKHOUSE_USER: default
+          CLICKHOUSE_PASSWORD: testpass
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports:
+          - 8123:8123
+        options: >-
+          --health-cmd "wget -qO- http://localhost:8123/ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
     # The tests read one variable per connection field (see the header of
-    # tests/integration/DbAdapterTest.jo). The Postgres and MySQL suites must
-    # run here: "Check nothing was skipped" below fails the job if they don't.
+    # tests/integration/DbAdapterTest.jo). The Postgres, MySQL and ClickHouse
+    # suites must run here: "Check nothing was skipped" fails the job if not.
     env:
       _DA_TEST_PG_HOST: localhost
       _DA_TEST_PG_PORT: "5432"
@@ -55,6 +69,11 @@ jobs:
       _DA_TEST_MY_USER: root
       _DA_TEST_MY_PASSWORD: testpass
       _DA_TEST_MY_DATABASE: testdb
+      _DA_TEST_CH_HOST: localhost
+      _DA_TEST_CH_PORT: "8123"
+      _DA_TEST_CH_USER: default
+      _DA_TEST_CH_PASSWORD: testpass
+      _DA_TEST_CH_DATABASE: default
       # BigQuery runs only when these repository secrets are set (project,
       # dataset, and a service-account key JSON); otherwise it is skipped.
       _DA_TEST_BQ_PROJECT: ${{ secrets.BQ_TEST_PROJECT }}
@@ -117,7 +136,7 @@ jobs:
         run: jo exec test-sandbox
 
       # ── Integration tests ──────────────────────────────────────────────────
-      # Hit real SQLite files and the PostgreSQL and MySQL service containers above.
+      # Hit real SQLite files and the Postgres, MySQL and ClickHouse containers above.
 
       - name: Integration tests
         run: jo exec test-integration 2>&1 | tee "$RUNNER_TEMP/integration.log"
@@ -127,11 +146,12 @@ jobs:
         run: jo exec test-sandbox-integration 2>&1 | tee "$RUNNER_TEMP/sandbox-integration.log"
         shell: bash -o pipefail {0}
 
-      # The Postgres and MySQL suites print "skipped — set _DA_TEST_…" and pass
-      # when their variables are missing; here that is a misconfiguration.
+      # The Postgres, MySQL and ClickHouse suites print "skipped — set
+      # _DA_TEST_…" and pass when their variables are missing; here that is a
+      # misconfiguration.
       - name: Check nothing was skipped
         run: |
-          if grep -h "skipped — set _DA_TEST_\(PG\|MY\)_" "$RUNNER_TEMP"/*integration.log; then
-            echo "::error::Postgres or MySQL tests were skipped; check the _DA_TEST_* variables"
+          if grep -h "skipped — set _DA_TEST_\(PG\|MY\|CH\)_" "$RUNNER_TEMP"/*integration.log; then
+            echo "::error::Postgres, MySQL or ClickHouse tests were skipped; check the _DA_TEST_* variables"
             exit 1
           fi

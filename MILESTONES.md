@@ -159,6 +159,12 @@ PostgreSQL, SQLite and BigQuery are already covered; Postgres and MySQL also run
 | ClickHouse | `_DA_TEST_CH_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse Cloud trial (port 8443) or local container | used in the app; suite pending |
 | MySQL | `_DA_TEST_MY_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | Local container | ✓ in CI |
 
+**Test layers (step A ✓).**
+- `AdapterContractTest`: the same four checks for every server adapter, from a per-kind fixture. Typed values (date, timestamp, decimal, array) through `jsonCell`, the Data pane's conversion. A second namespace listed and loaded. Bare names reading the default namespace, the one `defaultNamespace` gives the guard (same table name, 1 row there, 2 in the second namespace). Cleanup. SQLite always runs; Postgres, MySQL and ClickHouse run in CI; Snowflake (built the M5.9 way) and Databricks when their variables are set. BigQuery is left out: its free sandbox has no DML.
+- Every live suite (`DbAdapterTest`, `SqlCapImplTest`) ends with a cleanup test that drops its `_da_test_<run>*` tables (jtest has no after-suite hook).
+- CI runs a ClickHouse container next to Postgres and MySQL and fails if any of the three is skipped.
+- Next: B, sandbox driver suites for Snowflake, ClickHouse and Databricks (the drivers that run the agent's queries). C, a manually triggered workflow that runs the warehouse suites from repository secrets.
+
 For each kind:
 - Run `jo exec test-integration` with its env vars set; the suite must report passes, not "skipped".
 - Add, edit and delete it in the Data Sources panel; tables appear without a restart.

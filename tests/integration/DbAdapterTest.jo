@@ -248,6 +248,11 @@ private def pgSuite(): Unit receives thisSuite =
         adapter.close()
         checkEquals("one row", count, 1)
 
+    test: "cleanup drops its test tables", () =>
+      val adapter = openPg(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema)
+      dropTestTables(adapter, tbl)
+      adapter.close()
+
 // ── MySQL ─────────────────────────────────────────────────────────────────────
 
 private def mysqlSuite(): Unit receives thisSuite =
@@ -362,6 +367,11 @@ private def mysqlSuite(): Unit receives thisSuite =
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
+    test: "cleanup drops its test tables", () =>
+      val adapter = openMysql(myHost, myPort, myUser, myPassword, myDatabase)
+      dropTestTables(adapter, tbl)
+      adapter.close()
+
 // ── BigQuery ──────────────────────────────────────────────────────────────────
 
 private def bqSuite(): Unit receives thisSuite =
@@ -448,6 +458,11 @@ private def bqSuite(): Unit receives thisSuite =
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
+    test: "cleanup drops its test tables", () =>
+      val adapter = openBigquery(bqProject, bqDataset)
+      dropTestTables(adapter, tbl)
+      adapter.close()
+
 // ── Snowflake ─────────────────────────────────────────────────────────────────
 
 private def snowflakeSuite(): Unit receives thisSuite =
@@ -532,6 +547,11 @@ private def snowflakeSuite(): Unit receives thisSuite =
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
+    test: "cleanup drops its test tables", () =>
+      val adapter = openSnowflake(sfAccount, sfUser, sfPassword, sfDatabase, sfWarehouse, sfSchema)
+      dropTestTables(adapter, tbl)
+      adapter.close()
+
 // ── ClickHouse ────────────────────────────────────────────────────────────────
 
 private def clickhouseSuite(): Unit receives thisSuite =
@@ -610,6 +630,11 @@ private def clickhouseSuite(): Unit receives thisSuite =
         val cols    = columnsOf(adapter, "no_such_table") rescue Err(msg) => abort(msg)
         adapter.close()
         checkEquals("empty", cols.size, 0)
+
+    test: "cleanup drops its test tables", () =>
+      val adapter = openClickhouse(chHost, chPort, chUser, chPassword, chDatabase)
+      dropTestTables(adapter, tbl)
+      adapter.close()
 
 // ── Databricks ────────────────────────────────────────────────────────────────
 
@@ -699,6 +724,11 @@ private def databricksSuite(): Unit receives thisSuite =
         adapter.close()
         checkEquals("empty", cols.size, 0)
 
+    test: "cleanup drops its test tables", () =>
+      val adapter = openDatabricks(dbHost, dbHttpPath, dbToken, dbSchema)
+      dropTestTables(adapter, tbl)
+      adapter.close()
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 private def openTempSqlite(): DbAdapter ~ String =
@@ -757,6 +787,16 @@ private def openDatabricks(host: String, httpPath: String, token: String, schema
   match DB.connect(ds)
   case Err(msg) => abort(msg)
   case Ok(db)   => db
+
+//[ Drop every table and view whose name starts with prefix (this run's). //]
+private def dropTestTables(adapter: DbAdapter, prefix: String): Unit =
+  val snap = adapter.loadMetadata("", "") rescue Err(msg) => abort(msg)
+  for t in snap.tables do
+    if t.name.toLower.startsWith(prefix.toLower) then
+      val kind = if t.isView then "VIEW" else "TABLE"
+      val _ = adapter.exec("DROP " + kind + " IF EXISTS " + t.name, py.list()) rescue Err(msg) => abort(msg)
+  val after = adapter.loadMetadata("", "") rescue Err(msg) => abort(msg)
+  check("dropped", !after.tables.exists(t => t.name.toLower.startsWith(prefix.toLower)))
 
 private def cleanup(path: String): Unit =
   val _ = py.try(py.module("os").remove(path))

@@ -137,6 +137,15 @@ def supportedKinds: List[String] =
 def sqlDialect(kind: String): String =
   if supportedKinds.contains(kind) then kind else ""
 
+//[ A result cell as a JSON-safe value: JSON-native values as they are; date,
+  ! datetime, Decimal and other driver types as their text form (ISO dates,
+  ! exact decimals). The sandbox's twin is toSqlValue (sandbox/runtime/Driver.jo).
+//]
+def jsonCell(cell: py.Dynamic): py.Dynamic =
+  match py.try(py.module("json").dumps(cell))
+  case Ok(_)  => cell
+  case Err(_) => py.module("builtins").str(cell)
+
 //[ Result of a SELECT query.
   ! rows — Python list of Python row objects; access cells via row[i].asString / .asInt
 //]

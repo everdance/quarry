@@ -173,6 +173,10 @@ private def pgSuite(): Unit receives thisSuite =
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
         check("write denied", isErr(result))
 
+    test: "cleanup drops its test tables", () =>
+      pgExecDirect(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, "DROP TABLE IF EXISTS " + tbl)
+      pgExecDirect(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, "DROP TABLE IF EXISTS " + tbl + "_m")
+
 // ── MySQL ─────────────────────────────────────────────────────────────────────
 
 private def mysqlSuite(): Unit receives thisSuite =
@@ -223,6 +227,10 @@ private def mysqlSuite(): Unit receives thisSuite =
         check("write denied", isErr(result))
         check("mentions write", errMsg(result).contains("Write access denied"))
 
+    test: "cleanup drops its test tables", () =>
+      myExecDirect(myHost, myPort, myUser, myPassword, myDatabase, "DROP TABLE IF EXISTS " + tbl)
+      myExecDirect(myHost, myPort, myUser, myPassword, myDatabase, "DROP TABLE IF EXISTS " + tbl + "_m")
+
 // ── BigQuery ──────────────────────────────────────────────────────────────────
 
 private def bqCapSuite(): Unit receives thisSuite =
@@ -264,6 +272,10 @@ private def bqCapSuite(): Unit receives thisSuite =
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
         check("write denied", isErr(result))
         check("mentions write", errMsg(result).contains("Write access denied"))
+
+    test: "cleanup drops its test tables", () =>
+      bqExecDirect(bqProject, bqDataset, "DROP TABLE IF EXISTS " + tbl)
+      bqExecDirect(bqProject, bqDataset, "DROP TABLE IF EXISTS " + tbl + "_m")
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
