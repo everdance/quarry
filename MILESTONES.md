@@ -388,6 +388,20 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 - The UI hasn't been clicked through.
 - Groups, row- and column-level rules: warehouse grants remain the control for those.
 
+### 9. Snowflake sources span databases ✓
+**Why.** A Snowflake source had a Database field, like Postgres, but a Snowflake session isn't bound to a database. The field limited bare schema entries to one database, and two bugs followed: a qualified first scope entry (`DB.SCHEMA`) was stored whole as the schema name, and wildcards over other databases found nothing (`information_schema.schemata` covers only the session's database).
+
+**Now Snowflake works like Databricks.**
+- No Database field. Scope entries are `DATABASE.SCHEMA` (or `DATABASE.*`, `DB.SCHEMA.TABLE`, `!…`), and saving refuses a bare schema. The first exact entry is the session default, where bare names resolve (`defaultNamespace` splits it, like Databricks' `catalog.schema`). The Host field is labelled Account.
+- Schemas are listed with `SHOW SCHEMAS IN ACCOUNT`, so `ANALYTICS.*` and `*.PUBLIC` work. Database names are uppercased when quoted for `information_schema`, matching Snowflake's unquoted names.
+- The sandbox driver gets the default from the namespace the server sends, not the database/schema fields.
+- **Migration** (`Bootstrap.migrateSnowflakeScopes`, once per source): a saved source with Database `X` gets `X.` added to every bare schema in its scope and in users' limited grants on it; its default becomes `X.<schema>` and the field is cleared. Same tables, same default.
+- **BigQuery**, same split: a first entry `project.dataset` sets a default dataset in another project; the Project ID field stays the billing project. The sandbox driver's timeout used a parameter `QueryJobConfig` doesn't have (`timeout_ms`); it now sets `job_timeout_ms`.
+
+**Tests:** `TableNamesTest` (default from the scope, legacy fallback, BigQuery split, `qualifyScope`, a scope across databases); `DatasourceRepoTest` (the migration, idempotent, Postgres untouched).
+
+**Not done:** a live run against Snowflake (the M4.3 checklist). Key-pair authentication.
+
 ### Open questions
 - Threshold for full-schema-in-prompt: table count, column count, or token estimate?
 - Should a source allow several connection-level defaults (e.g. Postgres multiple databases), or stay one database per source? (Proposed: one database per source; cross-database is a different connection.)
@@ -504,6 +518,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.6 | Discovery tools for the agent | High | Medium | ✓ partial |
 | M5.7 | Table finder in the help panel | Medium | Medium | ✓ |
 | M5.8 | Per-user access on scopes | High | Medium | ✓ |
+| M5.9 | Snowflake sources span databases | Medium | Low | ✓ |
 | M6.1 | Docker image | High | Medium | pending |
 | M6.2 | Release & versioning | Medium | Low | pending |
 | M6.3 | Native install (contributors) | Low | Low | pending |

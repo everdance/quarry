@@ -218,10 +218,15 @@ window.AppComponents.DatasourcesModal = {
 
     function showPort(kind)      { return ['postgres','mysql','redshift','clickhouse'].indexOf(kind) !== -1; }
     function showCreds(kind)     { return kind !== 'sqlite' && kind !== 'bigquery'; }
-    function showDatabase(kind)  { return ['postgres','mysql','redshift','snowflake','clickhouse'].indexOf(kind) !== -1; }
+    // Snowflake has none: a session isn't bound to a database, so the scope
+    // names DATABASE.SCHEMA entries (like Databricks' catalog.schema).
+    function showDatabase(kind)  { return ['postgres','mysql','redshift','clickhouse'].indexOf(kind) !== -1; }
     function showWarehouse(kind) { return kind === 'snowflake'; }
     function showHttpPath(kind)  { return kind === 'databricks'; }
-    function hostLabel(kind)     { return kind === 'sqlite' ? 'File path' : kind === 'bigquery' ? 'Project ID' : 'Host'; }
+    function hostLabel(kind) {
+      return kind === 'sqlite' ? 'File path' : kind === 'bigquery' ? 'Project ID'
+           : kind === 'snowflake' ? 'Account' : 'Host';
+    }
     function passwordLabel(kind) { return kind === 'databricks' ? 'Token' : 'Password'; }
 
     // Scope: the tables a source covers (its access rule). Namespace
@@ -240,19 +245,21 @@ window.AppComponents.DatasourcesModal = {
       if (kind === 'databricks') return 'samples.tpch, samples.*';
       if (extraDatabasesOnly(kind)) return 'optional, e.g. sales, staging_*';
       if (kind === 'bigquery') return 'sales, analytics_*';
-      if (kind === 'snowflake') return 'PUBLIC, STAGING_*';
+      if (kind === 'snowflake') return 'SALES.PUBLIC, SALES.STAGING_*';
       return 'public, sales_*';
     }
     function scopeHelp(kind) {
       var table = kind === 'databricks' || kind === 'snowflake' || kind === 'bigquery'
         ? 'catalog.schema.table' : 'schema.table';
       var rules = '; * and ? wildcards; a full ' + table + ' name covers one table; ' +
-                  'a leading ! excludes (e.g. !' + (kind === 'databricks' ? 'samples.tpch_sf1000*' : 'staging_*') + ').';
+                  'a leading ! excludes (e.g. !' + (kind === 'databricks' ? 'samples.tpch_sf1000*'
+                    : kind === 'snowflake' ? 'SALES.STAGING_TMP' : 'staging_*') + ').';
       if (extraDatabasesOnly(kind)) {
         return 'Comma-separated' + rules + ' Tables in the Database above keep bare names; ' +
                'others are named database.table.';
       }
-      var unit = kind === 'databricks' ? 'catalog.schema' : kind === 'bigquery' ? 'dataset' : 'schema';
+      var unit = kind === 'databricks' ? 'catalog.schema' : kind === 'snowflake' ? 'database.schema'
+               : kind === 'bigquery' ? 'dataset (or project.dataset)' : 'schema';
       return 'Comma-separated ' + unit + ' names' + rules + ' The first entry is the default: ' +
              'its tables keep bare names, others are qualified.' +
              (kind === 'postgres' || kind === 'redshift' ? ' Empty = public.' : '');
@@ -362,7 +369,8 @@ window.AppComponents.DatasourcesModal = {
               <div class="admin-ds-fields2">
                 <label class="admin-ds-field" :class="{ 'admin-ds-span2': !showPort(form.kind) }">
                   <span>{{ hostLabel(form.kind) }}</span>
-                  <input type="text" autocomplete="off" v-model="form.host">
+                  <input type="text" autocomplete="off" v-model="form.host"
+                         :placeholder="form.kind === 'snowflake' ? 'e.g. abc12345.us-east-1 or myorg-myaccount' : ''">
                 </label>
                 <label v-if="showPort(form.kind)" class="admin-ds-field">
                   <span>Port</span>

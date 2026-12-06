@@ -82,8 +82,8 @@ Add, edit, and remove data sources from the **Data Sources** panel. The form sho
 | `sqlite` | File path (relative paths resolve against the app directory) |
 | `postgres` | Host, port (5432), username, password, database, schema |
 | `mysql` | Host, port (3306), username, password, database, schema |
-| `bigquery` | Project ID, dataset; auth via `GOOGLE_APPLICATION_CREDENTIALS` or ADC |
-| `snowflake` | Host (account), username, password, database, schema, warehouse |
+| `bigquery` | Project ID (billing), datasets (`dataset` or `project.dataset`); auth via `GOOGLE_APPLICATION_CREDENTIALS` or ADC |
+| `snowflake` | Account identifier, username, password (or a programmatic access token), warehouse, schemas as `DATABASE.SCHEMA` (the first is the default; several databases allowed) |
 | `redshift` | Host, port (5439), username, password, database, schema |
 | `clickhouse` | Host, port (8123), username, password, database, schema |
 | `databricks` | Host, token, schema, HTTP path |

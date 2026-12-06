@@ -179,22 +179,23 @@ window.AppComponents.TableFinder = {
         <div v-for="ds in connected" :key="ds.id" class="welcome-ds-card">
           <div class="welcome-ds-header">
             <span class="ds-status-dot ds-status-ok"></span>
-            <span class="welcome-ds-name">{{ ds.name }}</span>
+            <span class="welcome-ds-name" :title="ds.name">{{ ds.name }}</span>
             <span class="tf-count">{{ ds.table_count.toLocaleString() }} {{ ds.table_count === 1 ? 'table' : 'tables' }}</span>
           </div>
           <div class="welcome-ds-tables">
             <template v-if="ds.namespaces.length > 1">
               <button v-for="n in schemasOf(ds)" :key="n.name" class="welcome-tbl-chip tf-ns-chip"
+                      :title="n.name + ' \u00b7 ' + n.tables + (n.tables === 1 ? ' table' : ' tables')"
                       @click="openNamespace(ds.id, ds.name, n.name)">
-                {{ n.name }} <span class="tf-chip-count">{{ n.tables }}</span>
+                <span class="tf-chip-name">{{ n.name }}</span><span class="tf-chip-count">{{ n.tables }}</span>
               </button>
               <button v-if="schemasOf(ds).length < ds.namespaces.length" class="tf-more" @click="expand(ds)">
                 +{{ ds.namespaces.length - 6 }} schemas
               </button>
             </template>
             <template v-else>
-              <button v-for="t in ds.tables" :key="t" class="welcome-tbl-chip"
-                      @click="openTable(ds.id, ds.name, t)">{{ t }}</button>
+              <button v-for="t in ds.tables" :key="t" class="welcome-tbl-chip" :title="t"
+                      @click="openTable(ds.id, ds.name, t)"><span class="tf-chip-name">{{ t }}</span></button>
               <button v-if="ds.table_count > ds.tables.length" class="tf-more" @click="openSource(ds)">
                 +{{ ds.table_count - ds.tables.length }} more
               </button>

@@ -2,12 +2,13 @@
   !
   ! Snowflake implementation of DbAdapter via snowflake-connector-python.
   !
-  ! DSN format:   snowflake://user:password@account.region/database?warehouse=WAREHOUSE
-  ! Schema field: Snowflake schema name (e.g. PUBLIC)
+  ! Host field: the account identifier (e.g. abc12345.us-east-1 or org-account).
+  ! No Database field: a session isn't bound to a database. The scope names
+  ! DATABASE.SCHEMA entries; its first entry is the session's default
+  ! (defaultNamespace), where bare table names resolve.
   !
-  ! Authentication uses user/password credentials embedded in the DSN.
-  ! Key-pair auth is not supported; use password auth or OAuth tokens encoded
-  ! as the password component.
+  ! Authentication: user and password. A programmatic access token (PAT) works
+  ! as the password. Key-pair auth is not supported.
   !
   ! Placeholder style: snowflake-connector-python uses %s (pyformat).
   ! translatePlaceholders() converts ? → %s.
@@ -23,11 +24,21 @@ namespace admin.db
 import admin.DataSource
 
 class SnowflakeAdapter(ds: DataSource)
-  private val defaultSchema = ds.schema
+  private val defaultDatabase: String =
+    val c ~ _ = defaultNamespace(ds)
+    c
+  private val defaultSchema: String =
+    val _ ~ s = defaultNamespace(ds)
+    s
   private val conn     =
-    val c = py.module("snowflake.connector").connect(user=ds.user, password=ds.password, account=ds.host,
-                                                     database=ds.database, schema=ds.schema,
-                                                     warehouse=ds.warehouse)
+    val sf = py.module("snowflake.connector")
+    // database/schema only set the session default for bare names.
+    val c =
+      if defaultDatabase != "" then
+        sf.connect(user=ds.user, password=ds.password, account=ds.host,
+                   database=defaultDatabase, schema=defaultSchema, warehouse=ds.warehouse)
+      else
+        sf.connect(user=ds.user, password=ds.password, account=ds.host, warehouse=ds.warehouse)
     if ds.queryTimeout > 0 then
       val cur = c.cursor()
       cur.execute("ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = " + ds.queryTimeout.toString)
@@ -64,24 +75,33 @@ class SnowflakeAdapter(ds: DataSource)
   //[ Schemas of the connection's database (other databases are not browsed). //]
   def listNamespaces(): Result[List[String ~ String], String] =
     val cur = conn.cursor()
-    match py.try(cur.execute("""
-      SELECT catalog_name, schema_name FROM information_schema.schemata
-      WHERE schema_name <> 'INFORMATION_SCHEMA'
-      ORDER BY schema_name
-    """))
+    // Every database the role can see (information_schema.schemata only
+    // covers the session's database), so DB.* and *.PUBLIC scopes work.
+    match py.try(cur.execute("SHOW SCHEMAS IN ACCOUNT"))
     case Err(e) => Err(e.message)
     case Ok(_) =>
+      var dbCol = -1
+      var nmCol = -1
+      var i = 0
+      for d in py.iter(cur.description) do
+        val n = d[0].asString.toLower
+        if n == "database_name" then dbCol = i
+        if n == "name" then nmCol = i
+        i = i + 1
+      if dbCol < 0 || nmCol < 0 then return Err("SHOW SCHEMAS returned no database_name/name columns")
       var out: List[String ~ String] = []
       for row in py.iter(cur.fetchall()) do
-        out = out + (row[0].asString ~ row[1].asString)
+        val s = row[nmCol].asString
+        if s != "INFORMATION_SCHEMA" then out = out + (row[dbCol].asString ~ s)
       Ok(out)
 
   // inSchema "" = the configured schema; inCatalog "" = the connection's database.
   def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
     val schema = if inSchema != "" then inSchema else defaultSchema
-    val infoSchema =
-      if inCatalog == "" then "information_schema"
-      else "\"" + inCatalog.replace("\"", "\"\"") + "\".information_schema"
+    val catalog = if inCatalog != "" then inCatalog else defaultDatabase
+    if catalog == "" then return Err("No database: name the schema as DATABASE.SCHEMA in the scope")
+    // Unquoted Snowflake names are stored uppercase; the scope is case-insensitive.
+    val infoSchema = "\"" + catalog.toUpper.replace("\"", "\"\"") + "\".information_schema"
     val cur = conn.cursor()
     val _ = py.try(cur.execute(
       "SELECT table_name, table_type, row_count, COALESCE(comment, '')" +

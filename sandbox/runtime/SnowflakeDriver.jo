@@ -3,7 +3,7 @@
   ! Snowflake implementation of Driver via snowflake-connector-python.
   !
   ! account:   Snowflake account identifier (e.g. my-account.snowflakecomputing.com)
-  ! database:  Snowflake database name
+  ! database:  default database for bare names ("" = none); from the scope
   ! warehouse: Snowflake virtual warehouse name
   ! schema:    Snowflake schema name (e.g. PUBLIC)
   !
@@ -48,8 +48,14 @@ class SnowflakeDriver(account: String, user: String, password: String, database:
 
   private def connect(): py.Dynamic =
     val sf = py.module("snowflake.connector")
-    match py.try(sf.connect(user=user, password=password, account=account,
-                             database=database, schema=schema, warehouse=warehouse))
+    // database/schema only set the session default for bare names; "" = none.
+    val attempt =
+      if database != "" then
+        py.try(sf.connect(user=user, password=password, account=account,
+                          database=database, schema=schema, warehouse=warehouse))
+      else
+        py.try(sf.connect(user=user, password=password, account=account, warehouse=warehouse))
+    match attempt
     case Err(e)   => abort("SnowflakeDriver: cannot connect: " + e.message)
     case Ok(conn) =>
       if timeoutSecs > 0 then

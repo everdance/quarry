@@ -3,7 +3,8 @@
   ! Google BigQuery implementation of DbAdapter via google-cloud-bigquery.
   !
   ! DSN format:   bigquery://project-id
-  ! Schema field: BigQuery dataset name
+  ! Schema field: the default dataset, "dataset" (in the billing project) or
+  !               "project.dataset" (from the scope's first entry)
   !
   ! Authentication uses Application Default Credentials (ADC). Set
   ! GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json in .env, or run
@@ -29,15 +30,21 @@ namespace admin.db
 import admin.DataSource
 
 class BigqueryAdapter(ds: DataSource)
-  private val project = ds.host
-  private val dataset = ds.schema
+  private val project = ds.host        // billing project: jobs run here
+  // The default dataset (bare names), possibly in another project:
+  // the scope's first entry, "dataset" or "project.dataset".
+  private val defaultProject: String =
+    val p ~ _ = defaultNamespace(ds)
+    p
+  private val dataset: String =
+    val _ ~ d = defaultNamespace(ds)
+    d
   private val bq      = py.module("google.cloud.bigquery")
   private val jobCfg  =
-    if ds.queryTimeout > 0 then
-      bq.QueryJobConfig(default_dataset=project + "." + dataset,
-                        job_timeout_ms=ds.queryTimeout * 1000)
-    else
-      bq.QueryJobConfig(default_dataset=project + "." + dataset)
+    val cfg = bq.QueryJobConfig()
+    if dataset != "" then cfg.default_dataset = defaultProject + "." + dataset
+    if ds.queryTimeout > 0 then cfg.job_timeout_ms = ds.queryTimeout * 1000
+    cfg
   private val client  = py.module("google.cloud.bigquery").Client(project=project)
 
   view DbAdapter
@@ -89,7 +96,7 @@ class BigqueryAdapter(ds: DataSource)
 
   // inCatalog/inSchema "" = the configured project/dataset.
   def loadMetadata(inCatalog: String, inSchema: String): Result[MetaSnapshot, String] =
-    val prj    = if inCatalog != "" then inCatalog else project
+    val prj    = if inCatalog != "" then inCatalog else defaultProject
     val dset   = if inSchema  != "" then inSchema  else dataset
     val prefix = "`" + prj.replace("`", "") + "." + dset.replace("`", "") + "."
     var counts: Map[String, Int] = Map()

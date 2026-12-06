@@ -38,8 +38,10 @@ def isWarehouseKind(kind: String): Bool =
   !   sqlite               "" ~ "main"
   !   mysql, clickhouse    "" ~ database
   !   postgres, redshift   database ~ schema (default "public")
-  !   snowflake            database ~ schema
-  !   bigquery             project  ~ dataset
+  !   snowflake            database ~ schema  (from "database.schema", the
+  !                        scope's first entry; no Database field)
+  !   bigquery             project  ~ dataset (from "project.dataset", or the
+  !                        billing project when the entry is a bare dataset)
   !   databricks           catalog  ~ schema  (from "catalog.schema")
   ! A part is "" when the connection leaves it to the server's default; the
   ! sandbox guard then rejects SQL that names that level explicitly.
@@ -51,10 +53,23 @@ def defaultNamespace(ds: DataSource): String ~ String =
   case "clickhouse" => "" ~ (if ds.database != "" then ds.database else "default")
   case "postgres"   => ds.database ~ (if ds.schema != "" then ds.schema else "public")
   case "redshift"   => ds.database ~ (if ds.schema != "" then ds.schema else "public")
-  case "snowflake"  => ds.database ~ ds.schema
-  case "bigquery"   => ds.host ~ ds.schema
+  case "snowflake"  =>
+    // A source saved before M5.9 keeps its database in the Database field
+    // until Bootstrap.migrateSnowflakeScopes moves it into the scope.
+    if ds.database != "" && !ds.schema.contains(".") then ds.database ~ ds.schema
+    else splitCatalogSchema(ds.schema)
+  case "bigquery"   =>
+    if ds.schema.contains(".") then splitCatalogSchema(ds.schema) else ds.host ~ ds.schema
   case "databricks" => splitCatalogSchema(ds.schema)
   case _            => "" ~ ""
+
+//[ A stored default ("catalog.schema" or "schema") as catalog ~ schema;
+  ! catalog is "" when absent.
+//]
+def splitCatalogSchema(raw: String): String ~ String =
+  val parts = raw.split(".")
+  if parts.size > 1 then parts[0].trim ~ parts[1].trim
+  else "" ~ raw.trim
 
 //[ A table name with the levels its kind has; "" parts mean "the default".
   ! Server-side twin of the sandbox's sandbox.guard.TableRef.
@@ -190,6 +205,21 @@ def scopePatterns(scope: String): List[String] =
   scope.replace("\n", ",").split(",").map(p => p.trim).select(p => p != "" && p != "!")
 
 def hasWildcard(p: String): Bool = p.contains("*") || p.contains("?")
+
+//[ A Snowflake scope written against a Database field, with that database
+  ! added to every bare schema entry (`PUBLIC` → `SALES.PUBLIC`, `!TMP_*` →
+  ! `!SALES.TMP_*`). Entries that already name a database are kept. Used to
+  ! move pre-M5.9 sources (and grants on them) off the Database field.
+//]
+def qualifyScope(scope: String, database: String): String =
+  if database == "" then return scope
+  var out: List[String] = []
+  for p in scopePatterns(scope) do
+    val neg  = p.startsWith("!")
+    val body = if neg then p.substring(1, p.size).trim else p
+    val q    = if body.contains(".") then body else database + "." + body
+    out = out + ((if neg then "!" else "") + q)
+  out.join(", ")
 
 //[ Parts in a kind's fully qualified table name: SQLite `table`; MySQL,
   ! ClickHouse, Postgres, Redshift `schema.table`; the warehouses

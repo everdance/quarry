@@ -89,7 +89,58 @@ def datasourceRepoSuite(): Unit receives thisSuite =
       checkEquals("warehouse cleared", ds.warehouse, "")
       cleanup(dsn)
 
+    test: "a Snowflake source moves its database into the scope (M5.9)", () =>
+      val dsn = freshAdminDb()
+      // Saved before M5.9: Database field, bare schemas in the scope.
+      DatasourceRepo.save(dsn, withScope(makeDs("sf3", "snowflake", warehouse = "WH", httpPath = ""),
+                                         "SAMPLE", "TPCH_SF1", "TPCH_SF1, !TMP_*, OTHER.SALES"))
+      DatasourceRepo.save(dsn, withScope(makeDs("pg", "postgres", warehouse = "", httpPath = ""),
+                                         "app", "public", "public"))
+      val uid = userId(dsn)
+      exec(dsn, "INSERT INTO _sa_user_access (user_id, ds_id, access, scope, can_write) VALUES (?, 'sf3', 'limited', 'TPCH_SF1, OTHER.SALES', 0)",
+           py.list(uid))
+      migrate(dsn)
+      migrate(dsn)   // a second run changes nothing
+      val sf = loadOne(dsn, "sf3")
+      checkEquals("scope", sf.scope, "SAMPLE.TPCH_SF1, !SAMPLE.TMP_*, OTHER.SALES")
+      checkEquals("default", sf.schema, "SAMPLE.TPCH_SF1")
+      checkEquals("database cleared", sf.database, "")
+      checkEquals("warehouse kept", sf.warehouse, "WH")
+      checkEquals("grant", grantScope(dsn, uid, "sf3"), "SAMPLE.TPCH_SF1, OTHER.SALES")
+      val pg = loadOne(dsn, "pg")
+      checkEquals("postgres untouched", pg.database, "app")
+      checkEquals("postgres scope", pg.scope, "public")
+      cleanup(dsn)
+
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+private def withScope(d: DataSource, database: String, schema: String, scope: String): DataSource =
+  new DataSource(id = d.id, name = d.name, kind = d.kind, dsn = d.dsn, host = d.host, port = d.port,
+    user = d.user, password = d.password, database = database, schema = schema,
+    warehouse = d.warehouse, httpPath = d.httpPath, scope = scope, poolSize = 0, queryTimeout = 0)
+
+private def migrate(dsn: String): Unit =
+  val db = DB.openSqlite(dsn)
+  Bootstrap.migrateSnowflakeScopes(db)
+  db.close()
+
+private def exec(dsn: String, sql: String, args: py.List): Unit =
+  val db = DB.openSqlite(dsn)
+  val _ = db.execute(sql, args)
+  db.commit()
+  db.close()
+
+private def userId(dsn: String): Int =
+  val db = DB.openSqlite(dsn)
+  val v = db.execute("SELECT id FROM _sa_users LIMIT 1", py.list()).fetchall()[0][0].asInt
+  db.close()
+  v
+
+private def grantScope(dsn: String, uid: Int, dsId: String): String =
+  val db = DB.openSqlite(dsn)
+  val v = db.execute("SELECT scope FROM _sa_user_access WHERE user_id = ? AND ds_id = ?", py.list(uid, dsId)).fetchall()[0][0].asString
+  db.close()
+  v
 
 private def makeDs(id: String, kind: String, warehouse: String, httpPath: String): DataSource =
   new DataSource(

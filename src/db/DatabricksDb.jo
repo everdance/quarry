@@ -25,12 +25,6 @@ namespace admin.db
 
 import admin.DataSource
 
-// Split the schema field into catalog ~ schema (catalog is "" when absent).
-def splitCatalogSchema(raw: String): String ~ String =
-  val parts = raw.split(".")
-  if parts.size > 1 then parts[0].trim ~ parts[1].trim
-  else "" ~ raw.trim
-
 // Set the session catalog/schema so information_schema and unqualified
 // table names resolve against the configured location.
 private def connectDatabricks(ds: DataSource): py.Dynamic =

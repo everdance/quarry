@@ -96,8 +96,9 @@ private def run(): Unit receives stdout =
       case "sqlite"     => new SqliteDriver(dsn.split("///")[1], timeoutSecs)
       case "postgres"   => new PostgresDriver(host, port, user, password, database, ns.schema, timeoutSecs)
       case "mysql"      => new MySqlDriver(host, port, user, password, database, timeoutSecs)
-      case "bigquery"   => new BigqueryDriver(host, schema, timeoutSecs)
-      case "snowflake"  => new SnowflakeDriver(host, user, password, database, warehouse, schema, timeoutSecs)
+      // Warehouses: the default comes from the scope (ns), not database/schema.
+      case "bigquery"   => new BigqueryDriver(host, ns.catalog, ns.schema, timeoutSecs)
+      case "snowflake"  => new SnowflakeDriver(host, user, password, ns.catalog, warehouse, ns.schema, timeoutSecs)
       case "redshift"   => new RedshiftDriver(host, port, user, password, database, ns.schema, timeoutSecs)
       case "clickhouse" => new ClickhouseDriver(host, port, user, password, database, timeoutSecs)
       case "databricks" => new DatabricksDriver(host, httpPath, password, schema, timeoutSecs)
@@ -372,7 +373,7 @@ section Cap
 
   //[ Construct a SqlCap backed by a BigQuery project/dataset. //]
   def bigquery(id: String, project: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
-    make(id, new BigqueryDriver(project, dataset, 0), tables, new Namespace("bigquery", project, dataset), canWrite)
+    make(id, new BigqueryDriver(project, project, dataset, 0), tables, new Namespace("bigquery", project, dataset), canWrite)
 
   //[ Construct a SqlCap backed by a Snowflake connection. //]
   def snowflake(id: String, account: String, user: String, password: String, database: String, warehouse: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =

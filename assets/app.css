@@ -743,7 +743,11 @@ body.collapsed .opener { display: grid; }
 .welcome-ds-header {
   display: flex; align-items: center; gap: 7px;
 }
-.welcome-ds-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+/* One line: a long name truncates; the count and status dot never wrap. */
+.welcome-ds-name {
+  font-size: 13px; font-weight: 600; color: var(--ink);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .welcome-ds-tables {
   display: flex; flex-wrap: wrap; gap: 6px;
 }
@@ -786,8 +790,15 @@ body.collapsed .opener { display: grid; }
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: var(--panel);
 }
 .tf-filter:focus { border-color: var(--accent); }
-.tf-count { margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.tf-chip-count { color: var(--muted); font-size: 11px; margin-left: 3px; }
+.tf-count {
+  margin-left: auto; flex: none; white-space: nowrap; padding-left: 8px;
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+/* Chips stay on one line: a long schema or table name (Snowflake
+   DATABASE.SCHEMA) truncates, its count stays beside it. */
+.welcome-tbl-chip { display: inline-flex; align-items: baseline; max-width: 100%; min-width: 0; white-space: nowrap; }
+.tf-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tf-chip-count { flex: none; color: var(--muted); font-size: 11px; margin-left: 5px; }
 .tf-ns-chip:hover .tf-chip-count { color: inherit; }
 .tf-more {
   border: none; background: none; padding: 3px 4px; cursor: pointer;

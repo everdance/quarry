@@ -30,9 +30,28 @@ def tableNamesSuite(): Unit receives thisSuite =
         checkEquals("clickhouse", nsOf("clickhouse", "", "", ""), "|default")
         checkEquals("postgres",   nsOf("postgres", "", "app", ""), "app|public")
         checkEquals("pg schema",  nsOf("postgres", "", "app", "sales"), "app|sales")
-        checkEquals("snowflake",  nsOf("snowflake", "", "DB", "PUBLIC"), "DB|PUBLIC")
+        checkEquals("snowflake",  nsOf("snowflake", "", "", "DB.PUBLIC"), "DB|PUBLIC")
         checkEquals("bigquery",   nsOf("bigquery", "proj", "", "ds1"), "proj|ds1")
         checkEquals("databricks", nsOf("databricks", "", "", "samples.tpch"), "samples|tpch")
+
+      test: "snowflake and bigquery take the default from the scope", () =>
+        // Snowflake: the scope's first entry is DATABASE.SCHEMA.
+        val sf = ds("snowflake", "acct", "", scopeDefault("SAMPLE.TPCH_SF1, OTHER.*", "snowflake"))
+        checkEquals("snowflake", nsOf2(sf), "SAMPLE|TPCH_SF1")
+        // A wildcard first entry leaves no default.
+        checkEquals("no default", scopeDefault("OTHER.*", "snowflake"), "")
+        // Saved before M5.9 (Database field, bare schema), until migrated.
+        checkEquals("legacy", nsOf("snowflake", "acct", "DB", "PUBLIC"), "DB|PUBLIC")
+        // BigQuery: a dataset in another project than the billing one.
+        checkEquals("bq other project", nsOf("bigquery", "billing", "", "public-data.samples"), "public-data|samples")
+
+    suite: "qualifyScope", () =>
+      test: "adds the database to bare schema entries only", () =>
+        checkEquals("mixed", qualifyScope("PUBLIC, !TMP_*, OTHER.SALES, A.B.C", "X"),
+                    "X.PUBLIC, !X.TMP_*, OTHER.SALES, A.B.C")
+        checkEquals("newlines", qualifyScope("PUBLIC\nSTAGING_*", "X"), "X.PUBLIC, X.STAGING_*")
+        checkEquals("no database", qualifyScope("PUBLIC", ""), "PUBLIC")
+        checkEquals("empty", qualifyScope("", "X"), "")
 
     suite: "tablesIn", () =>
       val dbx = new SqlNamespace("databricks", "samples", "tpch")
@@ -165,6 +184,18 @@ def tableNamesSuite(): Unit receives thisSuite =
         check("nyctaxi", r.allows(t("samples", "nyctaxi", "trips")))
         check("catalog", !r.allows(t("main", "default", "x")))
 
+      test: "a snowflake scope spans databases", () =>
+        val scope = "SAMPLE.TPCH_SF1, QUARRY_TEST.PUBLIC, ANALYTICS.*"
+        val sf = withScope(ds("snowflake", "acct", "", scopeDefault(scope, "snowflake")), scope)
+        val r = scopeRule(sf)
+        val ns = namespaceOf(sf)
+        check("default", r.allows(ns.resolve(new SqlTableRef("", "", "ORDERS"))))
+        check("other db", r.allows(t("QUARRY_TEST", "PUBLIC", "T1")))
+        check("wildcard db", r.allows(t("ANALYTICS", "SALES", "DEALS")))
+        check("case-insensitive", r.allows(t("analytics", "sales", "deals")))
+        check("outside", !r.allows(t("THIRD", "PUBLIC", "X")))
+        check("other schema", !r.allows(t("SAMPLE", "TPCH_SF10", "ORDERS")))
+
       test: "table-level patterns use the kind's full depth", () =>
         val r = scopeRule(withScope(dbx, "samples.tpch.orders, samples.tpch.line*"))
         check("exact", r.allows(t("samples", "tpch", "orders")))
@@ -241,7 +272,10 @@ private def withScope(d: DataSource, scope: String): DataSource =
 
 // catalog|schema, since pairs have no equality.
 private def nsOf(kind: String, host: String, database: String, schema: String): String =
-  val c ~ s = defaultNamespace(ds(kind, host, database, schema))
+  nsOf2(ds(kind, host, database, schema))
+
+private def nsOf2(d: DataSource): String =
+  val c ~ s = defaultNamespace(d)
   c + "|" + s
 
 private def ds(kind: String, host: String, database: String, schema: String): DataSource =
