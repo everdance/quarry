@@ -320,8 +320,6 @@ textarea {
 #send.stop::before { content: ''; width: 11px; height: 11px; border-radius: 2px; background: #fff; }
 .hint { max-width: 680px; margin: 6px auto 0; color: var(--muted); font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hint > span:first-child { flex: none; }
-.hint-ds-chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.hint-ds-chip { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); }
 .pending { max-width: 680px; margin: 0 auto 7px; display: flex; flex-wrap: wrap; gap: 6px; }
 .composer-attach { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-items: center;
   margin-bottom: 2px; color: var(--muted); border-radius: 50%; }

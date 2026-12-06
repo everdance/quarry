@@ -36,11 +36,6 @@ window.AppComponents.ChatPane = {
       longChatDismissed.value = false;
     });
 
-    // The sources shown as chips under the composer.
-    var dsGroups = computed(function () {
-      return store.catalog.map(function (ds) { return { id: ds.id, name: ds.name }; });
-    });
-
     function scrollDown() {
       nextTick(function () {
         if (mainEl.value) mainEl.value.scrollTop = mainEl.value.scrollHeight;
@@ -176,7 +171,6 @@ window.AppComponents.ChatPane = {
       scrollDown: scrollDown,
       onMainScroll: onMainScroll,
       renderMarkdown: AppUtils.renderMarkdown,
-      dsGroups: dsGroups,
       insertTemplate: AppStore.insertTemplate,
       helpOpen: helpOpen,
       showScrollBtn: showScrollBtn,
@@ -355,11 +349,6 @@ window.AppComponents.ChatPane = {
         </div>
         <div class="hint">
           <span>Enter to send \u00b7 Shift+Enter for new line</span>
-          <span v-if="dsGroups.length" class="hint-ds-chips">
-            <span v-for="ds in dsGroups" :key="ds.id" class="hint-ds-chip">
-              <span class="ds-status-dot" :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"></span>{{ ds.name }}
-            </span>
-          </span>
         </div>
       </footer>
     </div>
