@@ -163,7 +163,12 @@ PostgreSQL, SQLite and BigQuery are already covered; Postgres and MySQL also run
 - `AdapterContractTest`: the same four checks for every server adapter, from a per-kind fixture. Typed values (date, timestamp, decimal, array) through `jsonCell`, the Data pane's conversion. A second namespace listed and loaded. Bare names reading the default namespace, the one `defaultNamespace` gives the guard (same table name, 1 row there, 2 in the second namespace). Cleanup. SQLite always runs; Postgres, MySQL and ClickHouse run in CI; Snowflake (built the M5.9 way) and Databricks when their variables are set. BigQuery is left out: its free sandbox has no DML.
 - Every live suite (`DbAdapterTest`, `SqlCapImplTest`) ends with a cleanup test that drops its `_da_test_<run>*` tables (jtest has no after-suite hook).
 - CI runs a ClickHouse container next to Postgres and MySQL and fails if any of the three is skipped.
-- Next: B, sandbox driver suites for Snowflake, ClickHouse and Databricks (the drivers that run the agent's queries). C, a manually triggered workflow that runs the warehouse suites from repository secrets.
+**Stand-ins and driver checks (step B ✓).**
+- `DriverContractTest` (sandbox): every driver, through the SqlCap a guest gets: an allowed table read and another refused; date, timestamp, decimal and array as text the agent can read; a bare name reading the default namespace; writes only with write access; cleanup. ClickHouse uses the CI container; Snowflake and Databricks use stand-ins, or real accounts when their variables are set.
+- **Snowflake: fakesnow** (`requirements-dev.txt`), which patches `snowflake.connector` and runs Snowflake SQL on DuckDB in process. The server adapter's contract runs on it too, including `SHOW SCHEMAS IN ACCOUNT`. It doesn't list views in `information_schema.tables` and has no `ALTER SESSION` (the query timeout).
+- **Databricks: a fake connector** (`sandbox/tests/integration/fakes/databricks_fake.py`): SQL on DuckDB, rows built by the real connector's own `_convert_arrow_table`, so cells have its types. It checks the driver (connection arguments, results, the guard), not Databricks SQL.
+- **Found on the way:** Databricks returns ARRAY columns as numpy arrays and STRUCT columns as dicts, which both conversions turned into Python reprs (`['a' 'b']`). Arrays, lists and structs are now JSON text (`["a", "b"]`) in `jsonCell` and `toSqlValue`, and numpy scalars plain numbers. Snowflake's schema listing now skips `information_schema` in any case.
+- Next: C, a manually triggered workflow that runs the warehouse suites from repository secrets.
 
 For each kind:
 - Run `jo exec test-integration` with its env vars set; the suite must report passes, not "skipped".

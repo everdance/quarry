@@ -113,7 +113,7 @@ In Jo/Harpe, sandboxing is a compile-time guarantee. If `sqlite3` isn't passed i
 - Jo 0.14 + Harpe
 - `pip install -r requirements.txt`
 
-All DB drivers are bundled in `requirements.txt` (`psycopg2-binary`, `mysql-connector-python`, `google-cloud-bigquery`, `snowflake-connector-python`, `clickhouse-connect`, `databricks-sql-connector`).
+All DB drivers are bundled in `requirements.txt` (`psycopg2-binary`, `mysql-connector-python`, `google-cloud-bigquery`, `snowflake-connector-python`, `clickhouse-connect`, `databricks-sql-connector`). To run the tests, install `requirements-dev.txt` instead: it adds `fakesnow`, which stands in for Snowflake (and, through its DuckDB, for a Databricks warehouse) in the integration tests.
 
 ## License
 

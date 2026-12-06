@@ -92,7 +92,7 @@ class SnowflakeAdapter(ds: DataSource)
       var out: List[String ~ String] = []
       for row in py.iter(cur.fetchall()) do
         val s = row[nmCol].asString
-        if s != "INFORMATION_SCHEMA" then out = out + (row[dbCol].asString ~ s)
+        if s.toUpper != "INFORMATION_SCHEMA" then out = out + (row[dbCol].asString ~ s)
       Ok(out)
 
   // inSchema "" = the configured schema; inCatalog "" = the connection's database.

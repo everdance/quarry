@@ -1,0 +1,278 @@
+//[ DriverContractTest.jo
+  !
+  ! The checks every sandbox driver must pass: these drivers run the agent's
+  ! queries. Run once per kind from a small Fixture, through the SqlCap the
+  ! guest program gets (guard + driver):
+  !
+  !   - an allowed table is read; one outside the cap is refused
+  !   - typed values: a date, a timestamp, a decimal and an array come back
+  !     as "2024-03-05", "2024-03-05 14:30…", 12.5 and JSON ["a", "b"]
+  !   - bare names: a table named the same in the default namespace (1 row)
+  !     and another one (2 rows); a bare name reads the default one, where
+  !     the guard resolved it
+  !   - writes: INSERT works with write access and is refused without it
+  !   - cleanup
+  !
+  ! Stand-ins where no account is set:
+  !   ClickHouse  the CI container (_DA_TEST_CH_*); skipped without it
+  !   Snowflake   fakesnow (Snowflake SQL on DuckDB, in process), or a real
+  !               account when _DA_TEST_SF_ACCOUNT is set
+  !   Databricks  fakes/databricks_fake.py (DuckDB + the connector's own row
+  !               conversion), or a real warehouse when _DA_TEST_DB_HOST is set
+//]
+
+namespace sandbox.tests.integration.DriverContractTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import sandbox.api.*
+import sandbox.runtime.Cap
+import harpe.ffi.os
+
+//[ One kind under test.
+  !   start / stop      set up and remove the stand-in (fakes), if any
+  !   exec(sql)         run setup SQL directly, bypassing the cap
+  !   cap(tables, w)    the cap a guest gets: these tables of the default
+  !                     namespace, w = write access
+  !   dflt              prefix naming the default namespace ("DB.S1.")
+  !   other             prefix naming a second namespace ("DB.S2.")
+  !   createOther / dropOther  that second namespace's DDL
+  !   typedTable(q)     statements creating q (d date, ts timestamp, amount
+  !                     decimal(10,2), tags array) with one row
+  !   intType, suffix   for small (x int) tables
+//]
+private class Fixture(
+  label: String,
+  start: () => Unit,
+  stop: () => Unit,
+  exec: String => Unit,
+  cap: (List[String], Bool) => SqlCap,
+  dflt: String,
+  other: String,
+  createOther: String,
+  dropOther: String,
+  typedTable: String => List[String],
+  intType: String,
+  suffix: String)
+
+def driverContractSuite(): Unit receives thisSuite =
+  suite: "Driver contract", () =>
+    match clickhouseFixture()
+    case Some(f) => contract(f)
+    case None    => test: "ClickHouse skipped — set _DA_TEST_CH_HOST", () => pass
+    contract(snowflakeFixture())
+    contract(databricksFixture())
+
+private def contract(f: Fixture): Unit receives thisSuite =
+  val p = "_da_test_" + py.module("uuid").uuid4().hex.asString.substring(0, 10)
+
+  suite: f.label, () =>
+    thisSuite.beforeSuite = () =>
+      f.start()
+      f.exec(f.createOther)
+      for s in f.typedTable(f.dflt + p + "_t") do f.exec(s)
+      intTable(f, f.dflt + p + "_r", 1)
+      intTable(f, f.other + p + "_r", 2)
+      intTable(f, f.dflt + p + "_w", 0)
+
+    test: "reads an allowed table and refuses others", () =>
+      val ok = f.cap([p + "_r"], false).query("SELECT x FROM " + p + "_r")
+      check("allowed " + errMsg(ok), isOk(ok))
+      val no = f.cap([p + "_r"], false).query("SELECT * FROM " + p + "_t")
+      check("refused", !isOk(no))
+
+    test: "typed values come back as text the agent can read", () =>
+      val r = f.cap([p + "_t"], false).query("SELECT d, ts, amount, tags FROM " + p + "_t")
+      check("query " + errMsg(r), isOk(r))
+      val row = firstRow(r)
+      checkEquals("date", sqlStr(row[0]), "2024-03-05")
+      check("timestamp " + sqlStr(row[1]), sqlStr(row[1]).startsWith("2024-03-05 14:30"))
+      check("decimal " + sqlStr(row[2]), py.module("builtins").float(sqlStr(row[2])).asFloat == 12.5)
+      checkEquals("array " + sqlStr(row[3]), jsonList(sqlStr(row[3])), "['a', 'b']")
+
+    test: "a bare name reads the default namespace", () =>
+      val r = f.cap([p + "_r"], false).query("SELECT COUNT(*) FROM " + p + "_r")
+      check("query " + errMsg(r), isOk(r))
+      // 1: the default namespace's table, not the other one's (2 rows).
+      checkEquals("count", sqlStr(firstRow(r)[0]), "1")
+
+    test: "writes need write access", () =>
+      val denied = f.cap([p + "_w"], false).mutate("INSERT INTO " + p + "_w (x) VALUES (1)")
+      check("denied", !isOk(denied))
+      val done = f.cap([p + "_w"], true).mutate("INSERT INTO " + p + "_w (x) VALUES (7)")
+      check("written " + errMsg(done), isOk(done))
+      val back = f.cap([p + "_w"], false).query("SELECT x FROM " + p + "_w")
+      checkEquals("read back", sqlStr(firstRow(back)[0]), "7")
+
+    test: "cleanup", () =>
+      for t in ["_t", "_r", "_w"] do f.exec("DROP TABLE IF EXISTS " + f.dflt + p + t)
+      f.exec(f.dropOther)
+      f.stop()
+
+// ── fixtures ─────────────────────────────────────────────────────────────────
+
+private def clickhouseFixture(): Option[Fixture] =
+  val host = os.getenv("_DA_TEST_CH_HOST", "")
+  if host == "" then return None
+  val port     = envInt("_DA_TEST_CH_PORT", 8123)
+  val user     = os.getenv("_DA_TEST_CH_USER", "default")
+  val password = os.getenv("_DA_TEST_CH_PASSWORD", "")
+  val database = os.getenv("_DA_TEST_CH_DATABASE", "default")
+  val other    = "_da_test_other"
+  val engine   = " ENGINE = MergeTree ORDER BY tuple()"
+  Some(new Fixture(
+    "ClickHouse",
+    () => pass, () => pass,
+    sql => chExec(host, port, user, password, sql),
+    (tables, w) => Cap.clickhouse("ch", host, port, user, password, database, tables, w),
+    database + ".", other + ".",
+    "CREATE DATABASE IF NOT EXISTS " + other, "DROP DATABASE IF EXISTS " + other,
+    q => ["CREATE TABLE " + q + " (d Date, ts DateTime, amount Decimal(10,2), tags Array(String))" + engine,
+          "INSERT INTO " + q + " VALUES ('2024-03-05', '2024-03-05 14:30:00', 12.50, ['a','b'])"],
+    "Int32", engine))
+
+// fakesnow unless a real account is configured.
+private def snowflakeFixture(): Fixture =
+  val account = os.getenv("_DA_TEST_SF_ACCOUNT", "")
+  val live    = account != ""
+  val acct     = if live then account else "fake"
+  val user     = if live then os.getenv("_DA_TEST_SF_USER", "") else "u"
+  val password = if live then os.getenv("_DA_TEST_SF_PASSWORD", "") else "p"
+  val database = if live then os.getenv("_DA_TEST_SF_DATABASE", "") else "QUARRY_TEST"
+  val schema   = if live then os.getenv("_DA_TEST_SF_SCHEMA", "PUBLIC") else "PUBLIC"
+  val warehouse = os.getenv("_DA_TEST_SF_WAREHOUSE", "")
+  val other    = "_DA_TEST_OTHER"
+  val patch    = py.module("builtins").list()   // holds the fakesnow patch while active
+  new Fixture(
+    if live then "Snowflake" else "Snowflake (fakesnow)",
+    () => if !live then fakesnowStart(patch, database, schema),
+    () => if !live then fakesnowStop(patch),
+    sql => sfExec(acct, user, password, warehouse, sql),
+    (tables, w) => Cap.snowflake("sf", acct, user, password, database, warehouse, schema, tables, w),
+    database + "." + schema + ".", database + "." + other + ".",
+    "CREATE SCHEMA IF NOT EXISTS " + database + "." + other,
+    "DROP SCHEMA IF EXISTS " + database + "." + other + " CASCADE",
+    q => ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP_NTZ, amount NUMBER(10,2), tags ARRAY)",
+          "INSERT INTO " + q + " SELECT '2024-03-05'::DATE, '2024-03-05 14:30:00'::TIMESTAMP_NTZ, 12.50, ARRAY_CONSTRUCT('a','b')"],
+    "NUMBER", "")
+
+// fakes/databricks_fake.py unless a real warehouse is configured.
+private def databricksFixture(): Fixture =
+  val host  = os.getenv("_DA_TEST_DB_HOST", "")
+  val live  = host != ""
+  val fake  = if live then py.module("builtins").dict() else py.module("runpy").run_path(fakePath())
+  val duck  = py.module("builtins").list()    // the fake's DuckDB connection while active
+  val token = if live then os.getenv("_DA_TEST_DB_TOKEN", "") else "tok"
+  val httpPath = if live then os.getenv("_DA_TEST_DB_HTTP_PATH", "") else "/sql/fake"
+  val location = if live then os.getenv("_DA_TEST_DB_SCHEMA", "") else "samples.tpch"
+  val catalog  = if location.contains(".") then location.split(".")[0] else ""
+  val cat      = if catalog != "" then catalog + "." else ""
+  val other    = "_da_test_other"
+  new Fixture(
+    if live then "Databricks" else "Databricks (fake connector)",
+    () => if !live then fakeDbxStart(fake, duck),
+    () => if !live then fakeDbxStop(fake, duck),
+    sql => if live then dbxExec(host, httpPath, token, sql) else duckExec(duck, sql),
+    (tables, w) => Cap.databricks("dbx", if live then host else "fake.host", httpPath, token, location, tables, w),
+    location + ".", cat + other + ".",
+    "CREATE SCHEMA IF NOT EXISTS " + cat + other,
+    "DROP SCHEMA IF EXISTS " + cat + other + " CASCADE",
+    q => dbxTypedTable(live, q),
+    "INT", "")
+
+// Databricks SQL for a real warehouse; DuckDB SQL for the fake.
+private def dbxTypedTable(live: Bool, q: String): List[String] =
+  if live then
+    ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP_NTZ, amount DECIMAL(10,2), tags ARRAY<STRING>)",
+     "INSERT INTO " + q + " VALUES (DATE'2024-03-05', TIMESTAMP_NTZ'2024-03-05 14:30:00', 12.50, array('a','b'))"]
+  else
+    ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP, amount DECIMAL(10,2), tags VARCHAR[])",
+     "INSERT INTO " + q + " VALUES ('2024-03-05', '2024-03-05 14:30:00', 12.50, ['a','b'])"]
+
+// ── stand-ins ────────────────────────────────────────────────────────────────
+
+//[ Patch snowflake.connector with fakesnow and create the default schema.
+  ! The patch is kept in `holder` until fakesnowStop.
+//]
+private def fakesnowStart(holder: py.Dynamic, database: String, schema: String): Unit =
+  val ctx = py.module("fakesnow").patch()
+  val _ = ctx.__enter__()
+  val _ = holder.append(ctx)
+  sfExec("fake", "u", "p", "", "CREATE DATABASE IF NOT EXISTS " + database)
+  sfExec("fake", "u", "p", "", "CREATE SCHEMA IF NOT EXISTS " + database + "." + schema)
+
+private def fakesnowStop(holder: py.Dynamic): Unit =
+  if py.len(holder) > 0 then
+    val none = py.module("json").loads("null")
+    val _ = holder[0].__exit__(none, none, none)
+    val _ = holder.clear()
+
+//[ Install the fake Databricks connector; its DuckDB is kept in `duck`. //]
+private def fakeDbxStart(fake: py.Dynamic, duck: py.Dynamic): Unit =
+  val db = fake["install"].__call__()
+  val _ = duck.append(db)
+  val _ = db.execute("ATTACH ':memory:' AS samples")
+  val _ = db.execute("CREATE SCHEMA samples.tpch")
+
+private def fakeDbxStop(fake: py.Dynamic, duck: py.Dynamic): Unit =
+  val _ = fake["uninstall"].__call__()
+  val _ = duck.clear()
+
+private def duckExec(duck: py.Dynamic, sql: String): Unit =
+  val _ = duck[0].execute(sql)
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+private def fakePath(): String =
+  py.module("os").path.join(py.module("os").getcwd(), "sandbox/tests/integration/fakes/databricks_fake.py").asString
+
+private def intTable(f: Fixture, q: String, n: Int): Unit =
+  f.exec("CREATE TABLE " + q + " (x " + f.intType + ")" + f.suffix)
+  if n > 0 then
+    var rows: List[String] = []
+    for i in 1 to n do rows = rows + ("(" + i.toString + ")")
+    f.exec("INSERT INTO " + q + " VALUES " + rows.join(", "))
+
+private def chExec(host: String, port: Int, user: String, password: String, sql: String): Unit =
+  val client = py.module("clickhouse_connect").get_client(host = host, port = port, username = user, password = password)
+  val _ = client.command(sql)
+  client.close()
+
+private def sfExec(account: String, user: String, password: String, warehouse: String, sql: String): Unit =
+  val conn = py.module("snowflake.connector").connect(account = account, user = user, password = password, warehouse = warehouse)
+  val _ = conn.cursor().execute(sql)
+  conn.close()
+
+private def dbxExec(host: String, httpPath: String, token: String, sql: String): Unit =
+  val conn = py.module("databricks.sql").connect(server_hostname = host, http_path = httpPath, access_token = token)
+  val _ = conn.cursor().execute(sql)
+  conn.close()
+
+//[ A JSON array's items as Python shows them ("['a', 'b']"), or why not. //]
+private def jsonList(text: String): String =
+  match py.try(py.module("json").loads(text))
+  case Ok(v)  => py.module("builtins").str(v).asString
+  case Err(_) => "not JSON"
+
+private def envInt(name: String, dflt: Int): Int =
+  match py.try(py.module("builtins").int(os.getenv(name, "")))
+  case Ok(v)  => v.asInt
+  case Err(_) => dflt
+
+private def isOk(r: SqlResult): Bool =
+  match r
+  case SqlOk(_, _, _) => true
+  case SqlErr(_)      => false
+
+private def errMsg(r: SqlResult): String =
+  match r
+  case SqlErr(m)      => m
+  case SqlOk(_, _, _) => ""
+
+private def firstRow(r: SqlResult): List[SqlValue] =
+  match r
+  case SqlOk(_, rows, _) => if rows.isEmpty then abort("no rows") else rows[0]
+  case SqlErr(m)         => abort(m)

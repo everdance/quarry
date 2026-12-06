@@ -39,9 +39,12 @@ import harpe.ffi.os
   !   createNs / dropNs a second namespace by name ("" = the kind has none)
   !   inNs(ns, t)       how a table in that namespace is written
   !   nsCatalog         the catalog to load that namespace from ("" = default)
+  !   start / stop      set up and remove a stand-in (fakesnow), if any
 //]
 private class Fixture(
   label: String,
+  start: () => Unit,
+  stop: () => Unit,
   ds: DataSource,
   typedTable: String => List[String],
   intTable: (String, Int) => List[String],
@@ -53,10 +56,11 @@ private class Fixture(
 def adapterContractSuite(): Unit receives thisSuite =
   suite: "Adapter contract", () =>
     contract(sqliteFixture())
-    for f in [pgFixture(), mysqlFixture(), clickhouseFixture(), snowflakeFixture(), databricksFixture()] do
+    for f in [pgFixture(), mysqlFixture(), clickhouseFixture(), databricksFixture()] do
       match f
       case Some(fx) => contract(fx)
       case None     => pass
+    contract(snowflakeFixture())
 
 private def contract(f: Fixture): Unit receives thisSuite =
   val p     = "_da_test_" + py.module("uuid").uuid4().hex.asString.substring(0, 10)
@@ -65,6 +69,7 @@ private def contract(f: Fixture): Unit receives thisSuite =
   val dflt  = qualifiedDefault(f.ds)
 
   suite: f.label, () =>
+    thisSuite.beforeSuite = () => f.start()
 
     test: "typed values convert like the Data pane", () =>
       val a = open(f)
@@ -79,6 +84,12 @@ private def contract(f: Fixture): Unit receives thisSuite =
       check("timestamp " + b.str(cells[1]).asString, b.str(cells[1]).asString.startsWith("2024-03-05 14:30"))
       check("decimal " + b.str(cells[2]).asString, b.float(cells[2]).asFloat == 12.5)
       check("row is JSON", py.try(py.module("json").dumps(cells)) is Ok(_))
+      // Arrays come back as JSON text, whatever the driver returned.
+      if py.len(cells) > 3 then
+        val tags = match py.try(py.module("json").loads(cells[3]))
+          case Ok(v)  => b.str(v).asString
+          case Err(_) => "not JSON"
+        checkEquals("array " + b.str(cells[3]).asString, tags, "['a', 'b']")
 
     if hasNs then
       test: "a second namespace is listed and loaded", () =>
@@ -113,13 +124,14 @@ private def contract(f: Fixture): Unit receives thisSuite =
       val snap = a.loadMetadata("", "") rescue Err(msg) => abort(msg)
       a.close()
       check("gone", !snap.tables.exists(t => t.name.toLower.startsWith(p)))
+      f.stop()
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
 private def sqliteFixture(): Fixture =
   val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
   new Fixture(
-    "SQLite",
+    "SQLite", () => pass, () => pass,
     makeDs("sqlite", dsn = "sqlite:///" + ret[1].asString),
     q => ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP, amount NUMERIC)",
           "INSERT INTO " + q + " VALUES ('2024-03-05', '2024-03-05 14:30:00', 12.50)"],
@@ -130,7 +142,7 @@ private def pgFixture(): Option[Fixture] =
   val host = os.getenv("_DA_TEST_PG_HOST", "")
   if host == "" then return None
   Some(new Fixture(
-    "PostgreSQL",
+    "PostgreSQL", () => pass, () => pass,
     makeDs("postgres", host = host, port = envInt("_DA_TEST_PG_PORT", 5432),
            user = os.getenv("_DA_TEST_PG_USER", ""), password = os.getenv("_DA_TEST_PG_PASSWORD", ""),
            database = os.getenv("_DA_TEST_PG_DATABASE", ""), schema = os.getenv("_DA_TEST_PG_SCHEMA", "public")),
@@ -144,7 +156,7 @@ private def mysqlFixture(): Option[Fixture] =
   val host = os.getenv("_DA_TEST_MY_HOST", "")
   if host == "" then return None
   Some(new Fixture(
-    "MySQL",
+    "MySQL", () => pass, () => pass,
     makeDs("mysql", host = host, port = envInt("_DA_TEST_MY_PORT", 3306),
            user = os.getenv("_DA_TEST_MY_USER", ""), password = os.getenv("_DA_TEST_MY_PASSWORD", ""),
            database = os.getenv("_DA_TEST_MY_DATABASE", "")),
@@ -159,7 +171,7 @@ private def clickhouseFixture(): Option[Fixture] =
   if host == "" then return None
   val engine = " ENGINE = MergeTree ORDER BY tuple()"
   Some(new Fixture(
-    "ClickHouse",
+    "ClickHouse", () => pass, () => pass,
     makeDs("clickhouse", host = host, port = envInt("_DA_TEST_CH_PORT", 8123),
            user = os.getenv("_DA_TEST_CH_USER", "default"), password = os.getenv("_DA_TEST_CH_PASSWORD", ""),
            database = os.getenv("_DA_TEST_CH_DATABASE", "default")),
@@ -170,21 +182,45 @@ private def clickhouseFixture(): Option[Fixture] =
     (ns, t) => ns + "." + t, ""))
 
 // Built the M5.9 way: no Database field, the default is DATABASE.SCHEMA.
-private def snowflakeFixture(): Option[Fixture] =
-  val account = os.getenv("_DA_TEST_SF_ACCOUNT", "")
-  if account == "" then return None
-  val database = os.getenv("_DA_TEST_SF_DATABASE", "")
-  Some(new Fixture(
-    "Snowflake",
-    makeDs("snowflake", host = account,
-           user = os.getenv("_DA_TEST_SF_USER", ""), password = os.getenv("_DA_TEST_SF_PASSWORD", ""),
-           schema = database + "." + os.getenv("_DA_TEST_SF_SCHEMA", "PUBLIC"),
+// A real account when _DA_TEST_SF_ACCOUNT is set, else fakesnow (Snowflake
+// SQL on DuckDB, in process): it lists schemas with SHOW SCHEMAS IN ACCOUNT
+// and answers information_schema like Snowflake, minus views.
+private def snowflakeFixture(): Fixture =
+  val account  = os.getenv("_DA_TEST_SF_ACCOUNT", "")
+  val live     = account != ""
+  val database = if live then os.getenv("_DA_TEST_SF_DATABASE", "") else "QUARRY_TEST"
+  val patch    = py.module("builtins").list()   // holds the fakesnow patch while active
+  new Fixture(
+    if live then "Snowflake" else "Snowflake (fakesnow)",
+    () => if !live then fakesnowStart(patch, database),
+    () => if !live then fakesnowStop(patch),
+    makeDs("snowflake", host = if live then account else "fake",
+           user = if live then os.getenv("_DA_TEST_SF_USER", "") else "u",
+           password = if live then os.getenv("_DA_TEST_SF_PASSWORD", "") else "p",
+           schema = database + "." + (if live then os.getenv("_DA_TEST_SF_SCHEMA", "PUBLIC") else "PUBLIC"),
            warehouse = os.getenv("_DA_TEST_SF_WAREHOUSE", "")),
     q => ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP_NTZ, amount NUMBER(10,2), tags ARRAY)",
           "INSERT INTO " + q + " SELECT '2024-03-05'::DATE, '2024-03-05 14:30:00'::TIMESTAMP_NTZ, 12.50, ARRAY_CONSTRUCT('a','b')"],
     (q, n) => intTable(q, "NUMBER", "", n),
     ns => "CREATE SCHEMA " + database + "." + ns, ns => "DROP SCHEMA IF EXISTS " + database + "." + ns + " CASCADE",
-    (ns, t) => database + "." + ns + "." + t, database))
+    (ns, t) => database + "." + ns + "." + t, database)
+
+//[ Patch snowflake.connector with fakesnow (kept in holder) and create the
+  ! database; fakesnow gives it a PUBLIC schema.
+//]
+private def fakesnowStart(holder: py.Dynamic, database: String): Unit =
+  val ctx = py.module("fakesnow").patch()
+  val _ = ctx.__enter__()
+  val _ = holder.append(ctx)
+  val conn = py.module("snowflake.connector").connect(account = "fake", user = "u", password = "p")
+  val _ = conn.cursor().execute("CREATE DATABASE IF NOT EXISTS " + database)
+  conn.close()
+
+private def fakesnowStop(holder: py.Dynamic): Unit =
+  if py.len(holder) > 0 then
+    val none = py.module("json").loads("null")
+    val _ = holder[0].__exit__(none, none, none)
+    val _ = holder.clear()
 
 private def databricksFixture(): Option[Fixture] =
   val host = os.getenv("_DA_TEST_DB_HOST", "")
@@ -193,7 +229,7 @@ private def databricksFixture(): Option[Fixture] =
   val catalog ~ _ = splitCatalogSchema(schema)
   val cat = if catalog != "" then catalog + "." else ""
   Some(new Fixture(
-    "Databricks",
+    "Databricks", () => pass, () => pass,
     makeDs("databricks", host = host, password = os.getenv("_DA_TEST_DB_TOKEN", ""),
            schema = schema, httpPath = os.getenv("_DA_TEST_DB_HTTP_PATH", "")),
     q => ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP_NTZ, amount DECIMAL(10,2), tags ARRAY<STRING>)",

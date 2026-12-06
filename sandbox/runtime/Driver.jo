@@ -24,13 +24,29 @@ end
 
 //[ Map a raw Python cell value to a typed SqlValue.
   ! bool must be checked before int — Python bool subclasses int in Python.
-  ! Anything else that isn't None (str, date, datetime, Decimal, UUID, …)
-  ! becomes SqlText of its str() form: dates as ISO text, Decimal exactly.
+  ! numpy values (Databricks returns arrays as numpy arrays, numbers can be
+  ! numpy scalars) become plain Python first. Arrays, lists and structs
+  ! become SqlText of their JSON (["a", "b"], {"k": 1}). Anything else that
+  ! isn't None (str, date, datetime, Decimal, UUID, …) becomes SqlText of its
+  ! str() form: dates as ISO text, Decimal exactly.
 //]
-def toSqlValue(raw: py.Dynamic): SqlValue =
-  val b = py.module("builtins")
+def toSqlValue(cell: py.Dynamic): SqlValue =
+  val b   = py.module("builtins")
+  val raw = plainValue(cell)
   if b.isinstance(raw, b.bool).asBool then SqlBool(raw.asBool)
   else if b.isinstance(raw, b.int).asBool then SqlLong(raw.asInt) // TODO: how to split to int/long
   else if b.isinstance(raw, b.float).asBool then SqlFloat(raw.asFloat)
   else if raw.isNone then SqlNull
+  else if isComposite(raw) then SqlText(py.module("json").dumps(raw, default = b.str).asString)
   else SqlText(b.str(raw).asString)
+
+//[ A numpy array or scalar as plain Python (list, int, float, …); other
+  ! values unchanged. Strings have no tolist, so they pass through.
+//]
+private def plainValue(v: py.Dynamic): py.Dynamic =
+  val b = py.module("builtins")
+  if b.hasattr(v, "tolist").asBool && !b.isinstance(v, b.str).asBool then v.tolist() else v
+
+private def isComposite(v: py.Dynamic): Bool =
+  val b = py.module("builtins")
+  b.isinstance(v, b.list).asBool || b.isinstance(v, b.tuple).asBool || b.isinstance(v, b.dict).asBool

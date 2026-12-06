@@ -33,6 +33,14 @@ def sqlCapSuite(): Unit receives thisSuite =
         checkEquals("none", show(toSqlValue(py.module("json").loads("null"))), "null")
         checkEquals("text None", show(toSqlValue(py.dynamic("None"))), "text:None")
         checkEquals("int", show(toSqlValue(py.dynamic(3))), "long:3")
+
+      test: "arrays, structs and numpy values become JSON or plain numbers", () =>
+        val np = py.module("numpy")
+        checkEquals("numpy array", show(toSqlValue(np.array(py.list("a", "b"), dtype = "object"))), "text:[\"a\", \"b\"]")
+        checkEquals("list", show(toSqlValue(py.dynamic(py.list(1, 2)))), "text:[1, 2]")
+        checkEquals("struct", show(toSqlValue(py.module("json").loads("{\"k\": 1}"))), "text:{\"k\": 1}")
+        checkEquals("numpy int", show(toSqlValue(np.int64(7))), "long:7")
+        checkEquals("nested date", show(toSqlValue(py.dynamic(py.list(py.module("datetime").date(2024, 3, 5))))), "text:[\"2024-03-05\"]")
     suite: "SQLite", () =>
       sqliteSuite()
     suite: "PostgreSQL", () =>
