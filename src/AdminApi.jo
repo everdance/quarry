@@ -208,9 +208,7 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     if id == "" || name == "" || kind == "" then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id, name, and kind are required\"}")
 
-    val validKinds = ["sqlite", "postgres", "mysql", "bigquery", "snowflake",
-                      "redshift", "clickhouse", "databricks"]
-    if !validKinds.contains(kind) then
+    if !supportedKinds.contains(kind) then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"unsupported datasource kind\"}")
 
     val hostRaw  = body.get("host", "").asString

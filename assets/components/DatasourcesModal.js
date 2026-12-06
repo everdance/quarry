@@ -19,8 +19,8 @@ window.AppComponents.DatasourcesModal = {
     var store = AppStore.store;
 
     var KINDS = ['postgres', 'mysql', 'sqlite', 'bigquery', 'snowflake',
-                 'redshift', 'clickhouse', 'databricks'];
-    var DEFAULT_PORTS = { postgres: 5432, redshift: 5439, mysql: 3306, clickhouse: 8123 };
+                 'clickhouse', 'databricks'];
+    var DEFAULT_PORTS = { postgres: 5432, mysql: 3306, clickhouse: 8123 };
 
     var view        = ref('list');     // 'list' | 'form'
     var datasources = ref([]);
@@ -216,11 +216,11 @@ window.AppComponents.DatasourcesModal = {
 
     // ── field helpers (by kind) ──────────────────────────────────────────────
 
-    function showPort(kind)      { return ['postgres','mysql','redshift','clickhouse'].indexOf(kind) !== -1; }
+    function showPort(kind)      { return ['postgres','mysql','clickhouse'].indexOf(kind) !== -1; }
     function showCreds(kind)     { return kind !== 'sqlite' && kind !== 'bigquery'; }
     // Snowflake has none: a session isn't bound to a database, so the scope
     // names DATABASE.SCHEMA entries (like Databricks' catalog.schema).
-    function showDatabase(kind)  { return ['postgres','mysql','redshift','clickhouse'].indexOf(kind) !== -1; }
+    function showDatabase(kind)  { return ['postgres','mysql','clickhouse'].indexOf(kind) !== -1; }
     function showWarehouse(kind) { return kind === 'snowflake'; }
     function showHttpPath(kind)  { return kind === 'databricks'; }
     function hostLabel(kind) {
@@ -262,7 +262,7 @@ window.AppComponents.DatasourcesModal = {
                : kind === 'bigquery' ? 'dataset (or project.dataset)' : 'schema';
       return 'Comma-separated ' + unit + ' names' + rules + ' The first entry is the default: ' +
              'its tables keep bare names, others are qualified.' +
-             (kind === 'postgres' || kind === 'redshift' ? ' Empty = public.' : '');
+             (kind === 'postgres' ? ' Empty = public.' : '');
     }
 
 

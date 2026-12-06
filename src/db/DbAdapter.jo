@@ -1,8 +1,7 @@
 //[ DbAdapter.jo
   !
   ! Interface for a live database connection. Abstracts the underlying driver
-  ! (SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift,
-  ! ClickHouse, Databricks).
+  ! (SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, ClickHouse, Databricks).
   !
   ! Obtain a connection via DbPool.open(dsId).
   ! Always call close() when done — connections are held open until explicitly closed.
@@ -37,7 +36,7 @@ def isWarehouseKind(kind: String): Bool =
   ! using only the levels the kind has (the name model in MILESTONES.md, M5):
   !   sqlite               "" ~ "main"
   !   mysql, clickhouse    "" ~ database
-  !   postgres, redshift   database ~ schema (default "public")
+  !   postgres             database ~ schema (default "public")
   !   snowflake            database ~ schema  (from "database.schema", the
   !                        scope's first entry; no Database field)
   !   bigquery             project  ~ dataset (from "project.dataset", or the
@@ -52,7 +51,6 @@ def defaultNamespace(ds: DataSource): String ~ String =
   case "mysql"      => "" ~ ds.database
   case "clickhouse" => "" ~ (if ds.database != "" then ds.database else "default")
   case "postgres"   => ds.database ~ (if ds.schema != "" then ds.schema else "public")
-  case "redshift"   => ds.database ~ (if ds.schema != "" then ds.schema else "public")
   case "snowflake"  =>
     // A source saved before M5.9 keeps its database in the Database field
     // until Bootstrap.migrateSnowflakeScopes moves it into the scope.
@@ -129,11 +127,15 @@ def tablesIn(sql: String, ns: SqlNamespace): List[String] =
     case Err(_)  => []
     case Ok(refs) => refs.map(r => r.qualified).sortBy(n => n)
 
+//[ The data source kinds Quarry connects to. A source of another kind (e.g.
+  ! Redshift, removed in M5.10) is skipped when sources are loaded.
+//]
+def supportedKinds: List[String] =
+  ["sqlite", "postgres", "mysql", "clickhouse", "snowflake", "bigquery", "databricks"]
+
 //[ sqlglot dialect for a kind's SQL (identifier quoting, name parsing). //]
 def sqlDialect(kind: String): String =
-  val known = ["sqlite", "postgres", "redshift", "mysql", "clickhouse",
-               "snowflake", "bigquery", "databricks"]
-  if known.contains(kind) then kind else ""
+  if supportedKinds.contains(kind) then kind else ""
 
 //[ Result of a SELECT query.
   ! rows — Python list of Python row objects; access cells via row[i].asString / .asInt
@@ -222,13 +224,13 @@ def qualifyScope(scope: String, database: String): String =
   out.join(", ")
 
 //[ Parts in a kind's fully qualified table name: SQLite `table`; MySQL,
-  ! ClickHouse, Postgres, Redshift `schema.table`; the warehouses
+  ! ClickHouse, Postgres `schema.table`; the warehouses
   ! `catalog.schema.table`.
 //]
 def nameDepth(kind: String): Int =
   match kind
   case "sqlite"                                         => 1
-  case "mysql" | "clickhouse" | "postgres" | "redshift" => 2
+  case "mysql" | "clickhouse" | "postgres" => 2
   case _                                                => 3
 
 //[ The namespace part of a pattern (its parts before the table, when it has
@@ -793,10 +795,6 @@ section DB
     case "snowflake" =>
       match py.try(new SnowflakeAdapter(ds))
       case Err(e) => Err("Cannot connect to Snowflake: " + e.message)
-      case Ok(a)  => Ok(a)
-    case "redshift" =>
-      match py.try(new RedshiftAdapter(ds))
-      case Err(e) => Err("Cannot connect to Redshift: " + e.message)
       case Ok(a)  => Ok(a)
     case "clickhouse" =>
       match py.try(new ClickhouseAdapter(ds))

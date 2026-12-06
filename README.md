@@ -5,7 +5,7 @@ Quarry is an LLM-powered data agent built on the [Harpe](https://harpe.dev) / [J
 ## Features
 
 - **Natural-language SQL** — ask questions in plain English; the agent writes and runs the SQL
-- **Multi-database** — connect SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, Redshift, ClickHouse, or Databricks; the agent can query across all of them in one session
+- **Multi-database** — connect SQLite, PostgreSQL, MySQL, BigQuery, Snowflake, ClickHouse, or Databricks; the agent can query across all of them in one session
 - **Capability-based sandbox** — LLM-generated code is compiled against a narrow `SqlCap` interface; it cannot import database drivers, touch the filesystem, or bypass privilege checks
 - **Two-layer SQL enforcement** — compile-time (harpe) + runtime AST validation via [sqlglot](https://github.com/tobymao/sqlglot); DDL and cross-table access are blocked before execution
 - **Per-user privilege control** — admin panel to manage users, assign read/write access, and restrict datasource access per user
@@ -84,7 +84,6 @@ Add, edit, and remove data sources from the **Data Sources** panel. The form sho
 | `mysql` | Host, port (3306), username, password, database, schema |
 | `bigquery` | Project ID (billing), datasets (`dataset` or `project.dataset`); auth via `GOOGLE_APPLICATION_CREDENTIALS` or ADC |
 | `snowflake` | Account identifier, username, password (or a programmatic access token), warehouse, schemas as `DATABASE.SCHEMA` (the first is the default; several databases allowed) |
-| `redshift` | Host, port (5439), username, password, database, schema |
 | `clickhouse` | Host, port (8123), username, password, database, schema |
 | `databricks` | Host, token, schema, HTTP path |
 
@@ -114,7 +113,7 @@ In Jo/Harpe, sandboxing is a compile-time guarantee. If `sqlite3` isn't passed i
 - Jo 0.14 + Harpe
 - `pip install -r requirements.txt`
 
-All DB drivers are bundled in `requirements.txt` (`psycopg2-binary`, `mysql-connector-python`, `google-cloud-bigquery`, `snowflake-connector-python`, `redshift_connector`, `clickhouse-connect`, `databricks-sql-connector`).
+All DB drivers are bundled in `requirements.txt` (`psycopg2-binary`, `mysql-connector-python`, `google-cloud-bigquery`, `snowflake-connector-python`, `clickhouse-connect`, `databricks-sql-connector`).
 
 ## License
 

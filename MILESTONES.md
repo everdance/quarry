@@ -85,7 +85,7 @@ User personas:
 
 **Queue input while agent is thinking ✓** — Textarea stays enabled during a turn with "Type to queue next message…" placeholder. Enter queues the text; a dismissable banner previews it. Auto-sent on `turnFinish`; cleared on interrupted/failed.
 
-**Datasource hint near input ✓** — Datasource chips (name + green/red status dot) rendered on the right of the hint line below the composer, using existing `dsGroups` and `dsStatusCache`.
+**Datasource hint near input (removed)** — Datasource chips (name + green/red status dot) on the right of the hint line below the composer. Removed: the help panel's table finder lists the sources and hides disconnected ones, and a failing source still shows its "Cannot connect" line there.
 
 **Copy result as Markdown ✓** — Add a "Copy as Markdown table" button to small results. Paste directly into Slack, Notion, email.
 - `DataPane.js`: add `copyFlash` ref (mirrors `saveFlash`); `copyMarkdown()` builds a GFM table from `dp.columns` + `sortedRows` and calls `navigator.clipboard.writeText()`.
@@ -150,15 +150,14 @@ Add and remove datasources at runtime via the admin API without restarting the s
 Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres instead of SQLite. Low priority — SQLite is fine for individual use; this matters only if someone deploys for a small team.
 
 ### 3. Live Testing of Other Data Sources
-PostgreSQL, SQLite and BigQuery are already covered. The remaining five kinds have adapters and integration tests, but the tests skip unless their env vars are set, so none of them has been run end-to-end against a real instance.
+PostgreSQL, SQLite and BigQuery are already covered; Postgres and MySQL also run in CI against service containers (M6.5). The warehouse suites skip unless their env vars are set. Databricks, Snowflake and ClickHouse have been used end-to-end in the app against real accounts (schema load, table finder, queries), but their integration suites haven't been run. Redshift was removed instead (M5.10).
 
 | Kind | Integration test env vars | Live setup needed | Status |
 |---|---|---|---|
-| Databricks | `_DA_TEST_DB_HOST`, `_HTTP_PATH`, `_TOKEN`, `_SCHEMA` | SQL warehouse + personal access token | pending |
-| Snowflake | `_DA_TEST_SF_ACCOUNT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA`, `_WAREHOUSE` | Trial account + warehouse | pending |
-| Redshift | `_DA_TEST_RS_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA` | Serverless workgroup or cluster, network access | pending |
-| ClickHouse | `_DA_TEST_CH_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse Cloud trial or local container | pending |
-| MySQL | `_DA_TEST_MY_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | Local container | pending |
+| Databricks | `_DA_TEST_DB_HOST`, `_HTTP_PATH`, `_TOKEN`, `_SCHEMA` | SQL warehouse + personal access token | used in the app; suite pending |
+| Snowflake | `_DA_TEST_SF_ACCOUNT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA`, `_WAREHOUSE` | Trial account + warehouse; a PAT as the password | used in the app; suite pending |
+| ClickHouse | `_DA_TEST_CH_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse Cloud trial (port 8443) or local container | used in the app; suite pending |
+| MySQL | `_DA_TEST_MY_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | Local container | ✓ in CI |
 
 For each kind:
 - Run `jo exec test-integration` with its env vars set; the suite must report passes, not "skipped".
@@ -209,7 +208,6 @@ Every table is addressed by a `TableRef(catalog, schema, name)`. Each kind uses 
 | MySQL | `db.table` | — | database | schema, table | `database` field |
 | ClickHouse | `db.table` | — | database | schema, table | `database` field |
 | PostgreSQL | `db.schema.table` | fixed by connection | schema | schema, table | `schema` field, else all non-system schemas |
-| Redshift | `db.schema.table` | fixed by connection | schema | schema, table | `schema` field, else all non-system schemas |
 | Snowflake | `db.schema.table` | database | schema | catalog, schema, table | `database.schema` fields |
 | BigQuery | `project.dataset.table` | project | dataset | catalog, schema, table | `dataset` field |
 | Databricks | `catalog.schema.table` | catalog | schema | catalog, schema, table | `catalog.schema` field |
@@ -402,6 +400,13 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 
 **Not done:** a live run against Snowflake (the M4.3 checklist). Key-pair authentication.
 
+### 10. Redshift removed ✓
+**Why.** Redshift was the one listed kind never run against a real instance, and it's hard to keep tested: no free tier (only a short Serverless trial), and nothing that stands in for it locally. Postgres isn't close enough: the adapter used Redshift-only catalog views (`svv_table_info`), and the Postgres catalog queries use columns Redshift lacks (`relispartition`). Its driver, `redshift_connector`, pulled boto3 and botocore (~30 MB) into every install, and Redshift users (AWS-centred companies) are unlikely early users.
+
+**Removed:** the `redshift` kind (`supportedKinds` in `DbAdapter.jo` is now the one list of kinds), `RedshiftDb.jo`, the sandbox `RedshiftDriver.jo` and `Cap.redshift`, the form entry, `redshift_connector` from `requirements.txt`, and the integration suite. A saved Redshift source is skipped when sources load (it would fail every connection, and an unknown kind aborts the sandbox for every turn); it stays in the Data Sources panel so it can be deleted. Test: `DatasourceRepoTest`.
+
+**To bring it back:** the adapter, driver and tests are in git history (before M5.10). It needs a live account for the M4.3 checklist first.
+
 ### Open questions
 - Threshold for full-schema-in-prompt: table count, column count, or token estimate?
 - Should a source allow several connection-level defaults (e.g. Postgres multiple databases), or stay one database per source? (Proposed: one database per source; cross-database is a different connection.)
@@ -498,7 +503,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | UX | Delete confirmation | Low | Low | ✓ |
 | UX | Timestamps + datasource label | Low | Low | ✓ |
 | UX | Queue input while busy | Medium | Low | ✓ |
-| UX | Datasource hint near input | Low | Low | ✓ |
+| UX | Datasource hint near input | Low | Low | removed |
 | UX | Copy result as Markdown | Medium | Low | ✓ |
 | UX | Suggested starter questions | Medium | Medium | removed |
 | UX | Multi-result navigation | Medium | Medium | ✓ |
@@ -509,7 +514,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M3.5 | Drag & drop + Excel upload | Medium | Low | ✓ |
 | M4.1 | Dynamic datasource add/remove | Medium | Medium | ✓ |
 | M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
-| M4.3 | Live testing: MySQL, Redshift, ClickHouse, Snowflake, Databricks | High | Medium | pending |
+| M4.3 | Live testing: MySQL, ClickHouse, Snowflake, Databricks | High | Medium | partial |
 | M5.1 | Stop row counts on warehouses | High | Low | ✓ |
 | M5.2 | Metadata store with bulk loading | High | High | ✓ |
 | M5.3 | Qualified names end to end | High | High | ✓ |
@@ -519,6 +524,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.7 | Table finder in the help panel | Medium | Medium | ✓ |
 | M5.8 | Per-user access on scopes | High | Medium | ✓ |
 | M5.9 | Snowflake sources span databases | Medium | Low | ✓ |
+| M5.10 | Redshift removed | Low | Low | ✓ |
 | M6.1 | Docker image | High | Medium | pending |
 | M6.2 | Release & versioning | Medium | Low | pending |
 | M6.3 | Native install (contributors) | Low | Low | pending |

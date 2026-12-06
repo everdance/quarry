@@ -112,6 +112,15 @@ def datasourceRepoSuite(): Unit receives thisSuite =
       checkEquals("postgres scope", pg.scope, "public")
       cleanup(dsn)
 
+    test: "a source of an unsupported kind is skipped on load (Redshift, M5.10)", () =>
+      val dsn = freshAdminDb()
+      DatasourceRepo.save(dsn, makeDs("rs", "redshift", warehouse = "", httpPath = ""))
+      DatasourceRepo.save(dsn, makeDs("pg2", "postgres", warehouse = "", httpPath = ""))
+      checkEquals("loaded", DatasourceRepo.loadAll(dsn, "/tmp").map(d => d.id), ["pg2"])
+      // Still stored, so the Data Sources panel lists it and it can be deleted.
+      check("still stored", rawExtra(dsn, "rs") == "")
+      cleanup(dsn)
+
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 private def withScope(d: DataSource, database: String, schema: String, scope: String): DataSource =
