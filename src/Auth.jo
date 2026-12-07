@@ -124,6 +124,36 @@ class Auth(dsn: String)
       val _ = registry.pop(token)
     lock.release()
 
+  //[ True if `password` is userId's current password. //]
+  def passwordMatches(userId: Int, password: String): Bool =
+    val db   = DB.openSqlite(dsn)
+    val rows = db.execute("SELECT password_hash FROM _sa_users WHERE id = ?", py.list(userId)).fetchall()
+    db.close()
+    rows.size > 0 && checkPassword(password, rows[0][0].asString)
+
+  //[ Set userId's password and sign them out everywhere except `keepToken`
+    ! (the session that made the change; "" signs out every session).
+    ! Returns false if the user doesn't exist.
+  //]
+  def setPassword(userId: Int, password: String, keepToken: String): Bool =
+    val db      = DB.openSqlite(dsn)
+    val changed = db.execute("SELECT 1 FROM _sa_users WHERE id = ?", py.list(userId)).fetchall().size > 0
+    if changed then
+      val _ = db.execute("UPDATE _sa_users SET password_hash = ? WHERE id = ?",
+                         py.list(Auth.hashPassword(password), userId))
+      db.commit()
+    db.close()
+    if changed then
+      lock.acquire()
+      val stale = py.list()
+      for token in py.iter(registry.keys()) do
+        if token.asString != keepToken && registry.get(token).cast[TokenEntry].userId == userId then
+          stale.append(token)
+      for token in py.iter(stale) do
+        val _ = registry.pop(token)
+      lock.release()
+    changed
+
   // ── private ──────────────────────────────────────────────────────────────
 
   private def fetchUser(username: String): Option[UserRecord] =

@@ -1,7 +1,9 @@
-//[ WebInteract.jo — identical to harpe web template.
+//[ WebInteract.jo
   !
-  ! Converts TurnEvents into NDJSON objects streamed to the browser.
-  ! Cancellation, backoff pausing, and approval callbacks flow through here.
+  ! Converts TurnEvents into NDJSON objects streamed to the browser, and
+  ! carries cancellation and backoff pausing. Quarry's sandbox never asks for
+  ! an approval (its runtime exposes no approval capability), so approve()
+  ! only exists because Harpe's Interact requires it, and refuses.
 //]
 
 namespace admin
@@ -15,18 +17,15 @@ import harpe.Model.ReplyResult
 import harpe.Tool
 
 type Sink = py.Dict => Unit
-type ApprovalHandler = (String, String, String) => Approvals.Decision
 
-private class WebInteract(sink: Sink, stop: py.Dynamic, approvalHandler: ApprovalHandler)
+private class WebInteract(sink: Sink, stop: py.Dynamic)
   view Interact
 
   def cancelled: Bool = stop.is_set().asBool
 
   def pause(seconds: Float): Bool = stop.wait(seconds).asBool
 
-  def approve(title: String, detail: String): Approvals.Decision =
-    val id = py.module("uuid").uuid4().toString
-    approvalHandler(id, title, detail)
+  def approve(title: String, detail: String): Approvals.Decision = Approvals.Rejected
 
   def emit(event: TurnEvent): Unit =
     match event

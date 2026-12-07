@@ -115,4 +115,4 @@ Each source shows a status in the panel: connected, checking, or the connection 
 
 ## Query timeouts
 
-Each source has a per-query timeout, applied by the database driver (0 = none). The form doesn't show it yet. It can be set through the admin API (`query_timeout`, in seconds).
+**Query timeout (seconds)** stops any single query that runs longer, for the agent and direct SQL alike (0 = no limit). PostgreSQL, MySQL, ClickHouse, Snowflake and BigQuery enforce it. On Databricks, set a statement timeout on the SQL warehouse instead (**Edit → Advanced options**); SQLite has none.

@@ -20,6 +20,7 @@
     datasourcesOpen: false,
     usersOpen: false,
     auditOpen: false,
+    passwordOpen: false,
 
     // ── Table finder: per source, table count, schemas, first few names ─────
     catalog: [],
@@ -470,20 +471,6 @@
     return columns[0] || '';
   }
 
-  function parseSqlResult(output) {
-    if (!output) return null;
-    var lines = output.split('\n');
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trim();
-      if (line.startsWith('{')) {
-        try {
-          var obj = JSON.parse(line);
-          if (obj.type === 'table' || obj.type === 'error') return obj;
-        } catch (e) {}
-      }
-    }
-    return null;
-  }
 
   function renderDataPaneResult(result) {
     var dp = store.dataPane;
@@ -746,6 +733,26 @@
     }).then(function (r) { return r.json(); });
   }
 
+  // Change your own password (other sessions are signed out).
+  function changePassword(current, password) {
+    return apiFetch('/api/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ current: current, password: password })
+    }).then(function (r) { return r.json(); });
+  }
+
+  // Admin: set a user's password (they are signed out everywhere).
+  function resetUserPassword(id, password) {
+    return apiFetch('/admin/users/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ id: id, password: password })
+    }).then(function (r) { return r.json(); });
+  }
+
   function deleteAdminUser(id) {
     return apiFetch('/admin/users/delete', {
       method: 'POST',
@@ -914,6 +921,8 @@
     loadAuditLog: loadAuditLog,
     setUserRole: setUserRole,
     addUser: addUser,
+    changePassword: changePassword,
+    resetUserPassword: resetUserPassword,
     deleteAdminUser: deleteAdminUser,
     setUserAccess: setUserAccess,
     loadAdminDatasources: loadAdminDatasources,

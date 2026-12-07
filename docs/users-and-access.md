@@ -9,7 +9,10 @@
 
 The first run creates one admin, named `admin`, with the password from `ADMIN_PASSWORD`. Admins add more users in the **Users** panel (sidebar footer) and can make any user an admin. Quarry won't delete or demote the last admin.
 
-Passwords are set when a user is created. There's no way to change one yet. To reset a password, delete the user and create them again, then set their access again.
+### Passwords
+
+- **Your own:** click your name in the sidebar footer (or its key icon). It asks for your current password, and signs out your other sessions.
+- **Someone else's (admins):** the key button on their row in the **Users** panel sets a new password. They're signed out everywhere and sign in again with it.
 
 ## Access per data source
 

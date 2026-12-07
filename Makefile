@@ -1,5 +1,5 @@
-DB_FILE    := data/local.db
 ADMIN_FILE := data/admin.db
+DEMO_FILE  := data/demo.db
 MD_IT_URL    := https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js
 MD_IT_OUT    := assets/markdown-it.min.js
 CHART_JS_URL := https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js
@@ -7,16 +7,15 @@ CHART_JS_OUT := assets/chart.umd.min.js
 VUE_URL      := https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js
 VUE_OUT      := assets/vue.global.prod.js
 
-.PHONY: dev seed reset vendor help
+.PHONY: dev reset vendor help
 
 help:
 	@echo "Usage:"
 	@echo "  make dev    — first-time setup + start the server"
-	@echo "  make seed   — (re)apply seed.sql to data/local.db"
-	@echo "  make reset  — delete local.db and re-seed from scratch"
-	@echo "  make vendor — download vendored JS assets (markdown-it)"
+	@echo "  make reset  — delete admin.db and demo.db: the next start is a first run"
+	@echo "  make vendor — download vendored JS assets (markdown-it, Chart.js, Vue)"
 
-## First-time setup: copy .env, vendor assets, seed the DB, start the server
+## First-time setup: copy .env, vendor assets, start the server
 dev:
 	@if [ ! -f .env ]; then \
 		cp .env.example .env; \
@@ -24,7 +23,6 @@ dev:
 		exit 1; \
 	fi
 	@$(MAKE) vendor
-	@$(MAKE) seed
 	jo start
 
 ## Download vendored JS assets (run once; re-run to update)
@@ -36,14 +34,8 @@ vendor:
 	@echo "Vendored Chart.js    → $(CHART_JS_OUT)"
 	@echo "Vendored Vue 3       → $(VUE_OUT)"
 
-## Apply seed data (creates data/local.db if missing)
-seed:
-	@mkdir -p data
-	sqlite3 $(DB_FILE) < data/seed.sql
-	@echo "Seeded $(DB_FILE)"
-
-## Wipe local DB and admin DB, then re-seed
+## Start over: delete every user, data source and grant (data/admin.db) and
+## the Demo database. The next start is a first run (ADMIN_PASSWORD needed).
 reset:
-	@rm -f $(DB_FILE) $(ADMIN_FILE)
-	@$(MAKE) seed
-	@echo "Reset complete"
+	@rm -f $(ADMIN_FILE) $(DEMO_FILE)
+	@echo "Removed $(ADMIN_FILE) and $(DEMO_FILE); the next start is a first run"

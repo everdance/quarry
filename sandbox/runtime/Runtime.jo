@@ -42,8 +42,6 @@ namespace sandbox.runtime
 import jo.IO.stdout
 import harpe.logging.*
 import harpe.ffi.os
-import harpe.interact.BrokerApprovals
-import harpe.approvals
 import sandbox.api
 import sandbox.api.*
 import sandbox.guard.SqlGuard
@@ -52,8 +50,7 @@ import sandbox.guard.Namespace
 import sandbox.guard.ScopeRule
 
 def main(): Unit receives stdout =
-  with approvals = BrokerApprovals.connect() in
-    Logging.withLogger: auditLogger(), () => run()
+  Logging.withLogger: auditLogger(), () => run()
 
 private def run(): Unit receives stdout =
   val dsJson = os.getenv("HARPE_DATASOURCES", "")

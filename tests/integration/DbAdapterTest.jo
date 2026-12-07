@@ -802,3 +802,13 @@ private def dropTestTables(adapter: DbAdapter, prefix: String): Unit =
 
 private def cleanup(path: String): Unit =
   val _ = py.try(py.module("os").remove(path))
+
+//[ Table names from loadMetadata(), sorted. //]
+private def tableNames(conn: DbAdapter): Result[List[String], String] =
+  val snap = conn.loadMetadata("", "") rescue Err(msg) => return Err(msg)
+  Ok(snap.tables.map(t => t.name).sortBy(t => t))
+
+//[ Columns of one table of the default namespace; empty if the table is absent. //]
+private def columnsOf(conn: DbAdapter, table: String): Result[List[Column], String] =
+  val snap = conn.loadMetadata("", "") rescue Err(msg) => return Err(msg)
+  Ok(snap.columns.getOpt(table).getOrElse([]))
