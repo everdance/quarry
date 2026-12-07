@@ -12,7 +12,7 @@ docker compose up -d
 
 Open <http://localhost:8765> and sign in as `admin` with the `ADMIN_PASSWORD` you chose.
 
-The first run creates the `admin` account. It won't start without `ADMIN_PASSWORD`. Later runs ignore the variable: change the password in the app, from the key icon in the sidebar footer.
+The first run creates the `admin` account. It won't start without `ADMIN_PASSWORD`. Later runs ignore the variable: change the password in the app by clicking your name in the sidebar footer.
 
 Everything Quarry stores lives in the `quarry-data` volume, mounted at `/data`. That covers users, data sources and their credentials, chat sessions, uploads and logs. Back up that volume, and keep it private.
 

@@ -61,7 +61,7 @@ OPENAI_API_KEY=sk-...
 ADMIN_PASSWORD=change-me
 ```
 
-- **`ADMIN_PASSWORD`** is the password of the `admin` account, created on the first run. The account name is always `admin`. The first run stops with an error if the password is empty. Later runs don't read it: change it in the app (**Change password**, the key icon in the sidebar footer).
+- **`ADMIN_PASSWORD`** is the password of the `admin` account, created on the first run. The account name is always `admin`. The first run stops with an error if the password is empty. Later runs don't read it: change it in the app by clicking your name in the sidebar footer.
 - Natively, `.env` is loaded at startup. A variable already set in the environment wins over the same name in `.env`, so `ADMIN_PASSWORD=… jo run agent` works as expected. In Docker, pass the file with `env_file` (compose) or `--env-file`; nothing in the image reads a `.env` of its own.
 
 Data source credentials don't go here. They're entered in the **Data Sources** panel and stored in `admin.db`.

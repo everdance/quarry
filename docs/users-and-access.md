@@ -11,7 +11,7 @@ The first run creates one admin, named `admin`, with the password from `ADMIN_PA
 
 ### Passwords
 
-- **Your own:** **Change password**, the key icon in the sidebar footer. It asks for your current password, and signs out your other sessions.
+- **Your own:** click your name in the sidebar footer (or its key icon). It asks for your current password, and signs out your other sessions.
 - **Someone else's (admins):** the key button on their row in the **Users** panel sets a new password. They're signed out everywhere and sign in again with it.
 
 ## Access per data source
