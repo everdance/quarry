@@ -1,0 +1,43 @@
+# Architecture
+
+```mermaid
+flowchart LR
+  B["Browser<br/>Vue app"] -->|HTTP + server-sent events| S["Quarry server<br/>(Jo → Python, Waitress)"]
+  S -->|messages, schema, results| L["LLM provider"]
+  S -->|catalog, direct SQL, table finder| D[("Data sources")]
+  S -->|"compiled program<br/>+ the user's access"| X["Sandbox process<br/>guest program + trusted runtime"]
+  X -->|"checked SQL"| D
+  S --- A[("admin.db<br/>users, sources, grants,<br/>schema cache, audit log")]
+```
+
+## A question, start to finish
+
+1. **The browser sends the message** (`POST /api/message`). The chat streams back over server-sent events: the agent's text, the programs it runs, and their results.
+2. **The server builds the agent's context.** For each source the user may access, it lists the tables and columns: in full for small sources, schemas only for large ones. It also adds the agent's instructions (`AGENT.md`) and reference notes (`skills/`).
+3. **The LLM can look things up.** Discovery tools (`listNamespaces`, `listTables`, `searchTables`, `describeTables`) answer from the schema cache, filtered by the user's access. The server runs them; they don't touch the sandbox.
+4. **The LLM writes a program,** a Jo `runTask` that uses `dbs["<source id>"].query(…)`, and calls the `runCode` tool with it.
+5. **The server compiles it** against the sandbox interface (`sandbox/API.jo`). A program using anything else doesn't compile, and the compiler error goes back to the LLM to fix.
+6. **The sandbox process runs it** with the user's access passed in. For each statement, the trusted runtime (`sandbox/runtime/`) parses it, checks it (`SqlGuard`), runs it through the source's driver, and prints the result as a JSON line.
+7. **The server collects the output.** Results go to the data pane and the audit log, and the agent sees them, capped and summarized for long results. The LLM may run more programs, then answers.
+
+## Components
+
+| Part | Where | Does |
+|---|---|---|
+| Web app | `assets/` | Vue 3, no build step: chat, data pane, charts (Chart.js), table finder, admin panels |
+| HTTP server | `src/Server.jo` | Routes, auth, rate limiting. Waitress serves it, 16 threads |
+| Sessions | `src/Session.jo`, `src/SessionHandlers.jo` | One agent loop per chat, run in the background; transcripts in `logs/` |
+| Access | `src/Access.jo` | Turns a source's scope and a user's grant into one rule, used everywhere |
+| Catalog | `src/Catalog.jo`, `src/db/MetadataStore.jo` | Schema metadata, cached in `admin.db`; search and describe |
+| Server-side adapters | `src/db/` | One per kind of database: schema loading, connection tests, direct SQL |
+| Sandbox interface | `sandbox/API.jo` | `SqlCap`, the only thing a generated program can use |
+| Sandbox runtime | `sandbox/runtime/` | The guard (`SqlGuard.jo`) and the drivers that run checked SQL |
+| Agent instructions | `AGENT.md`, `skills/` | What the LLM is told, and the notes it can read |
+
+The server is written in Jo and compiled to Python, built on the Harpe framework, which provides the agent loop, the tools, `runCode` and the web server pieces. Database drivers are the usual Python ones.
+
+## Why a compiled sandbox
+
+Sandboxing generated Python is hard: `import`, `exec` and attribute tricks give many ways out, and real isolation usually means a container per run. Here the guest program is Jo, compiled against an interface that only offers `SqlCap`. If the interface doesn't offer something, the program can't refer to it, so the boundary is checked before anything runs. The SQL checks are a second, independent layer on top.
+
+A program, rather than a single SQL string, lets the agent loop, combine results from several sources, and run several statements in one step. For a single query, the query editor and direct SQL do without the sandbox, under the same access checks.

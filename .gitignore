@@ -18,3 +18,7 @@ __pycache__/
 .jo-build/
 sandbox/.build/
 .build
+
+# mkdocs build output
+site/
+_site/

@@ -508,6 +508,15 @@ Visual assets (`docs/assets/`):
 
 README rewrite: hero GIF, Docker quick start in under 5 lines, features with screenshots, links into `docs/`.
 
+**Progress:**
+- **Pages ✓:** the eight pages above are in `docs/` (plus `docs/README.md` as the index). The README is now a short pitch, the Docker quick start and links into `docs/`. Facts were checked against the code (error messages quoted, permissions, what reaches the LLM).
+- **Visual assets:** pending (screenshots, GIF, favicon, `make screenshots`), as a separate PR; the README hero image comes with them.
+- **Gaps found while writing** (documented as they are, not fixed):
+  - No way to change a password: there's no endpoint or UI. Reset = delete and recreate the user.
+  - The LLM provider is chosen by which key variable is set (Harpe's `Model.default` checks OpenAI first), so `provider: anthropic` is ignored while `OPENAI_API_KEY` is also set.
+  - The per-source query timeout isn't in the Data Sources form (API only).
+  - Natively, `.env` overrides variables already in the environment.
+
 ### 5. Cleanup Found While Planning ✓
 - **CI silently skipped the Postgres/MySQL/BigQuery tests.** The workflow set `_DA_TEST_*_DSN` variables, but the tests read one variable per field (`_DA_TEST_PG_HOST`, …). Fixed. CI now also fails if the Postgres or MySQL suites report "skipped". BigQuery runs once the `BQ_TEST_PROJECT`, `BQ_TEST_DATASET` and `BQ_TEST_CREDENTIALS` (service-account JSON) repository secrets are set.
 - **What the skipped tests hid:** `exec()` on the Postgres, MySQL, Redshift and Snowflake adapters never committed (the interface said "call commit()" but has no `commit()`), so a table created in a test's setup was gone when the test ran. `exec()` now commits each statement. No server code path writes through it.
@@ -563,7 +572,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M6.1 | Docker image | High | Medium | ✓ |
 | M6.2 | Release & versioning | Medium | Low | ✓ |
 | M6.3 | Native install (contributors) | Low | Low | pending |
-| M6.4 | Documentation & visual assets | High | Medium | pending |
+| M6.4 | Documentation & visual assets | High | Medium | partial (pages ✓, visuals pending) |
 | M6.5 | Cleanup found while planning | Medium | Low | ✓ |
 
 ---
