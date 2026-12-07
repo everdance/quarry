@@ -197,7 +197,7 @@ section Bootstrap
       // Never create an admin anyone can log in as (a container listens on
       // every interface). Later runs don't need the password again.
       if password.trim == "" then
-        abort("No admin password for the first run: set ADMIN_PASSWORD (or QUARRY_ADMIN_PASSWORD).")
+        abort("No admin password for the first run: set ADMIN_PASSWORD (in .env or the environment).")
       val hash = Auth.hashPassword(password)
       val args     = py.list(username, hash)
       val _ = db.execute(

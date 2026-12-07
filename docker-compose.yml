@@ -20,12 +20,8 @@ services:
       # QUARRY_PROVIDER: anthropic
       # QUARRY_MODEL: <model id>
       # QUARRY_API_KEY: <key>   # instead of the provider's own variable
-      # BigQuery: point the client at the key mounted below.
-      # GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/bq-key.json
     volumes:
       - quarry-data:/data
-      # BigQuery: a service-account key file.
-      # - ./bq-key.json:/run/secrets/bq-key.json:ro
     restart: unless-stopped
 
 volumes:

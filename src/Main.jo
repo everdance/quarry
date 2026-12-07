@@ -47,7 +47,8 @@ private def serve(): Unit receives stdout, appHome =
   File.ensureDir(Paths.data(appHome))
   val adminDsn = Paths.adminDsn(appHome)
   val conn     = DB.openSqlite(adminDsn)
-  match py.try(Bootstrap.ensureAdmin(conn, config.adminUser, config.adminPass))
+  // The first run creates the `admin` account with ADMIN_PASSWORD.
+  match py.try(Bootstrap.ensureAdmin(conn, "admin", os.getenv("ADMIN_PASSWORD", "")))
   case Ok(_)  => pass
   case Err(e) =>
     // e.g. no admin password on a first run: say so, without a traceback.
@@ -76,13 +77,12 @@ private def serve(): Unit receives stdout, appHome =
 
   println """
 
-         ░▒▓ Quarry ▓▒░
+         ░▒▓ Quarry v\{Version.read(appHome)} ▓▒░
 
       Powered by Harpe · Jo
 
   """
   println "  Live at http://\{host}:\{port}"
-  println "  Admin account configured in config.yml"
   println "  Data sources managed in admin.db"
   println "  Ctrl-C to stop"
 

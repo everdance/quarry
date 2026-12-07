@@ -1,0 +1,21 @@
+//[ Version.jo
+  !
+  ! The release version, read from the VERSION file at the app root (M6.2).
+  ! Shown in the startup banner, the sidebar footer (/api/auth) and /healthz.
+  ! A checkout without the file reports "dev".
+//]
+
+namespace admin
+
+import harpe.util.File
+import harpe.ffi.os
+
+section Version
+
+  def read(appHome: String): String =
+    val path = os.path.join(appHome, "VERSION")
+    if !File.exists(path) then return "dev"
+    val v = File.read(path).trim
+    if v == "" then "dev" else v
+
+end

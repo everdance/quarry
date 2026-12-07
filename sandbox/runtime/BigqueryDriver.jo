@@ -5,6 +5,10 @@
   ! project:        GCP project ID the jobs run (and bill) in
   ! defaultProject: project of the default dataset (bare names); may differ
   ! dataset:        the default dataset; "" for none (every name qualified)
+  ! keyJson:        the source's service-account key (JSON); "" = Application
+  !                 Default Credentials. The guest gets only an environment
+  !                 with PATH, so ADC here means gcloud's user file or the
+  !                 metadata server, never GOOGLE_APPLICATION_CREDENTIALS.
   !
   ! Opens a fresh Client per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
@@ -18,7 +22,7 @@ namespace sandbox.runtime
 
 import sandbox.api.*
 
-class BigqueryDriver(project: String, defaultProject: String, dataset: String, timeoutSecs: Int)
+class BigqueryDriver(project: String, defaultProject: String, dataset: String, keyJson: String, timeoutSecs: Int)
   view Driver
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
@@ -51,6 +55,11 @@ class BigqueryDriver(project: String, defaultProject: String, dataset: String, t
   // ── private ─────────────────────────────────────────────────────────────────
 
   private def openClient(): py.Dynamic =
-    py.module("google.cloud.bigquery").Client(project=project)
+    val bq = py.module("google.cloud.bigquery")
+    if keyJson.trim == "" then bq.Client(project=project)
+    else
+      val info  = py.module("json").loads(keyJson)
+      val creds = py.module("google.oauth2.service_account").Credentials.from_service_account_info(info)
+      bq.Client(project=project, credentials=creds)
 
 end

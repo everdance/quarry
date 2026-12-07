@@ -388,6 +388,12 @@ window.AppComponents.DatasourcesModal = {
                          :placeholder="formIsNew ? '' : 'unchanged'">
                 </label>
               </div>
+              <label v-if="form.kind === 'bigquery'" class="admin-ds-field">
+                <span>Service account key (JSON)</span>
+                <textarea rows="4" spellcheck="false" autocomplete="off" class="admin-ds-key" v-model="form.password"
+                          :placeholder="formIsNew ? 'Paste the key file’s contents' : 'unchanged'"></textarea>
+                <small class="admin-ds-help">The account needs BigQuery Job User on the project and Data Viewer on the datasets (Data Editor for writes). Leave empty to use the server's Application Default Credentials.</small>
+              </label>
               <label v-if="showDatabase(form.kind)" class="admin-ds-field">
                 <span>Database</span>
                 <input type="text" autocomplete="off" v-model="form.database_name">

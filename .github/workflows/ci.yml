@@ -76,9 +76,10 @@ jobs:
       _DA_TEST_CH_DATABASE: default
       # BigQuery runs only when these repository secrets are set (project,
       # dataset, and a service-account key JSON); otherwise it is skipped.
+      # The key is passed as the app stores it: in the data source.
       _DA_TEST_BQ_PROJECT: ${{ secrets.BQ_TEST_PROJECT }}
       _DA_TEST_BQ_DATASET: ${{ secrets.BQ_TEST_DATASET }}
-      BQ_TEST_CREDENTIALS: ${{ secrets.BQ_TEST_CREDENTIALS }}
+      _DA_TEST_BQ_KEY: ${{ secrets.BQ_TEST_CREDENTIALS }}
 
     steps:
       - name: Checkout
@@ -108,12 +109,6 @@ jobs:
 
       - name: Install Python dependencies
         run: pip install -r requirements-dev.txt
-
-      - name: BigQuery credentials
-        if: env.BQ_TEST_CREDENTIALS != ''
-        run: |
-          printf '%s' "$BQ_TEST_CREDENTIALS" > "$RUNNER_TEMP/bq.json"
-          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/bq.json" >> "$GITHUB_ENV"
 
       # ── Build ──────────────────────────────────────────────────────────────
       # Verify every module compiles cleanly before running any tests.
@@ -156,3 +151,43 @@ jobs:
             echo "::error::Postgres, MySQL or ClickHouse tests were skipped; check the _DA_TEST_* variables"
             exit 1
           fi
+
+  # The image builds (amd64, as on most servers) and starts. Releases build
+  # it again for amd64 + arm64 and push it; see release.yml.
+  image:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: quarry:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          docker run -d --name quarry -p 8765:8765 \
+            -e ADMIN_PASSWORD=smoke -e OPENAI_API_KEY=unused quarry:ci
+          for i in $(seq 1 60); do
+            if body="$(curl -fsS http://127.0.0.1:8765/healthz)"; then
+              echo "$body"
+              echo "$body" | grep -q "\"version\": *\"$version\"" && exit 0
+              echo "::error::/healthz reports the wrong version"; exit 1
+            fi
+            sleep 2
+          done
+          docker logs quarry
+          echo "::error::the image did not answer /healthz"
+          exit 1

@@ -447,7 +447,7 @@ Exit gate: a fresh machine with only Docker runs Quarry, survives a container re
 
 - **Code changes**
   - `QUARRY_DATA_DIR` (`src/Paths.jo`): `admin.db`, session folders, uploads, `demo.db` and logs (`<dir>/logs`) all live under it. Unset, state stays in `./data` and `./logs` as before. `DB.admin` is gone; `Paths.adminDsn` replaces it.
-  - `QUARRY_HOST`, `QUARRY_PORT`, `QUARRY_MODEL`, `QUARRY_PROVIDER`, `QUARRY_API_KEY`, `QUARRY_ADMIN_USER`, `QUARRY_ADMIN_PASSWORD` override `config.yml`, so no config file mount is needed.
+  - `QUARRY_HOST`, `QUARRY_PORT`, `QUARRY_MODEL`, `QUARRY_PROVIDER`, `QUARRY_API_KEY` override `config.yml`, so no config file mount is needed. (`QUARRY_ADMIN_USER`/`QUARRY_ADMIN_PASSWORD` were removed in M6.2: the admin is always `admin`, password from `ADMIN_PASSWORD`.)
   - `GET /healthz` (public, no database checks).
   - **Demo source:** on a first run (no data source ever saved, deleted ones included) `data/seed.sql` is built into `<data>/demo.db` and registered as "Demo". `QUARRY_DEMO=0` skips it.
   - **No blank admin password:** the first run refuses to start without one (it used to create an admin with an empty password if `ADMIN_PASSWORD` was unset). Later runs don't need it.
@@ -457,10 +457,28 @@ Exit gate: a fresh machine with only Docker runs Quarry, survives a container re
 - CI pins Jo with `JO_VERSION=0.14.3`: the installer ignores arguments, so `sh -s -- 0.14.0` installed the latest release.
 - **Verified** (local build, arm64): no admin password → a one-line error and exit; with one → healthy, login, Demo source loaded, direct query; a new container on the same volume without the password → same admin and sources; a question answered through runCode (the agent's program compiled and ran in the container); sessions and logs under `/data`. Tests: `DeployConfigTest` (paths, overrides, demo once). **Not done:** an amd64 build (CI, M6.2) and a cloud source from the image.
 
-### 2. Release & Versioning
+### 2. Release & Versioning ✓
 - On tag `v*`: GitHub Actions builds amd64 + arm64 and pushes `ghcr.io/everdance/quarry:<version>` and `:latest`. Verify the Jo installer works on linux/arm64 before enabling arm64.
 - GitHub Release with notes from `CHANGELOG.md`.
 - `VERSION` file, shown in the startup banner and sidebar footer.
+
+**Done:**
+- `VERSION` (0.1.0), read by `Version.read` ("dev" without the file). Shown in the banner, the sidebar footer (via `/api/auth`) and `/healthz`.
+- `CHANGELOG.md` with an **Unreleased** section and 0.1.0.
+- `.github/workflows/release.yml`, on a `v*` tag:
+  - checks that the tag matches `VERSION` and that `CHANGELOG.md` has its section;
+  - builds amd64 and smoke-tests it (`/healthz` reports the version) before pushing anything;
+  - pushes amd64 + arm64 (QEMU) as `X.Y.Z`, `X.Y` and `latest` (suffixed tags are pre-releases and don't move `latest`);
+  - creates the GitHub Release.
+- CI builds and smoke-tests the amd64 image on every PR (the amd64 gap from M6.1).
+- The Jo installer works on linux/arm64: the M6.1 image was built on it.
+- **Verified:** local arm64 image reports 0.1.0 in the banner, `/healthz` and `/api/auth`. The release workflow itself runs only on the first tag.
+- **Note:** the repository is private, so the GHCR package starts private; make it public in the package settings when the repository is.
+
+**Config cleanup (same PR):**
+- **BigQuery keys live in the data source.** Agent queries run in a sandbox whose environment is only `PATH` plus `HARPE_*`, so `GOOGLE_APPLICATION_CREDENTIALS` never reached it: with a key file, the catalog and direct SQL worked but agent queries failed (the documented Docker setup). The form now takes a service-account key (JSON), stored in the source's password column (never prefilled; blank keeps it), checked on save (`bigqueryKeyError`), and used by both the server adapter and the sandbox driver. No key → Application Default Credentials (`gcloud` login, or the metadata server). `GOOGLE_APPLICATION_CREDENTIALS` is gone from `.env.example`, compose, CI (now `_DA_TEST_BQ_KEY`) and the docs.
+- **The admin is `admin`, with `ADMIN_PASSWORD`.** `config.yml` no longer has an `admin:` section (an old one is ignored); `QUARRY_ADMIN_USER`/`QUARRY_ADMIN_PASSWORD` are removed. Existing installs are unaffected: the password is read only when the user table is empty.
+- `snowflake-connector` 5.x: `enable_server_session_keep_alive_auto_detection=False` set explicitly (no async queries), which silences its FutureWarning.
 
 ### 3. Native Install (contributors)
 - `make doctor`: checks Python 3.12+, Java 17, Jo 0.14.x and sqlite3, and prints the fix for each miss.
@@ -474,7 +492,7 @@ Markdown under `docs/` (GitHub renders it); a docs site only if needed later.
 |---|---|
 | Getting started | One Docker command; native install |
 | Configuration | Moved out of the README |
-| Data sources | Per kind: connection fields, required permissions, BigQuery credentials in Docker |
+| Data sources | Per kind: connection fields, required permissions, BigQuery service-account keys |
 | Users & access | Roles, per-user data source blocking |
 | Security & privacy | Sandbox model, SQL validation, which query results are sent to the LLM provider |
 | Architecture | Diagram: browser → server → LLM / sandbox → databases |
@@ -492,7 +510,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 ### 5. Cleanup Found While Planning ✓
 - **CI silently skipped the Postgres/MySQL/BigQuery tests.** The workflow set `_DA_TEST_*_DSN` variables, but the tests read one variable per field (`_DA_TEST_PG_HOST`, …). Fixed. CI now also fails if the Postgres or MySQL suites report "skipped". BigQuery runs once the `BQ_TEST_PROJECT`, `BQ_TEST_DATASET` and `BQ_TEST_CREDENTIALS` (service-account JSON) repository secrets are set.
 - **What the skipped tests hid:** `exec()` on the Postgres, MySQL, Redshift and Snowflake adapters never committed (the interface said "call commit()" but has no `commit()`), so a table created in a test's setup was gone when the test ran. `exec()` now commits each statement. No server code path writes through it.
-- `.env.example` lists only what is read: the provider key (OpenAI first, matching `config.yml`), `ADMIN_PASSWORD`, `GOOGLE_APPLICATION_CREDENTIALS`.
+- `.env.example` lists only what is read: the provider key (OpenAI first, matching `config.yml`), `ADMIN_PASSWORD` (and, until M6.2, `GOOGLE_APPLICATION_CREDENTIALS`).
 - `src/Config.jo`: a missing `config.yml` now says to restore it from git (there is no `config.yml.example`).
 - This file: query timeout (4b) and Copy as Markdown bodies marked done; Milestone 3 renumbered (Drag & drop is §5 / M3.5).
 
@@ -542,7 +560,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.9 | Snowflake sources span databases | Medium | Low | ✓ |
 | M5.10 | Redshift removed | Low | Low | ✓ |
 | M6.1 | Docker image | High | Medium | ✓ |
-| M6.2 | Release & versioning | Medium | Low | pending |
+| M6.2 | Release & versioning | Medium | Low | ✓ |
 | M6.3 | Native install (contributors) | Low | Low | pending |
 | M6.4 | Documentation & visual assets | High | Medium | pending |
 | M6.5 | Cleanup found while planning | Medium | Low | ✓ |

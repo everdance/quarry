@@ -9,6 +9,7 @@
     authenticated: false,
     authUser: '',
     authRole: '',
+    version: '',
 
     // ── Sessions ─────────────────────────────────────────────────────────────
     sessionList: [],
@@ -120,6 +121,7 @@
     apiFetch('/api/auth', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
+        store.version = data.version || '';
         if (data.authenticated) {
           store.authUser = data.username || '';
           store.authRole = data.role || '';

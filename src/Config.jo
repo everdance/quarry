@@ -9,8 +9,10 @@
   !   QUARRY_HOST, QUARRY_PORT             server.host, server.port
   !   QUARRY_MODEL, QUARRY_PROVIDER        model, provider
   !   QUARRY_API_KEY                       api_key
-  !   QUARRY_ADMIN_USER, QUARRY_ADMIN_PASSWORD   admin.username, admin.password
   ! State locations: QUARRY_DATA_DIR (Paths.jo). Demo source: QUARRY_DEMO=0 skips it.
+  ! The first run's admin account is not configured here: it is `admin`, with
+  ! the password from ADMIN_PASSWORD (Main, Bootstrap). An `admin:` section
+  ! left in an older config.yml is ignored.
 //]
 
 namespace admin
@@ -51,8 +53,6 @@ class AppConfig(
   model:           String,
   provider:        String,
   apiKey:          String,
-  adminUser:       String,
-  adminPass:       String,
   maxDisplayRows:  Int,     // max rows shown in the UI table (default: 200)
   maxExportRows:   Int,     // max rows written to CSV export; 0 = unlimited
   llmSampleRows:   Int)     // max rows sent to LLM when result is truncated (default: 50)
@@ -81,13 +81,6 @@ section Config
     val provider = cfg.get("provider", "").asString
     val apiKey   = interp(cfg.get("api_key", "").asString)
 
-    val adminUser = match py.try(cfg["admin"]["username"])
-      case Ok(v) => v.asString
-      case Err(_) => "admin"
-    val adminPass = match py.try(cfg["admin"]["password"])
-      case Ok(v) => interp(v.asString)
-      case Err(_) => "admin"
-
     // Datasources are stored in admin.db and managed via the admin API.
     // See DatasourceRepo.jo and GET /admin/datasources.
 
@@ -115,8 +108,6 @@ section Config
       model          = envOr("QUARRY_MODEL", model),
       provider       = envOr("QUARRY_PROVIDER", provider),
       apiKey         = envOr("QUARRY_API_KEY", apiKey),
-      adminUser      = envOr("QUARRY_ADMIN_USER", adminUser),
-      adminPass      = envOr("QUARRY_ADMIN_PASSWORD", adminPass),
       maxDisplayRows = maxDisplayRows,
       maxExportRows  = maxExportRows,
       llmSampleRows  = llmSampleRows)

@@ -81,7 +81,8 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private val runTool: RunCodeTool =
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
-  private val authRoutes      = new AuthRoutes(auth)
+  private val version         = Version.read(home)
+  private val authRoutes      = new AuthRoutes(auth, version)
   private val sessionHandlers = new SessionHandlers(brain, home, adminDb, config, db, runTool)
   private val csp = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'"
 
@@ -97,7 +98,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get(path) if path.startsWith("/assets/")  => staticAsset(path)
     // Liveness for container health checks: the server answers. No auth, no
     // database or data-source checks (a down source isn't a down server).
-    case Request.Get("/healthz")                            => Response.json(py.dict("ok" ~ true))
+    case Request.Get("/healthz")                            => Response.json(py.dict("ok" ~ true, "version" ~ version))
 
     // Auth endpoints — no token required
     case Request.Get("/api/auth")                           => authRoutes.handleAuth()

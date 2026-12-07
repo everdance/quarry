@@ -159,6 +159,7 @@ window.AppComponents.Sidebar = {
         <div class="footer-user">
           <span class="footer-avatar">{{ store.authUser ? store.authUser[0].toUpperCase() : '?' }}</span>
           <span class="footer-username">{{ store.authUser }}</span>
+          <span v-if="store.version" class="footer-version" :title="'Quarry ' + store.version">v{{ store.version }}</span>
         </div>
         <div class="footer-actions">
           <button v-if="store.authRole === 'admin'" class="footer-icon-btn" title="Audit log"

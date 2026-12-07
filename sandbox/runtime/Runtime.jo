@@ -11,7 +11,8 @@
   !                         host      — server hostname; BigQuery: project ID
   !                         port      — server port (0 = driver default)
   !                         user      — database username
-  !                         password  — database password; Databricks: access token
+  !                         password  — database password; Databricks: access token;
+  !                                     BigQuery: service-account key JSON ("" = ADC)
   !                         database  — database name
   !                         schema    — schema name (empty for SQLite/ClickHouse)
   !                         warehouse — Snowflake warehouse name
@@ -97,7 +98,7 @@ private def run(): Unit receives stdout =
       case "postgres"   => new PostgresDriver(host, port, user, password, database, ns.schema, timeoutSecs)
       case "mysql"      => new MySqlDriver(host, port, user, password, database, timeoutSecs)
       // Warehouses: the default comes from the scope (ns), not database/schema.
-      case "bigquery"   => new BigqueryDriver(host, ns.catalog, ns.schema, timeoutSecs)
+      case "bigquery"   => new BigqueryDriver(host, ns.catalog, ns.schema, password, timeoutSecs)
       case "snowflake"  => new SnowflakeDriver(host, user, password, ns.catalog, warehouse, ns.schema, timeoutSecs)
       case "clickhouse" => new ClickhouseDriver(host, port, user, password, database, timeoutSecs)
       case "databricks" => new DatabricksDriver(host, httpPath, password, schema, timeoutSecs)
@@ -371,8 +372,8 @@ section Cap
     make(id, new MySqlDriver(host, port, user, password, database, 0), tables, new Namespace("mysql", "", database), canWrite)
 
   //[ Construct a SqlCap backed by a BigQuery project/dataset. //]
-  def bigquery(id: String, project: String, dataset: String, tables: List[String], canWrite: Bool): SqlCap =
-    make(id, new BigqueryDriver(project, project, dataset, 0), tables, new Namespace("bigquery", project, dataset), canWrite)
+  def bigquery(id: String, project: String, dataset: String, keyJson: String, tables: List[String], canWrite: Bool): SqlCap =
+    make(id, new BigqueryDriver(project, project, dataset, keyJson, 0), tables, new Namespace("bigquery", project, dataset), canWrite)
 
   //[ Construct a SqlCap backed by a Snowflake connection. //]
   def snowflake(id: String, account: String, user: String, password: String, database: String, warehouse: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =

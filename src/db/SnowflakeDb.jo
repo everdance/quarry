@@ -33,12 +33,16 @@ class SnowflakeAdapter(ds: DataSource)
   private val conn     =
     val sf = py.module("snowflake.connector")
     // database/schema only set the session default for bare names.
+    // No async queries here, so closing always logs out (and connector 5.x
+    // warns unless that's said explicitly).
     val c =
       if defaultDatabase != "" then
         sf.connect(user=ds.user, password=ds.password, account=ds.host,
-                   database=defaultDatabase, schema=defaultSchema, warehouse=ds.warehouse)
+                   database=defaultDatabase, schema=defaultSchema, warehouse=ds.warehouse,
+                   enable_server_session_keep_alive_auto_detection=false)
       else
-        sf.connect(user=ds.user, password=ds.password, account=ds.host, warehouse=ds.warehouse)
+        sf.connect(user=ds.user, password=ds.password, account=ds.host, warehouse=ds.warehouse,
+                   enable_server_session_keep_alive_auto_detection=false)
     if ds.queryTimeout > 0 then
       val cur = c.cursor()
       cur.execute("ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = " + ds.queryTimeout.toString)

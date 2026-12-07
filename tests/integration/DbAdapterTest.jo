@@ -9,7 +9,8 @@
   !              _DA_TEST_PG_PASSWORD, _DA_TEST_PG_DATABASE, _DA_TEST_PG_SCHEMA
   ! MySQL:       _DA_TEST_MY_HOST, _DA_TEST_MY_PORT, _DA_TEST_MY_USER,
   !              _DA_TEST_MY_PASSWORD, _DA_TEST_MY_DATABASE
-  ! BigQuery:    _DA_TEST_BQ_PROJECT, _DA_TEST_BQ_DATASET
+  ! BigQuery:    _DA_TEST_BQ_PROJECT, _DA_TEST_BQ_DATASET, _DA_TEST_BQ_KEY
+  !              (service-account key JSON; unset = Application Default Credentials)
   ! Snowflake:   _DA_TEST_SF_ACCOUNT, _DA_TEST_SF_USER, _DA_TEST_SF_PASSWORD,
   !              _DA_TEST_SF_DATABASE, _DA_TEST_SF_WAREHOUSE, _DA_TEST_SF_SCHEMA
   ! ClickHouse:  _DA_TEST_CH_HOST, _DA_TEST_CH_PORT, _DA_TEST_CH_USER,
@@ -756,9 +757,10 @@ private def openMysql(host: String, port: Int, user: String, password: String, d
   case Err(msg) => abort(msg)
   case Ok(db)   => db
 
+// The key (_DA_TEST_BQ_KEY) goes where the app stores it: the password.
 private def openBigquery(project: String, dataset: String): DbAdapter =
   val ds = new DataSource(id="test", name="test", kind="bigquery", dsn="",
-    host=project, port=0, user="", password="", database="",
+    host=project, port=0, user="", password=os.getenv("_DA_TEST_BQ_KEY", ""), database="",
     schema=dataset, warehouse="", httpPath="", scope = "", poolSize=0, queryTimeout=0)
   match DB.connect(ds)
   case Err(msg) => abort(msg)
