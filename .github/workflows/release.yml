@@ -21,7 +21,8 @@ jobs:
   release:
     name: Image and release
     runs-on: ubuntu-latest
-    # arm64 builds under QEMU, Jo compiles included: slow, not stuck.
+    # arm64's final stage (apt, pip) runs under QEMU; Jo compiles natively in
+    # the Dockerfile's build stage. Cached layers make later releases faster.
     timeout-minutes: 120
 
     steps:
@@ -100,7 +101,7 @@ jobs:
           echo "::error::the image did not answer /healthz"
           exit 1
 
-      # amd64 comes from the cache; arm64 builds under QEMU.
+      # amd64 comes from the cache; arm64 reuses the native build stage.
       - name: Build and push
         uses: docker/build-push-action@v6
         with:

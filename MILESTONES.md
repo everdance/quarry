@@ -469,6 +469,7 @@ Exit gate: a fresh machine with only Docker runs Quarry, survives a container re
   - checks that the tag matches `VERSION` and that `CHANGELOG.md` has its section;
   - builds amd64 and smoke-tests it (`/healthz` reports the version) before pushing anything;
   - pushes amd64 + arm64 (QEMU) as `X.Y.Z`, `X.Y` and `latest` (suffixed tags are pre-releases and don't move `latest`);
+  - **v0.1.0 released** (first run of the workflow: 7m17s to build and push). The Dockerfile then got a build stage on `$BUILDPLATFORM` that installs Jo and compiles natively (Jo is a JVM jar compiling to Python, and the recorded compiler command uses only `/app` and `~/.jo` paths, so the output copies across platforms); only apt and pip run under QEMU. Verified with a cross build (amd64 from an arm64 machine, 62 s): `/healthz` answers and replaying the guest compile inside the image works.
   - creates the GitHub Release.
 - CI builds and smoke-tests the amd64 image on every PR (the amd64 gap from M6.1).
 - The Jo installer works on linux/arm64: the M6.1 image was built on it.
