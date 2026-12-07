@@ -320,8 +320,6 @@ textarea {
 #send.stop::before { content: ''; width: 11px; height: 11px; border-radius: 2px; background: #fff; }
 .hint { max-width: 680px; margin: 6px auto 0; color: var(--muted); font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hint > span:first-child { flex: none; }
-.hint-ds-chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.hint-ds-chip { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); }
 .pending { max-width: 680px; margin: 0 auto 7px; display: flex; flex-wrap: wrap; gap: 6px; }
 .composer-attach { flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-items: center;
   margin-bottom: 2px; color: var(--muted); border-radius: 50%; }
@@ -743,7 +741,11 @@ body.collapsed .opener { display: grid; }
 .welcome-ds-header {
   display: flex; align-items: center; gap: 7px;
 }
-.welcome-ds-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+/* One line: a long name truncates; the count and status dot never wrap. */
+.welcome-ds-name {
+  font-size: 13px; font-weight: 600; color: var(--ink);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .welcome-ds-tables {
   display: flex; flex-wrap: wrap; gap: 6px;
 }
@@ -786,8 +788,15 @@ body.collapsed .opener { display: grid; }
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; background: var(--panel);
 }
 .tf-filter:focus { border-color: var(--accent); }
-.tf-count { margin-left: auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.tf-chip-count { color: var(--muted); font-size: 11px; margin-left: 3px; }
+.tf-count {
+  margin-left: auto; flex: none; white-space: nowrap; padding-left: 8px;
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+/* Chips stay on one line: a long schema or table name (Snowflake
+   DATABASE.SCHEMA) truncates, its count stays beside it. */
+.welcome-tbl-chip { display: inline-flex; align-items: baseline; max-width: 100%; min-width: 0; white-space: nowrap; }
+.tf-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tf-chip-count { flex: none; color: var(--muted); font-size: 11px; margin-left: 5px; }
 .tf-ns-chip:hover .tf-chip-count { color: inherit; }
 .tf-more {
   border: none; background: none; padding: 3px 4px; cursor: pointer;
@@ -847,26 +856,22 @@ body.collapsed .opener { display: grid; }
 .tf-action:hover { border-color: var(--accent); color: var(--accent); }
 .tf-action-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .tf-action-primary:hover { color: #fff; filter: brightness(1.08); }
+.tf-action-primary:disabled { cursor: default; opacity: .85; filter: none; }
+.tf-action-primary { display: inline-flex; align-items: center; gap: 6px; }
+.tf-spinner {
+  width: 11px; height: 11px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.4); border-top-color: #fff;
+  animation: tf-spin .7s linear infinite;
+}
+@keyframes tf-spin { to { transform: rotate(360deg); } }
+.tf-done { align-self: center; font-size: 12px; color: var(--muted); }
 .tf-cols { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .tf-cols td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.tf-col-name { font-family: var(--mono, ui-monospace, monospace); color: var(--ink); overflow-wrap: anywhere; }
-.tf-col-type { font-family: var(--mono, ui-monospace, monospace); color: var(--muted); }
+/* Names keep their width (break-word doesn't shrink the cell's minimum);
+   long types (struct<…>, decimal(38,10)) wrap anywhere instead. */
+.tf-col-name { font-family: var(--mono, ui-monospace, monospace); color: var(--ink); overflow-wrap: break-word; min-width: 120px; }
+.tf-col-type { font-family: var(--mono, ui-monospace, monospace); color: var(--muted); overflow-wrap: anywhere; }
 .tf-col-ann { color: var(--muted); font-size: 11px; text-align: right; white-space: nowrap; }
-
-.welcome-prompts {
-  display: flex; flex-direction: column; gap: 8px;
-}
-.welcome-prompt-chip {
-  display: block; width: fit-content;
-  padding: 7px 14px; border: 1px solid var(--line); border-radius: 20px;
-  background: var(--panel); color: var(--fg);
-  font: inherit; font-size: 13px; cursor: pointer; text-align: left;
-  transition: border-color .12s, color .12s, background .12s;
-}
-.welcome-prompt-chip:hover {
-  border-color: var(--accent); color: var(--accent);
-  background: rgba(76,99,182,.06);
-}
 
 /* ── Admin button ────────────────────────────────────────────────────────── */
 

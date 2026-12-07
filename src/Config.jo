@@ -57,7 +57,7 @@ section Config
   def load(appHome: String): AppConfig =
     val path = os.path.join(appHome, "config.yml")
     if !os.path.isfile(path) then
-      abort("Config: config.yml not found at " + path + ". Copy config.yml.example to config.yml and edit it.")
+      abort("Config: config.yml not found at " + path + ". It ships with the repository: restore it with `git checkout config.yml`, then edit it.")
     val yaml = py.module("yaml")
     val cfg = match py.try(yaml.safe_load(File.read(path)))
       case Err(e) => abort("Config: failed to parse config.yml: " + e.message)

@@ -39,7 +39,7 @@ Long-running queries block the HTTP worker thread and produce no feedback to the
 - **Done**: `Session.since(cursor)` — lock-free per-turn event buffer; safe for concurrent HTTP poll threads.
 - **Done**: Frontend `pollTurn` replaces the streaming body reader; `loadHistory` reconnects automatically to in-progress turns on page reload/navigation.
 - **Done**: UI — animated progress bar on the streaming bubble; pulsing-dot thinking indicator; active tool step label shown mid-stream.
-- **Pending**: Enforce `queryTimeout` from `config.yml` in each DB adapter's `query()` and `exec()` via driver-native timeout parameters (`src/db/*Db.jo`).
+- **Done (4b)**: Query timeout is a per-source setting (`query_timeout`, Data Sources panel), applied natively by each adapter (`src/db/*Db.jo`: Postgres/Redshift `statement_timeout`, MySQL `max_execution_time`, Snowflake `STATEMENT_TIMEOUT_IN_SECONDS`, BigQuery job timeout, ClickHouse `max_execution_time`) and by the sandbox drivers. Databricks relies on the warehouse's own statement timeout; SQLite has none.
 
 ### 5. Pagination & Large Result Performance ✓
 Results were hard-capped at 100 rows for display; the full set is written to a CSV file.
@@ -72,10 +72,7 @@ User personas:
 
 **Timestamps + datasource label ✓** — `relativeTime()` helper renders "just now / Xm / Xh / Xd / Mon D" below each session title in the sidebar. `metaText` in DataPane now includes the datasource display name.
 
-**Suggested starter questions** — The empty state is hardcoded and unhelpful on any non-demo deployment. Render 3–5 starter questions derived from the live schema at load time. One click inserts and sends.
-- **Backend**: new `GET /api/starter-questions` endpoint in `src/SessionHandlers.jo`; calls the LLM with the schema block (same `buildSchemaBlock` output) and a tight prompt to generate 3–5 concrete questions. Returns `{ questions: [...] }`. Results are cached in memory per datasource fingerprint so repeated page loads don't re-call the LLM.
-- **Frontend store** (`assets/store.js`): add `starterQuestions: []`; fetch on `checkAuth` after `loadTableList` resolves.
-- **Frontend UI** (`assets/components/ChatPane.js`): in the empty-chat state, render question chips in place of the current placeholder text. Click calls `AppStore.insertTemplate(text, true)`. Hide once the first message is sent.
+**Suggested starter questions (removed)** — Shown as chips in the empty state, generated from table and column names (not by the LLM, as first planned). Removed once the table finder (M5.7) took over the panel: they were generic ("Show me the first 10 rows from …") and pushed the finder down. `/api/starter-questions` is gone.
 
 ### Weekly Friction
 
@@ -88,9 +85,9 @@ User personas:
 
 **Queue input while agent is thinking ✓** — Textarea stays enabled during a turn with "Type to queue next message…" placeholder. Enter queues the text; a dismissable banner previews it. Auto-sent on `turnFinish`; cleared on interrupted/failed.
 
-**Datasource hint near input ✓** — Datasource chips (name + green/red status dot) rendered on the right of the hint line below the composer, using existing `dsGroups` and `dsStatusCache`.
+**Datasource hint near input (removed)** — Datasource chips (name + green/red status dot) on the right of the hint line below the composer. Removed: the help panel's table finder lists the sources and hides disconnected ones, and a failing source still shows its "Cannot connect" line there.
 
-**Copy result as Markdown** — Add a "Copy as Markdown table" button to small results. Paste directly into Slack, Notion, email.
+**Copy result as Markdown ✓** — Add a "Copy as Markdown table" button to small results. Paste directly into Slack, Notion, email.
 - `DataPane.js`: add `copyFlash` ref (mirrors `saveFlash`); `copyMarkdown()` builds a GFM table from `dp.columns` + `sortedRows` and calls `navigator.clipboard.writeText()`.
 - Button appears next to "Download CSV" only when `dp.columns.length > 0 && dp.viewMode === 'table'`; flashes "Copied!" for 1.5s.
 - No backend changes.
@@ -128,7 +125,7 @@ When a datasource has hundreds of tables, the full schema context blows the toke
 - Heuristic pre-filter strips temp/staging/backup/archive/date-stamped/versioned tables by name pattern before applying the cap; falls back to full list if filter is too aggressive (< 5 tables left).
 - Dynamic per-query relevance ranking and frontend table browser/pin deferred — static heuristic is sufficient for the individual-user use case.
 
-### 7. Drag & Drop Data Ingestion ✓
+### 5. Drag & Drop Data Ingestion ✓
 Lower the friction for the most common individual-user workflow: "I have a file, I want to ask questions about it."
 
 - Excel (`.xlsx`/`.xls`) confirmed supported end-to-end — backend calls `pandas.read_excel()` via `openpyxl`; frontend file input already accepted these extensions.
@@ -153,15 +150,25 @@ Add and remove datasources at runtime via the admin API without restarting the s
 Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres instead of SQLite. Low priority — SQLite is fine for individual use; this matters only if someone deploys for a small team.
 
 ### 3. Live Testing of Other Data Sources
-PostgreSQL, SQLite and BigQuery are already covered. The remaining five kinds have adapters and integration tests, but the tests skip unless their env vars are set, so none of them has been run end-to-end against a real instance.
+PostgreSQL, SQLite and BigQuery are already covered; Postgres and MySQL also run in CI against service containers (M6.5). The warehouse suites skip unless their env vars are set. Databricks, Snowflake and ClickHouse have been used end-to-end in the app against real accounts (schema load, table finder, queries), but their integration suites haven't been run. Redshift was removed instead (M5.10).
 
 | Kind | Integration test env vars | Live setup needed | Status |
 |---|---|---|---|
-| Databricks | `_DA_TEST_DB_HOST`, `_HTTP_PATH`, `_TOKEN`, `_SCHEMA` | SQL warehouse + personal access token | pending |
-| Snowflake | `_DA_TEST_SF_ACCOUNT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA`, `_WAREHOUSE` | Trial account + warehouse | pending |
-| Redshift | `_DA_TEST_RS_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA` | Serverless workgroup or cluster, network access | pending |
-| ClickHouse | `_DA_TEST_CH_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse Cloud trial or local container | pending |
-| MySQL | `_DA_TEST_MY_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | Local container | pending |
+| Databricks | `_DA_TEST_DB_HOST`, `_HTTP_PATH`, `_TOKEN`, `_SCHEMA` | SQL warehouse + personal access token | used in the app; suite pending |
+| Snowflake | `_DA_TEST_SF_ACCOUNT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA`, `_WAREHOUSE` | Trial account + warehouse; a PAT as the password | used in the app; suite pending |
+| ClickHouse | `_DA_TEST_CH_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse Cloud trial (port 8443) or local container | used in the app; suite pending |
+| MySQL | `_DA_TEST_MY_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | Local container | ✓ in CI |
+
+**Test layers (step A ✓).**
+- `AdapterContractTest`: the same four checks for every server adapter, from a per-kind fixture. Typed values (date, timestamp, decimal, array) through `jsonCell`, the Data pane's conversion. A second namespace listed and loaded. Bare names reading the default namespace, the one `defaultNamespace` gives the guard (same table name, 1 row there, 2 in the second namespace). Cleanup. SQLite always runs; Postgres, MySQL and ClickHouse run in CI; Snowflake (built the M5.9 way) and Databricks when their variables are set. BigQuery is left out: its free sandbox has no DML.
+- Every live suite (`DbAdapterTest`, `SqlCapImplTest`) ends with a cleanup test that drops its `_da_test_<run>*` tables (jtest has no after-suite hook).
+- CI runs a ClickHouse container next to Postgres and MySQL and fails if any of the three is skipped.
+**Stand-ins and driver checks (step B ✓).**
+- `DriverContractTest` (sandbox): every driver, through the SqlCap a guest gets: an allowed table read and another refused; date, timestamp, decimal and array as text the agent can read; a bare name reading the default namespace; writes only with write access; cleanup. ClickHouse uses the CI container; Snowflake and Databricks use stand-ins, or real accounts when their variables are set.
+- **Snowflake: fakesnow** (`requirements-dev.txt`), which patches `snowflake.connector` and runs Snowflake SQL on DuckDB in process. The server adapter's contract runs on it too, including `SHOW SCHEMAS IN ACCOUNT`. It doesn't list views in `information_schema.tables` and has no `ALTER SESSION` (the query timeout).
+- **Databricks: a fake connector** (`sandbox/tests/integration/fakes/databricks_fake.py`): SQL on DuckDB, rows built by the real connector's own `_convert_arrow_table`, so cells have its types. It checks the driver (connection arguments, results, the guard), not Databricks SQL.
+- **Found on the way:** Databricks returns ARRAY columns as numpy arrays and STRUCT columns as dicts, which both conversions turned into Python reprs (`['a' 'b']`). Arrays, lists and structs are now JSON text (`["a", "b"]`) in `jsonCell` and `toSqlValue`, and numpy scalars plain numbers. Snowflake's schema listing now skips `information_schema` in any case.
+- Next: C, a manually triggered workflow that runs the warehouse suites from repository secrets.
 
 For each kind:
 - Run `jo exec test-integration` with its env vars set; the suite must report passes, not "skipped".
@@ -212,7 +219,6 @@ Every table is addressed by a `TableRef(catalog, schema, name)`. Each kind uses 
 | MySQL | `db.table` | — | database | schema, table | `database` field |
 | ClickHouse | `db.table` | — | database | schema, table | `database` field |
 | PostgreSQL | `db.schema.table` | fixed by connection | schema | schema, table | `schema` field, else all non-system schemas |
-| Redshift | `db.schema.table` | fixed by connection | schema | schema, table | `schema` field, else all non-system schemas |
 | Snowflake | `db.schema.table` | database | schema | catalog, schema, table | `database.schema` fields |
 | BigQuery | `project.dataset.table` | project | dataset | catalog, schema, table | `dataset` field |
 | Databricks | `catalog.schema.table` | catalog | schema | catalog, schema, table | `catalog.schema` field |
@@ -327,7 +333,7 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 **UI** (`assets/components/TableFinder.js`, in the welcome screen and the help overlay)
 - A search box over every source (debounced, from two characters).
 - Source cards with schema chips (or table chips for one-schema sources); a schema opens its table list with a name filter and paging.
-- A table opens its columns, with **Preview rows** (direct query into the data pane), **Ask about it** and **Copy name**.
+- A table opens its columns, with **Preview rows** (direct query into the data pane; the finder stays open, the button shows the query running, then a note that the rows, or the error, are in the data pane), **Ask about it** and **Copy name**.
 
 **Not done:** uploads aren't in the finder (they belong to a session, and direct queries don't run on them). Search doesn't reach schemas that aren't loaded.
 
@@ -361,7 +367,6 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
   - direct queries (403 without access);
   - the discovery tools;
   - `/api/tables`;
-  - starter questions;
   - `/api/datasources/status` (now filtered too, so names and connection errors of hidden sources don't leak).
 - `DbPool.schemas()` no longer takes a blocklist. The metadata cache stays per source, and users' views are filtered on read.
 - The sandbox guard (`SqlGuard.checkIn`) takes a list of `ScopeRule`s, and a table must pass all of them. An empty list allows nothing.
@@ -391,6 +396,27 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 **Not done**
 - The UI hasn't been clicked through.
 - Groups, row- and column-level rules: warehouse grants remain the control for those.
+
+### 9. Snowflake sources span databases ✓
+**Why.** A Snowflake source had a Database field, like Postgres, but a Snowflake session isn't bound to a database. The field limited bare schema entries to one database, and two bugs followed: a qualified first scope entry (`DB.SCHEMA`) was stored whole as the schema name, and wildcards over other databases found nothing (`information_schema.schemata` covers only the session's database).
+
+**Now Snowflake works like Databricks.**
+- No Database field. Scope entries are `DATABASE.SCHEMA` (or `DATABASE.*`, `DB.SCHEMA.TABLE`, `!…`), and saving refuses a bare schema. The first exact entry is the session default, where bare names resolve (`defaultNamespace` splits it, like Databricks' `catalog.schema`). The Host field is labelled Account.
+- Schemas are listed with `SHOW SCHEMAS IN ACCOUNT`, so `ANALYTICS.*` and `*.PUBLIC` work. Database names are uppercased when quoted for `information_schema`, matching Snowflake's unquoted names.
+- The sandbox driver gets the default from the namespace the server sends, not the database/schema fields.
+- **Migration** (`Bootstrap.migrateSnowflakeScopes`, once per source): a saved source with Database `X` gets `X.` added to every bare schema in its scope and in users' limited grants on it; its default becomes `X.<schema>` and the field is cleared. Same tables, same default.
+- **BigQuery**, same split: a first entry `project.dataset` sets a default dataset in another project; the Project ID field stays the billing project. The sandbox driver's timeout used a parameter `QueryJobConfig` doesn't have (`timeout_ms`); it now sets `job_timeout_ms`.
+
+**Tests:** `TableNamesTest` (default from the scope, legacy fallback, BigQuery split, `qualifyScope`, a scope across databases); `DatasourceRepoTest` (the migration, idempotent, Postgres untouched).
+
+**Not done:** a live run against Snowflake (the M4.3 checklist). Key-pair authentication.
+
+### 10. Redshift removed ✓
+**Why.** Redshift was the one listed kind never run against a real instance, and it's hard to keep tested: no free tier (only a short Serverless trial), and nothing that stands in for it locally. Postgres isn't close enough: the adapter used Redshift-only catalog views (`svv_table_info`), and the Postgres catalog queries use columns Redshift lacks (`relispartition`). Its driver, `redshift_connector`, pulled boto3 and botocore (~30 MB) into every install, and Redshift users (AWS-centred companies) are unlikely early users.
+
+**Removed:** the `redshift` kind (`supportedKinds` in `DbAdapter.jo` is now the one list of kinds), `RedshiftDb.jo`, the sandbox `RedshiftDriver.jo` and `Cap.redshift`, the form entry, `redshift_connector` from `requirements.txt`, and the integration suite. A saved Redshift source is skipped when sources load (it would fail every connection, and an unknown kind aborts the sandbox for every turn); it stays in the Data Sources panel so it can be deleted. Test: `DatasourceRepoTest`.
+
+**To bring it back:** the adapter, driver and tests are in git history (before M5.10). It needs a live account for the M4.3 checklist first.
 
 ### Open questions
 - Threshold for full-schema-in-prompt: table count, column count, or token estimate?
@@ -458,11 +484,12 @@ Visual assets (`docs/assets/`):
 
 README rewrite: hero GIF, Docker quick start in under 5 lines, features with screenshots, links into `docs/`.
 
-### 5. Cleanup Found While Planning
-- **CI silently skips Postgres/MySQL/BigQuery tests.** `.github/workflows/ci.yml` starts Postgres and MySQL service containers but sets `_DA_TEST_PG_DSN` / `_DA_TEST_MY_DSN` / `_DA_TEST_BQ_DSN`; the tests read `_DA_TEST_PG_HOST`, `_DA_TEST_MY_HOST`, `_DA_TEST_BQ_PROJECT` etc., so they all report "skipped".
-- `.env.example` still lists per-database credentials nothing reads, and leads with `ANTHROPIC_API_KEY` while `config.yml` uses OpenAI.
-- `src/Config.jo:59` tells users to copy `config.yml.example`, which doesn't exist.
-- This file: section bodies for query timeout (4b), starter questions and Copy as Markdown don't match the ✓ in the summary table; Milestone 3 numbering jumps from 4 to 7.
+### 5. Cleanup Found While Planning ✓
+- **CI silently skipped the Postgres/MySQL/BigQuery tests.** The workflow set `_DA_TEST_*_DSN` variables, but the tests read one variable per field (`_DA_TEST_PG_HOST`, …). Fixed. CI now also fails if the Postgres or MySQL suites report "skipped". BigQuery runs once the `BQ_TEST_PROJECT`, `BQ_TEST_DATASET` and `BQ_TEST_CREDENTIALS` (service-account JSON) repository secrets are set.
+- **What the skipped tests hid:** `exec()` on the Postgres, MySQL, Redshift and Snowflake adapters never committed (the interface said "call commit()" but has no `commit()`), so a table created in a test's setup was gone when the test ran. `exec()` now commits each statement. No server code path writes through it.
+- `.env.example` lists only what is read: the provider key (OpenAI first, matching `config.yml`), `ADMIN_PASSWORD`, `GOOGLE_APPLICATION_CREDENTIALS`.
+- `src/Config.jo`: a missing `config.yml` now says to restore it from git (there is no `config.yml.example`).
+- This file: query timeout (4b) and Copy as Markdown bodies marked done; Milestone 3 renumbered (Drag & drop is §5 / M3.5).
 
 ### Open Questions
 - Main audience: individuals on a laptop, or small teams on a shared server? Teams would need HTTPS, reverse-proxy and backup docs.
@@ -487,18 +514,18 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | UX | Delete confirmation | Low | Low | ✓ |
 | UX | Timestamps + datasource label | Low | Low | ✓ |
 | UX | Queue input while busy | Medium | Low | ✓ |
-| UX | Datasource hint near input | Low | Low | ✓ |
+| UX | Datasource hint near input | Low | Low | removed |
 | UX | Copy result as Markdown | Medium | Low | ✓ |
-| UX | Suggested starter questions | Medium | Medium | ✓ |
+| UX | Suggested starter questions | Medium | Medium | removed |
 | UX | Multi-result navigation | Medium | Medium | ✓ |
 | M3.1 | Test database suite | High | Medium | pending |
 | M3.2 | Table metadata in schema context | High | Medium | ✓ |
 | M3.3 | LLM data feeding strategy | High | Low | ✓ |
 | M3.4 | Schema scoping for large sources | High | High | ✓ partial |
-| M3.6 | Drag & drop + Excel upload | Medium | Low | ✓ |
+| M3.5 | Drag & drop + Excel upload | Medium | Low | ✓ |
 | M4.1 | Dynamic datasource add/remove | Medium | Medium | ✓ |
 | M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
-| M4.3 | Live testing: MySQL, Redshift, ClickHouse, Snowflake, Databricks | High | Medium | pending |
+| M4.3 | Live testing: MySQL, ClickHouse, Snowflake, Databricks | High | Medium | partial |
 | M5.1 | Stop row counts on warehouses | High | Low | ✓ |
 | M5.2 | Metadata store with bulk loading | High | High | ✓ |
 | M5.3 | Qualified names end to end | High | High | ✓ |
@@ -507,11 +534,13 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.6 | Discovery tools for the agent | High | Medium | ✓ partial |
 | M5.7 | Table finder in the help panel | Medium | Medium | ✓ |
 | M5.8 | Per-user access on scopes | High | Medium | ✓ |
+| M5.9 | Snowflake sources span databases | Medium | Low | ✓ |
+| M5.10 | Redshift removed | Low | Low | ✓ |
 | M6.1 | Docker image | High | Medium | pending |
 | M6.2 | Release & versioning | Medium | Low | pending |
 | M6.3 | Native install (contributors) | Low | Low | pending |
 | M6.4 | Documentation & visual assets | High | Medium | pending |
-| M6.5 | Cleanup found while planning | Medium | Low | pending |
+| M6.5 | Cleanup found while planning | Medium | Low | ✓ |
 
 ---
 

@@ -25,7 +25,7 @@ def dsHeartbeatSuite(): Unit receives thisSuite =
       check("bigquery",   isWarehouseKind("bigquery"))
 
     test: "cheap kinds keep the periodic ping", () =>
-      for k in ["sqlite", "postgres", "mysql", "redshift", "clickhouse"] do
+      for k in ["sqlite", "postgres", "mysql", "clickhouse"] do
         check(k, !isWarehouseKind(k))
 
     test: "fingerprint is stable for identical settings", () =>

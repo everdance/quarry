@@ -36,15 +36,6 @@ window.AppComponents.ChatPane = {
       longChatDismissed.value = false;
     });
 
-    // The sources shown as chips under the composer.
-    var dsGroups = computed(function () {
-      return store.catalog.map(function (ds) { return { id: ds.id, name: ds.name }; });
-    });
-
-    var starterPrompts = computed(function () {
-      return store.starterQuestions;
-    });
-
     function scrollDown() {
       nextTick(function () {
         if (mainEl.value) mainEl.value.scrollTop = mainEl.value.scrollHeight;
@@ -180,8 +171,6 @@ window.AppComponents.ChatPane = {
       scrollDown: scrollDown,
       onMainScroll: onMainScroll,
       renderMarkdown: AppUtils.renderMarkdown,
-      dsGroups: dsGroups,
-      starterPrompts: starterPrompts,
       insertTemplate: AppStore.insertTemplate,
       helpOpen: helpOpen,
       showScrollBtn: showScrollBtn,
@@ -231,10 +220,6 @@ window.AppComponents.ChatPane = {
           </div>
           <template v-if="!store.tableListLoading">
             <table-finder @done="helpOpen = false"></table-finder>
-            <div v-if="starterPrompts.length" class="welcome-prompts">
-              <button v-for="p in starterPrompts" :key="p" class="welcome-prompt-chip"
-                      @click="insertTemplate(p, false); helpOpen = false">{{ p }}</button>
-            </div>
           </template>
           <div v-else class="welcome-loading"><span class="dot"></span>Loading\u2026</div>
         </div>
@@ -247,10 +232,6 @@ window.AppComponents.ChatPane = {
           <template v-if="!store.tableListLoading">
             <div class="welcome-heading">What would you like to explore?</div>
             <table-finder></table-finder>
-            <div v-if="starterPrompts.length" class="welcome-prompts">
-              <button v-for="p in starterPrompts" :key="p" class="welcome-prompt-chip"
-                      @click="insertTemplate(p, false)">{{ p }}</button>
-            </div>
           </template>
           <div v-else class="welcome-loading"><span class="dot"></span>Loading\u2026</div>
         </div>
@@ -368,11 +349,6 @@ window.AppComponents.ChatPane = {
         </div>
         <div class="hint">
           <span>Enter to send \u00b7 Shift+Enter for new line</span>
-          <span v-if="dsGroups.length" class="hint-ds-chips">
-            <span v-for="ds in dsGroups" :key="ds.id" class="hint-ds-chip">
-              <span class="ds-status-dot" :class="store.dsStatusCache[ds.id] === false ? 'ds-status-err' : 'ds-status-ok'"></span>{{ ds.name }}
-            </span>
-          </span>
         </div>
       </footer>
     </div>

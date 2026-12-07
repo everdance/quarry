@@ -15,7 +15,6 @@ namespace admin
 import jo.IO.stdout
 import harpe.util.Clock
 import harpe.util.Process
-import harpe.ffi.json
 import harpe.server.Http.Status
 import harpe.server.Http.Mime
 import harpe.server.request
@@ -36,7 +35,6 @@ def connFingerprint(ds: DataSource): String =
 
 class DataSourceHandlers(db: DbPool, adminDb: String)
   private var sourceStatus: Map[String, DsStatus] = Map()
-  private var starterCache: Map[String, py.List]  = Map()
   private var checkedConfig: Map[String, String]  = Map()   // dsId → fingerprint last checked
   private var checking: List[String]             = []      // dsIds with a background check running
 
@@ -265,11 +263,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     for pyRow in py.iter(allRows) do
       if rowsSeen < 100 then
         val cells = py.list()
-        for cell in py.iter(pyRow) do
-          match py.try(json.dumps(cell))
-          case Ok(_) => cells.append(cell)
-          // date, datetime, Decimal, …: their text form (dates as ISO).
-          case Err(_) => cells.append(py.module("builtins").str(cell))
+        for cell in py.iter(pyRow) do cells.append(jsonCell(cell))
         rowArr.append(cells)
       rowsSeen = rowsSeen + 1
     val obj = py.dict:
@@ -281,57 +275,5 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
       "rowCount"   ~ total
     if total > 100 then obj.set("truncated", true)
     Response.json(obj)
-
-  //[ GET /api/starter-questions — schema-derived starter questions for the empty state.
-    !
-    ! Generates 3–5 concrete questions from live table and column metadata.
-    ! Results are cached per schema fingerprint so subsequent loads are free.
-  //]
-  def handleStarterQuestions(user: UserAuth): Response =
-    val schemas  = Access.schemas(db, user)
-    var keyParts: List[String] = []
-    for s in schemas do
-      keyParts = keyParts + (s.id + ":" + s.tables.join(","))
-    val cacheKey = keyParts.join("|")
-
-    match starterCache.getOpt(cacheKey)
-    case Some(cached) =>
-      Response.json(py.dict("questions" ~ cached))
-    case None =>
-      val questions = py.list()
-      for s in schemas do
-        for tbl in s.tables do
-          if questions.size < 5 && !tbl.startsWith("_sa_") then
-            val cols = s.columns.getOpt(tbl).getOrElse([])
-
-            // Always: a sample-rows question
-            questions.append(py.dynamic("Show me the first 10 rows from " + tbl))
-
-            // If the table has a numeric col and a label col, suggest an aggregation
-            var numericCol = ""
-            var labelCol   = ""
-            for col in cols do
-              if numericCol == "" && !col.pk && isNumericColType(col.colType) then
-                numericCol = col.name
-              if labelCol == "" && !col.pk && !isNumericColType(col.colType) && col.colType != "" then
-                labelCol = col.name
-
-            if numericCol != "" && labelCol != "" && questions.size < 5 then
-              questions.append(py.dynamic(
-                "What is the total " + numericCol + " grouped by " + labelCol + " in " + tbl + "?"))
-
-      if questions.size == 0 then
-        questions.append(py.dynamic("What tables are available?"))
-
-      starterCache = starterCache ++ Map(cacheKey ~ questions)
-      Response.json(py.dict("questions" ~ questions))
-
-  private def isNumericColType(t: String): Bool =
-    if t == "" then false
-    else
-      val lower = py.dynamic(t).lower().asString
-      lower.startsWith("int") || lower.startsWith("float") || lower.startsWith("real") ||
-      lower.startsWith("double") || lower.startsWith("decimal") || lower.startsWith("numeric") ||
-      lower.startsWith("bigint") || lower == "number" || lower == "long"
 
 end

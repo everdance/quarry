@@ -12,8 +12,12 @@
 
 namespace admin
 
+import harpe.ffi.json
 import admin.db.SqliteConn
 import admin.db.MetadataStore
+import admin.db.qualifyScope
+import admin.db.scopeDefault
+import admin.db.scopeOf
 
 section Bootstrap
 
@@ -97,6 +101,7 @@ section Bootstrap
     """, py.list())
     MetadataStore.createTables(db)
     migrateRoles(db)
+    migrateSnowflakeScopes(db)
     db.commit()
 
   //[ Migration to two roles and per-source grants (M5.8), run once:
@@ -133,6 +138,35 @@ section Bootstrap
     val _ = db.execute("UPDATE _sa_users SET role = 'user' WHERE role IN ('viewer', 'editor')", py.list())
     if hasBlacklist then
       val _ = db.execute("ALTER TABLE _sa_users DROP COLUMN ds_blacklist", py.list())
+    db.commit()
+
+  //[ Migration off the Snowflake Database field (M5.9), run once per source:
+    ! a Snowflake source with a database gets it added to every bare schema in
+    ! its scope (`PUBLIC` → `X.PUBLIC`) and in users' limited grants on it; its
+    ! default becomes X.<schema> and the Database field is cleared. Same tables,
+    ! same default. Sources already without a database are left alone.
+  //]
+  def migrateSnowflakeScopes(db: SqliteConn): Unit =
+    val rows = db.execute(
+      "SELECT id, database_name, schema_name, extra FROM _sa_datasources WHERE kind = 'snowflake' AND database_name <> ''",
+      py.list()).fetchall()
+    for r in py.iter(rows) do
+      val id       = r[0].asString
+      val database = r[1].asString
+      val extraStr = r[3].asString
+      val extra = if extraStr == "" then py.dynamic(py.dict())
+                  else match py.try(json.loads(extraStr))
+                    case Ok(v)  => v
+                    case Err(_) => py.dynamic(py.dict())
+      val scope = qualifyScope(scopeOf(r[2].asString, extra.get("scope", "").asString), database)
+      if scope != "" then extra.cast[py.Dict].set("scope", scope)
+      val _ = db.execute(
+        "UPDATE _sa_datasources SET database_name = '', schema_name = ?, extra = ? WHERE id = ?",
+        py.list(scopeDefault(scope, "snowflake"), json.dumps(extra), id))
+      for g in py.iter(db.execute(
+          "SELECT user_id, scope FROM _sa_user_access WHERE ds_id = ? AND scope <> ''", py.list(id)).fetchall()) do
+        val _ = db.execute("UPDATE _sa_user_access SET scope = ? WHERE user_id = ? AND ds_id = ?",
+                           py.list(qualifyScope(g[1].asString, database), g[0].asInt, id))
     db.commit()
 
   private def seedAdmin(db: SqliteConn, username: String, password: String): Unit =

@@ -1,0 +1,273 @@
+//[ AdapterContractTest.jo
+  !
+  ! The checks every server adapter must pass against a real database, run
+  ! once per kind from a small Fixture. They cover what has broken before:
+  !
+  !   - typed values: a date, a timestamp and a decimal (and an array where the
+  !     database has them) come back through jsonCell, the conversion the Data
+  !     pane uses, as "2024-03-05", "2024-03-05 14:30…" and 12.5 (the Databricks
+  !     date crash);
+  !   - two namespaces: listNamespaces() finds a second one, and
+  !     loadMetadata(catalog, ns) lists its table;
+  !   - bare names: a table named the same in the default namespace (1 row)
+  !     and the second one (2 rows); a bare name must read the default one,
+  !     the one defaultNamespace() says, which the guard assumes (the
+  !     Snowflake scope bug);
+  !   - cleanup: the last test drops what the others created.
+  !
+  ! SQLite always runs. The other kinds run when their _DA_TEST_* variables
+  ! are set (see DbAdapterTest.jo); CI sets them for Postgres, MySQL and
+  ! ClickHouse. BigQuery is left out: its free sandbox has no DML.
+//]
+
+namespace tests.integration.AdapterContractTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.*
+import admin.db.*
+import harpe.ffi.os
+
+//[ One kind under test.
+  !   typedTable(name)  statements creating `name` (d date, ts timestamp,
+  !                     amount decimal(10,2)[, tags array]) with one row
+  !                     ('2024-03-05', '2024-03-05 14:30:00', 12.50[, a, b])
+  !   intTable(name, n) statements creating `name` (x int) with n rows
+  !   createNs / dropNs a second namespace by name ("" = the kind has none)
+  !   inNs(ns, t)       how a table in that namespace is written
+  !   nsCatalog         the catalog to load that namespace from ("" = default)
+  !   start / stop      set up and remove a stand-in (fakesnow), if any
+//]
+private class Fixture(
+  label: String,
+  start: () => Unit,
+  stop: () => Unit,
+  ds: DataSource,
+  typedTable: String => List[String],
+  intTable: (String, Int) => List[String],
+  createNs: String => String,
+  dropNs: String => String,
+  inNs: (String, String) => String,
+  nsCatalog: String)
+
+def adapterContractSuite(): Unit receives thisSuite =
+  suite: "Adapter contract", () =>
+    contract(sqliteFixture())
+    for f in [pgFixture(), mysqlFixture(), clickhouseFixture(), databricksFixture()] do
+      match f
+      case Some(fx) => contract(fx)
+      case None     => pass
+    contract(snowflakeFixture())
+
+private def contract(f: Fixture): Unit receives thisSuite =
+  val p     = "_da_test_" + py.module("uuid").uuid4().hex.asString.substring(0, 10)
+  val ns2   = p + "_ns"
+  val hasNs = f.createNs("x") != ""
+  val dflt  = qualifiedDefault(f.ds)
+
+  suite: f.label, () =>
+    thisSuite.beforeSuite = () => f.start()
+
+    test: "typed values convert like the Data pane", () =>
+      val a = open(f)
+      for s in f.typedTable(dflt + p + "_t") do run(a, s)
+      val r = a.query("SELECT * FROM " + dflt + p + "_t", py.list()) rescue Err(msg) => abort(msg)
+      a.close()
+      checkEquals("one row", py.len(r.rows), 1)
+      val cells = py.list()
+      for c in py.iter(r.rows[0]) do cells.append(jsonCell(c))
+      val b = py.module("builtins")
+      checkEquals("date", b.str(cells[0]).asString, "2024-03-05")
+      check("timestamp " + b.str(cells[1]).asString, b.str(cells[1]).asString.startsWith("2024-03-05 14:30"))
+      check("decimal " + b.str(cells[2]).asString, b.float(cells[2]).asFloat == 12.5)
+      check("row is JSON", py.try(py.module("json").dumps(cells)) is Ok(_))
+      // Arrays come back as JSON text, whatever the driver returned.
+      if py.len(cells) > 3 then
+        val tags = match py.try(py.module("json").loads(cells[3]))
+          case Ok(v)  => b.str(v).asString
+          case Err(_) => "not JSON"
+        checkEquals("array " + b.str(cells[3]).asString, tags, "['a', 'b']")
+
+    if hasNs then
+      test: "a second namespace is listed and loaded", () =>
+        val a = open(f)
+        run(a, f.createNs(ns2))
+        for s in f.intTable(f.inNs(ns2, p + "_r"), 2) do run(a, s)
+        val nss = a.listNamespaces() rescue Err(msg) => abort(msg)
+        var listed = false
+        for _ ~ n in nss do
+          if n.toLower == ns2.toLower then listed = true
+        check("listed", listed)
+        val snap = a.loadMetadata(f.nsCatalog, ns2) rescue Err(msg) => abort(msg)
+        a.close()
+        check("its table", snap.tables.exists(t => t.name.toLower == (p + "_r").toLower))
+
+    test: "bare names read the default namespace", () =>
+      val a = open(f)
+      for s in f.intTable(dflt + p + "_r", 1) do run(a, s)
+      val r = a.query("SELECT COUNT(*) FROM " + p + "_r", py.list()) rescue Err(msg) => abort(msg)
+      a.close()
+      // 1 row: the default namespace's table, not the second namespace's (2).
+      checkEquals("count", py.module("builtins").int(r.rows[0][0]).asInt, 1)
+      // …and that is where the guard resolves the bare name.
+      val resolved = namespaceOf(f.ds).resolve(new SqlTableRef("", "", p + "_r")).qualified
+      checkEquals("guard", resolved.toLower, (dflt + p + "_r").toLower)
+
+    test: "cleanup drops what the tests created", () =>
+      val a = open(f)
+      run(a, "DROP TABLE IF EXISTS " + dflt + p + "_t")
+      run(a, "DROP TABLE IF EXISTS " + dflt + p + "_r")
+      if hasNs then run(a, f.dropNs(ns2))
+      val snap = a.loadMetadata("", "") rescue Err(msg) => abort(msg)
+      a.close()
+      check("gone", !snap.tables.exists(t => t.name.toLower.startsWith(p)))
+      f.stop()
+
+// ── fixtures ─────────────────────────────────────────────────────────────────
+
+private def sqliteFixture(): Fixture =
+  val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
+  new Fixture(
+    "SQLite", () => pass, () => pass,
+    makeDs("sqlite", dsn = "sqlite:///" + ret[1].asString),
+    q => ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP, amount NUMERIC)",
+          "INSERT INTO " + q + " VALUES ('2024-03-05', '2024-03-05 14:30:00', 12.50)"],
+    (q, n) => intTable(q, "INTEGER", "", n),
+    _ => "", _ => "", (ns, t) => t, "")
+
+private def pgFixture(): Option[Fixture] =
+  val host = os.getenv("_DA_TEST_PG_HOST", "")
+  if host == "" then return None
+  Some(new Fixture(
+    "PostgreSQL", () => pass, () => pass,
+    makeDs("postgres", host = host, port = envInt("_DA_TEST_PG_PORT", 5432),
+           user = os.getenv("_DA_TEST_PG_USER", ""), password = os.getenv("_DA_TEST_PG_PASSWORD", ""),
+           database = os.getenv("_DA_TEST_PG_DATABASE", ""), schema = os.getenv("_DA_TEST_PG_SCHEMA", "public")),
+    q => ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP, amount NUMERIC(10,2), tags TEXT[])",
+          "INSERT INTO " + q + " VALUES ('2024-03-05', '2024-03-05 14:30:00', 12.50, ARRAY['a','b'])"],
+    (q, n) => intTable(q, "INT", "", n),
+    ns => "CREATE SCHEMA " + ns, ns => "DROP SCHEMA IF EXISTS " + ns + " CASCADE",
+    (ns, t) => ns + "." + t, ""))
+
+private def mysqlFixture(): Option[Fixture] =
+  val host = os.getenv("_DA_TEST_MY_HOST", "")
+  if host == "" then return None
+  Some(new Fixture(
+    "MySQL", () => pass, () => pass,
+    makeDs("mysql", host = host, port = envInt("_DA_TEST_MY_PORT", 3306),
+           user = os.getenv("_DA_TEST_MY_USER", ""), password = os.getenv("_DA_TEST_MY_PASSWORD", ""),
+           database = os.getenv("_DA_TEST_MY_DATABASE", "")),
+    q => ["CREATE TABLE " + q + " (d DATE, ts DATETIME, amount DECIMAL(10,2))",
+          "INSERT INTO " + q + " VALUES ('2024-03-05', '2024-03-05 14:30:00', 12.50)"],
+    (q, n) => intTable(q, "INT", "", n),
+    ns => "CREATE DATABASE " + ns, ns => "DROP DATABASE IF EXISTS " + ns,
+    (ns, t) => ns + "." + t, ""))
+
+private def clickhouseFixture(): Option[Fixture] =
+  val host = os.getenv("_DA_TEST_CH_HOST", "")
+  if host == "" then return None
+  val engine = " ENGINE = MergeTree ORDER BY tuple()"
+  Some(new Fixture(
+    "ClickHouse", () => pass, () => pass,
+    makeDs("clickhouse", host = host, port = envInt("_DA_TEST_CH_PORT", 8123),
+           user = os.getenv("_DA_TEST_CH_USER", "default"), password = os.getenv("_DA_TEST_CH_PASSWORD", ""),
+           database = os.getenv("_DA_TEST_CH_DATABASE", "default")),
+    q => ["CREATE TABLE " + q + " (d Date, ts DateTime, amount Decimal(10,2), tags Array(String))" + engine,
+          "INSERT INTO " + q + " VALUES ('2024-03-05', '2024-03-05 14:30:00', 12.50, ['a','b'])"],
+    (q, n) => intTable(q, "Int32", engine, n),
+    ns => "CREATE DATABASE " + ns, ns => "DROP DATABASE IF EXISTS " + ns,
+    (ns, t) => ns + "." + t, ""))
+
+// Built the M5.9 way: no Database field, the default is DATABASE.SCHEMA.
+// A real account when _DA_TEST_SF_ACCOUNT is set, else fakesnow (Snowflake
+// SQL on DuckDB, in process): it lists schemas with SHOW SCHEMAS IN ACCOUNT
+// and answers information_schema like Snowflake, minus views.
+private def snowflakeFixture(): Fixture =
+  val account  = os.getenv("_DA_TEST_SF_ACCOUNT", "")
+  val live     = account != ""
+  val database = if live then os.getenv("_DA_TEST_SF_DATABASE", "") else "QUARRY_TEST"
+  val patch    = py.module("builtins").list()   // holds the fakesnow patch while active
+  new Fixture(
+    if live then "Snowflake" else "Snowflake (fakesnow)",
+    () => if !live then fakesnowStart(patch, database),
+    () => if !live then fakesnowStop(patch),
+    makeDs("snowflake", host = if live then account else "fake",
+           user = if live then os.getenv("_DA_TEST_SF_USER", "") else "u",
+           password = if live then os.getenv("_DA_TEST_SF_PASSWORD", "") else "p",
+           schema = database + "." + (if live then os.getenv("_DA_TEST_SF_SCHEMA", "PUBLIC") else "PUBLIC"),
+           warehouse = os.getenv("_DA_TEST_SF_WAREHOUSE", "")),
+    q => ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP_NTZ, amount NUMBER(10,2), tags ARRAY)",
+          "INSERT INTO " + q + " SELECT '2024-03-05'::DATE, '2024-03-05 14:30:00'::TIMESTAMP_NTZ, 12.50, ARRAY_CONSTRUCT('a','b')"],
+    (q, n) => intTable(q, "NUMBER", "", n),
+    ns => "CREATE SCHEMA " + database + "." + ns, ns => "DROP SCHEMA IF EXISTS " + database + "." + ns + " CASCADE",
+    (ns, t) => database + "." + ns + "." + t, database)
+
+//[ Patch snowflake.connector with fakesnow (kept in holder) and create the
+  ! database; fakesnow gives it a PUBLIC schema.
+//]
+private def fakesnowStart(holder: py.Dynamic, database: String): Unit =
+  val ctx = py.module("fakesnow").patch()
+  val _ = ctx.__enter__()
+  val _ = holder.append(ctx)
+  val conn = py.module("snowflake.connector").connect(account = "fake", user = "u", password = "p")
+  val _ = conn.cursor().execute("CREATE DATABASE IF NOT EXISTS " + database)
+  conn.close()
+
+private def fakesnowStop(holder: py.Dynamic): Unit =
+  if py.len(holder) > 0 then
+    val none = py.module("json").loads("null")
+    val _ = holder[0].__exit__(none, none, none)
+    val _ = holder.clear()
+
+private def databricksFixture(): Option[Fixture] =
+  val host = os.getenv("_DA_TEST_DB_HOST", "")
+  if host == "" then return None
+  val schema  = os.getenv("_DA_TEST_DB_SCHEMA", "default")
+  val catalog ~ _ = splitCatalogSchema(schema)
+  val cat = if catalog != "" then catalog + "." else ""
+  Some(new Fixture(
+    "Databricks", () => pass, () => pass,
+    makeDs("databricks", host = host, password = os.getenv("_DA_TEST_DB_TOKEN", ""),
+           schema = schema, httpPath = os.getenv("_DA_TEST_DB_HTTP_PATH", "")),
+    q => ["CREATE TABLE " + q + " (d DATE, ts TIMESTAMP_NTZ, amount DECIMAL(10,2), tags ARRAY<STRING>)",
+          "INSERT INTO " + q + " VALUES (DATE'2024-03-05', TIMESTAMP_NTZ'2024-03-05 14:30:00', 12.50, array('a','b'))"],
+    (q, n) => intTable(q, "INT", "", n),
+    ns => "CREATE SCHEMA " + cat + ns, ns => "DROP SCHEMA IF EXISTS " + cat + ns + " CASCADE",
+    (ns, t) => cat + ns + "." + t, catalog))
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+//[ The default namespace as a name prefix ("db.schema.", "db.", "main."). //]
+private def qualifiedDefault(ds: DataSource): String =
+  val c ~ s = defaultNamespace(ds)
+  val parts = [c, s].select(x => x != "")
+  if parts.isEmpty then "" else parts.join(".") + "."
+
+private def intTable(q: String, intType: String, suffix: String, n: Int): List[String] =
+  var rows: List[String] = []
+  for i in 1 to n do rows = rows + ("(" + i.toString + ")")
+  ["CREATE TABLE " + q + " (x " + intType + ")" + suffix,
+   "INSERT INTO " + q + " VALUES " + rows.join(", ")]
+
+private def open(f: Fixture): DbAdapter =
+  match DB.connect(f.ds)
+  case Err(msg) => abort(f.label + ": " + msg)
+  case Ok(a)    => a
+
+private def run(a: DbAdapter, sql: String): Unit =
+  val _ = a.exec(sql, py.list()) rescue Err(msg) => abort(sql + ": " + msg)
+
+private def envInt(name: String, dflt: Int): Int =
+  match py.try(py.module("builtins").int(os.getenv(name, "")))
+  case Ok(v)  => v.asInt
+  case Err(_) => dflt
+
+private def makeDs(kind: String, dsn: String = "", host: String = "", port: Int = 0, user: String = "",
+                   password: String = "", database: String = "", schema: String = "",
+                   warehouse: String = "", httpPath: String = ""): DataSource =
+  new DataSource(id = "contract", name = "contract", kind = kind, dsn = dsn, host = host, port = port,
+    user = user, password = password, database = database, schema = schema, warehouse = warehouse,
+    httpPath = httpPath, scope = "", poolSize = 0, queryTimeout = 0)

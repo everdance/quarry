@@ -208,9 +208,7 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     if id == "" || name == "" || kind == "" then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id, name, and kind are required\"}")
 
-    val validKinds = ["sqlite", "postgres", "mysql", "bigquery", "snowflake",
-                      "redshift", "clickhouse", "databricks"]
-    if !validKinds.contains(kind) then
+    if !supportedKinds.contains(kind) then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"unsupported datasource kind\"}")
 
     val hostRaw  = body.get("host", "").asString
@@ -252,6 +250,16 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
       case Ok(v) => v.asString
       case Err(_) => "")
 
+    // Snowflake has no Database field: each scope entry names its database,
+    // and the first one is the session default (defaultNamespace).
+    if kind == "snowflake" then
+      val bare = scopePatterns(scope).map(p => if p.startsWith("!") then p.substring(1, p.size).trim else p)
+                                     .select(p => !p.contains("."))
+      if !bare.isEmpty then
+        return Response.json(py.dict("error" ~
+          ("Name the database in each Snowflake scope entry, e.g. MY_DB." + bare[0] + " (DATABASE.SCHEMA).")),
+          Status.BadRequest)
+
     val ds = new DataSource(
       id           = id,
       name         = name,
@@ -261,7 +269,7 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
       port         = port,
       user         = username,
       password     = password,
-      database     = dbName,
+      database     = if kind == "snowflake" then "" else dbName,
       schema       = scopeDefault(scope, kind),
       warehouse    = warehouse,
       httpPath     = httpPath,

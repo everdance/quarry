@@ -21,6 +21,7 @@ import jtest.Runner
 import jtest.suite
 import jtest.thisSuite
 import sandbox.tests.integration.SqlCapImplTest
+import sandbox.tests.integration.DriverContractTest
 
 def main(): Unit receives stdout, args =
   val root = Testing.define("sandbox integration", () => suites())
@@ -33,3 +34,4 @@ def runTask(): Unit receives stdout, dbs = pass
 private def suites(): Unit receives thisSuite =
   suite: "integration", () =>
     SqlCapImplTest.sqlCapSuite()
+    DriverContractTest.driverContractSuite()

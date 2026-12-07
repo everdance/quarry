@@ -25,7 +25,6 @@
     dsErrors: [],
     tableListLoading: true,
     dsStatusCache: {}, // { [dsId]: bool }
-    starterQuestions: [],
 
     // ── Chat ──────────────────────────────────────────────────────────────────
     messages: [],          // [{ role, text, steps, fileRef, result }]
@@ -126,7 +125,6 @@
           store.authRole = data.role || '';
           store.authenticated = true;
           loadTableList();
-          loadStarterQuestions();
           loadSessions();
           loadSavedQueries();
           startDsHeartbeat();
@@ -155,7 +153,6 @@
           store.authRole = data.role || '';
           store.authenticated = true;
           loadTableList();
-          loadStarterQuestions();
           loadSessions();
           loadSavedQueries();
           startDsHeartbeat();
@@ -661,13 +658,6 @@
     return catalogGet('/api/tables/describe?ds=' + encodeURIComponent(dsId) + '&name=' + encodeURIComponent(name));
   }
 
-  function loadStarterQuestions() {
-    apiFetch('/api/starter-questions', { credentials: 'same-origin' })
-      .then(function (r) { return r.json(); })
-      .then(function (data) { store.starterQuestions = data.questions || []; })
-      .catch(function () {});
-  }
-
   function checkDsStatus() {
     apiFetch('/api/datasources/status', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
@@ -915,7 +905,6 @@
     catalogSearch: catalogSearch,
     catalogList: catalogList,
     catalogDescribe: catalogDescribe,
-    loadStarterQuestions: loadStarterQuestions,
     startDsHeartbeat: startDsHeartbeat,
     stopDsHeartbeat: stopDsHeartbeat,
     insertTemplate: insertTemplate,

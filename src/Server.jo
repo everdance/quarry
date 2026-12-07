@@ -3,7 +3,7 @@
   ! The Quarry chat server. Thin router — delegates to focused handler modules:
   !
   !   AuthRoutes          — handleAuth, handleLogin, handleLogout
-  !   DataSourceHandlers  — handleSourceStatus, handleDirectQuery, handleStarterQuestions
+  !   DataSourceHandlers  — handleSourceStatus, handleDirectQuery
   !   CatalogHandlers     — overview, search, list, describe (the help panel's table finder)
   !   UploadHandler       — handleUpload
   !   SessionHandlers     — handleMessage, handleStop, handleSubscribe, handleSessions …
@@ -119,7 +119,6 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/api/tables/list")                    => withAuth(u => catalog.list(u))
     case Request.Get("/api/tables/describe")                => withAuth(u => catalog.describe(u))
     case Request.Get("/api/datasources/status")             => withAuth(u => dsHandlers.handleSourceStatus(u))
-    case Request.Get("/api/starter-questions")              => withAuth(u => dsHandlers.handleStarterQuestions(u))
     case Request.Get("/api/sessions")                       => withAuth(u => sessionHandlers.handleSessions(u))
     case Request.Get("/api/history")                        => withAuth(u => sessionHandlers.handleHistory(u))
     case Request.Get("/api/events")                         => withAuth(u => sessionHandlers.handleEvents())

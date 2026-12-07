@@ -33,6 +33,14 @@ def sqlCapSuite(): Unit receives thisSuite =
         checkEquals("none", show(toSqlValue(py.module("json").loads("null"))), "null")
         checkEquals("text None", show(toSqlValue(py.dynamic("None"))), "text:None")
         checkEquals("int", show(toSqlValue(py.dynamic(3))), "long:3")
+
+      test: "arrays, structs and numpy values become JSON or plain numbers", () =>
+        val np = py.module("numpy")
+        checkEquals("numpy array", show(toSqlValue(np.array(py.list("a", "b"), dtype = "object"))), "text:[\"a\", \"b\"]")
+        checkEquals("list", show(toSqlValue(py.dynamic(py.list(1, 2)))), "text:[1, 2]")
+        checkEquals("struct", show(toSqlValue(py.module("json").loads("{\"k\": 1}"))), "text:{\"k\": 1}")
+        checkEquals("numpy int", show(toSqlValue(np.int64(7))), "long:7")
+        checkEquals("nested date", show(toSqlValue(py.dynamic(py.list(py.module("datetime").date(2024, 3, 5))))), "text:[\"2024-03-05\"]")
     suite: "SQLite", () =>
       sqliteSuite()
     suite: "PostgreSQL", () =>
@@ -173,6 +181,10 @@ private def pgSuite(): Unit receives thisSuite =
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
         check("write denied", isErr(result))
 
+    test: "cleanup drops its test tables", () =>
+      pgExecDirect(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, "DROP TABLE IF EXISTS " + tbl)
+      pgExecDirect(pgHost, pgPort, pgUser, pgPassword, pgDatabase, pgSchema, "DROP TABLE IF EXISTS " + tbl + "_m")
+
 // ── MySQL ─────────────────────────────────────────────────────────────────────
 
 private def mysqlSuite(): Unit receives thisSuite =
@@ -223,6 +235,10 @@ private def mysqlSuite(): Unit receives thisSuite =
         check("write denied", isErr(result))
         check("mentions write", errMsg(result).contains("Write access denied"))
 
+    test: "cleanup drops its test tables", () =>
+      myExecDirect(myHost, myPort, myUser, myPassword, myDatabase, "DROP TABLE IF EXISTS " + tbl)
+      myExecDirect(myHost, myPort, myUser, myPassword, myDatabase, "DROP TABLE IF EXISTS " + tbl + "_m")
+
 // ── BigQuery ──────────────────────────────────────────────────────────────────
 
 private def bqCapSuite(): Unit receives thisSuite =
@@ -264,6 +280,10 @@ private def bqCapSuite(): Unit receives thisSuite =
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
         check("write denied", isErr(result))
         check("mentions write", errMsg(result).contains("Write access denied"))
+
+    test: "cleanup drops its test tables", () =>
+      bqExecDirect(bqProject, bqDataset, "DROP TABLE IF EXISTS " + tbl)
+      bqExecDirect(bqProject, bqDataset, "DROP TABLE IF EXISTS " + tbl + "_m")
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

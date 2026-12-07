@@ -34,7 +34,13 @@ section DatasourceRepo
     """, py.list())
     var sources: List[DataSource] = []
     for row in py.iter(cur.fetchall()) do
-      sources = sources + rowToDs(row, appHome)
+      // A kind Quarry no longer supports (Redshift, M5.10) would fail every
+      // connection and every sandbox run: leave it out. It stays in the Data
+      // Sources panel, which reads admin.db directly, so it can be deleted.
+      if supportedKinds.contains(row[2].asString) then sources = sources + rowToDs(row, appHome)
+      else
+        py.module("builtins").print("  Data source '" + row[0].asString + "': kind '" + row[2].asString +
+          "' is not supported; ignored. Delete it in the Data Sources panel.")
     conn.close()
     sources
 

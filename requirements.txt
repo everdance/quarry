@@ -30,9 +30,6 @@ google-cloud-bigquery>=3.0
 # Snowflake driver (optional — only needed for snowflake data sources)
 snowflake-connector-python>=3.0
 
-# Redshift driver (optional — only needed for redshift data sources)
-redshift_connector>=2.1
-
 # ClickHouse driver (optional — only needed for clickhouse data sources)
 clickhouse-connect>=0.7
 
