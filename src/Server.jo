@@ -15,6 +15,7 @@
   ! closes over auth/rateLimiter and wraps every guarded route.
   !
   !   Public endpoints (no token required):
+  !     GET  /healthz
   !     GET  /login
   !     GET  /api/auth
   !     POST /api/login
@@ -94,6 +95,9 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get(path) if path.startsWith("/c/")        => page()
     case Request.Get("/login")                              => page()
     case Request.Get(path) if path.startsWith("/assets/")  => staticAsset(path)
+    // Liveness for container health checks: the server answers. No auth, no
+    // database or data-source checks (a down source isn't a down server).
+    case Request.Get("/healthz")                            => Response.json(py.dict("ok" ~ true))
 
     // Auth endpoints — no token required
     case Request.Get("/api/auth")                           => authRoutes.handleAuth()

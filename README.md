@@ -13,6 +13,29 @@ Quarry is an LLM-powered data agent built on the [Harpe](https://harpe.dev) / [J
 
 ## Quick Start
 
+### Docker
+
+```bash
+cp .env.example .env      # set OPENAI_API_KEY and ADMIN_PASSWORD
+docker compose up -d
+```
+
+Open `http://localhost:8765` and log in as `admin` with your `ADMIN_PASSWORD`. A **Demo** data source (a small product catalog) is added on first run; set `QUARRY_DEMO=0` to skip it. Everything Quarry stores (users, data sources, sessions, logs) lives in the `quarry-data` volume, mounted at `/data`.
+
+Settings that override `config.yml`, as environment variables:
+
+| Variable | Default in the image | |
+|---|---|---|
+| `QUARRY_DATA_DIR` | `/data` | Where state lives (natively: `./data` and `./logs`) |
+| `QUARRY_HOST`, `QUARRY_PORT` | `0.0.0.0`, `8765` | Listen address |
+| `QUARRY_PROVIDER`, `QUARRY_MODEL`, `QUARRY_API_KEY` | from `config.yml` | LLM provider, model and key |
+| `QUARRY_ADMIN_USER`, `QUARRY_ADMIN_PASSWORD` | `admin`, `$ADMIN_PASSWORD` | The admin account created on first run |
+| `QUARRY_DEMO` | `1` | `0` skips the demo data source |
+
+The first run refuses to start without an admin password. `GET /healthz` answers when the server is up.
+
+### Native
+
 ```bash
 # 1. Install dependencies
 pip install -r requirements.txt

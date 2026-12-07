@@ -47,7 +47,7 @@ end
 class Session(
     id: String, userId: Int, auditDsn: String, appHome: String,
     brain: Model, tools: Toolset, context: Context)
-  private val logDir = os.path.join(appHome, "logs/sessions", userId.toString)
+  private val logDir = os.path.join(Paths.logs(appHome), "sessions", userId.toString)
   val _ = File.ensureDir(logDir)
   private val log = new JsonlLogger(os.path.join(logDir, id + ".jsonl"))
   val transcript  = new Journal(log)
@@ -229,10 +229,10 @@ section Session
     realP == realDir || realP.startsWith(realDir + "/")
 
   def sessionPath(id: String, userId: Int): String receives appHome =
-    os.path.join(appHome, "logs/sessions", userId.toString, id + ".jsonl")
+    os.path.join(Paths.logs(appHome), "sessions", userId.toString, id + ".jsonl")
 
   def dataDir(id: String): String receives appHome =
-    val dir = os.path.join(appHome, "data", id)
+    val dir = os.path.join(Paths.data(appHome), id)
     if !os.path.isdir(dir) then File.ensureDir(dir)
     dir
 
@@ -240,7 +240,7 @@ section Session
     val base = os.path.basename(id.replace("\\", "/"))
     if base == "" || base == "." || base == ".." then None
     else
-      val dir = os.path.join(appHome, "data", base)
+      val dir = os.path.join(Paths.data(appHome), base)
       if os.path.isdir(dir) then Some(dir) else None
 
   def listFiles(dir: String): List[SessionFile] =
@@ -258,7 +258,7 @@ section Session
 
   def removeStored(id: String, userId: Int): Unit receives appHome =
     val transcript = sessionPath(id, userId)
-    val data       = os.path.join(appHome, "data", id)
+    val data       = os.path.join(Paths.data(appHome), id)
     if os.path.isfile(transcript) then os.unlink(transcript)
     if os.path.isdir(data) then py.module("shutil").rmtree(data)
 
@@ -281,7 +281,7 @@ section Session
     if File.exists(path) then Entry.readJsonl(path) else []
 
   def list(userId: Int): List[SessionMeta] receives appHome =
-    val dir   = os.path.join(appHome, "logs/sessions", userId.toString)
+    val dir   = os.path.join(Paths.logs(appHome), "sessions", userId.toString)
     var metas: List[SessionMeta] = []
     if os.path.isdir(dir) then
       for nameDyn in os.listdir(dir) do
