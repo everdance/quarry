@@ -990,12 +990,15 @@ body.collapsed .opener { display: grid; }
 .admin-ds-field {
   display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted);
 }
-.admin-ds-field input, .admin-ds-field select {
+.admin-ds-field input, .admin-ds-field select, .admin-ds-field textarea {
   padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--radius);
   font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); outline: none;
   transition: border-color .15s;
 }
-.admin-ds-field input:focus, .admin-ds-field select:focus { border-color: var(--accent); }
+.admin-ds-field input:focus, .admin-ds-field select:focus, .admin-ds-field textarea:focus { border-color: var(--accent); }
+/* The key is a secret: blurred until focused, like a password field. */
+.admin-ds-key { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; resize: vertical; }
+.admin-ds-key:not(:focus):not(:placeholder-shown) { color: transparent; text-shadow: 0 0 6px var(--muted); }
 .admin-ds-full { grid-column: 1 / -1; }
 .admin-ds-flash { flex: 1; min-width: 0; font-size: 12px; color: var(--success); }
 .admin-ds-add-btn {

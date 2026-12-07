@@ -1,6 +1,7 @@
 # Quarry configuration.
-# Only credential fields (user, password, token, api_key) use ${ENV_VAR} placeholders
-# resolved from .env at startup. All other values are set directly here.
+# Only api_key uses a ${ENV_VAR} placeholder, resolved from .env at startup.
+# The admin account (`admin`, password ADMIN_PASSWORD in .env) and data sources
+# are not configured here.
 
 server:
   host: 127.0.0.1
@@ -17,6 +18,3 @@ model: gpt-5.6
 provider: openai       # anthropic | openai | openrouter
 api_key: ${OPENAI_API_KEY}
 
-admin:
-  username: admin
-  password: ${ADMIN_PASSWORD}

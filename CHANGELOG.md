@@ -12,6 +12,7 @@ The first release.
 - SQLite, PostgreSQL, MySQL, ClickHouse, BigQuery, Snowflake and Databricks, managed in the **Data Sources** panel with no restart.
 - Warehouse-scale catalogs: a scope (`sales, public.orders, !public.salaries`) instead of a table list; metadata is loaded in bulk and cached; names are qualified end to end.
 - Snowflake sources can span databases (`DATABASE.SCHEMA`).
+- BigQuery sources authenticate with their own service-account key, stored with the source; without one, Application Default Credentials.
 - Upload CSV and Excel files (drag and drop) and query them with the rest.
 
 ### Agent
@@ -32,5 +33,6 @@ The first release.
 
 ### Deployment
 - A Docker image (`ghcr.io/everdance/quarry`, amd64 and arm64) and `docker-compose.yml`. State lives in one volume at `/data`.
+- The first run creates the `admin` account with `ADMIN_PASSWORD` (from `.env`); `config.yml` holds only server and LLM settings.
 - `QUARRY_*` environment variables override `config.yml`; a Demo data source on first run (`QUARRY_DEMO=0` skips it); `GET /healthz`.
 - The version is shown in the startup banner and the sidebar footer.

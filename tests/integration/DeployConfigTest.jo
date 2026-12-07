@@ -6,6 +6,7 @@
   !   - Config: QUARRY_* variables override config.yml
   !   - Bootstrap.registerDemo: a first run gets a Demo source, once
   !   - Version.read: the VERSION file (M6.2)
+  !   - BigQuery: the source's service-account key, checked and used
 //]
 
 namespace tests.integration.DeployConfigTest
@@ -17,6 +18,8 @@ import jtest.check
 import jtest.checkEquals
 import admin.*
 import admin.db.DB
+import admin.db.bigqueryKeyError
+import admin.db.bigqueryClient
 import harpe.util.File
 
 def deployConfigSuite(): Unit receives thisSuite =
@@ -46,6 +49,7 @@ def deployConfigSuite(): Unit receives thisSuite =
       val home = tempDir()
       File.write(home + "/config.yml",
         "server:\n  host: 127.0.0.1\n  port: 8765\nmodel: m1\nprovider: openai\napi_key: k1\n" +
+        // an older config.yml's admin section is ignored
         "admin:\n  username: admin\n  password: p1\n")
       val plain = Config.load(home)
       val names = ["QUARRY_HOST", "QUARRY_PORT", "QUARRY_API_KEY", "QUARRY_MODEL"]
@@ -99,6 +103,19 @@ def deployConfigSuite(): Unit receives thisSuite =
       removeTree(dir)
       check("repo has one", Version.read(".") != "dev")
 
+    test: "a BigQuery key is checked when saved", () =>
+      check("not JSON", bigqueryKeyError("nope").contains("valid JSON"))
+      check("not an object", bigqueryKeyError("[1]").contains("JSON object"))
+      check("not a service account", bigqueryKeyError("{\"type\": \"authorized_user\"}").contains("service_account"))
+      check("unusable", bigqueryKeyError("{\"type\": \"service_account\"}").contains("can't be used"))
+      checkEquals("a real key", bigqueryKeyError(fakeServiceAccountKey()), "")
+
+    test: "a BigQuery client uses the source's key", () =>
+      val client = bigqueryClient("billing-proj", fakeServiceAccountKey())
+      checkEquals("project", client.project.asString, "billing-proj")
+      checkEquals("identity", client._credentials.service_account_email.asString, "quarry-test@billing-proj.iam.gserviceaccount.com")
+      client.close()
+
 // ── helpers ──────────────────────────────────────────────────────────────────
 
 //[ Set (or, for "", unset) an environment variable; returns its old value. //]
@@ -117,6 +134,24 @@ private def restoreEnv(name: String, old: py.Dynamic): Unit =
     val _ = env.pop(name, py.module("json").loads("null"))
   else
     env[name] = old
+
+//[ A service-account key file's JSON with a fresh RSA key: parses and signs,
+  ! but no Google account has it.
+//]
+private def fakeServiceAccountKey(): String =
+  val rsa = py.module("cryptography.hazmat.primitives.asymmetric.rsa")
+  val ser = py.module("cryptography.hazmat.primitives.serialization")
+  val key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+  val pem = key.private_bytes(encoding=ser.Encoding.PEM, format=ser.PrivateFormat.PKCS8,
+                              encryption_algorithm=ser.NoEncryption()).decode("ascii")
+  py.module("json").dumps(py.dict(
+    "type"           ~ "service_account",
+    "project_id"     ~ "billing-proj",
+    "private_key_id" ~ "test",
+    "private_key"    ~ pem,
+    "client_email"   ~ "quarry-test@billing-proj.iam.gserviceaccount.com",
+    "client_id"      ~ "1",
+    "token_uri"      ~ "https://oauth2.googleapis.com/token")).asString
 
 private def tempDir(): String =
   py.module("tempfile").mkdtemp().asString

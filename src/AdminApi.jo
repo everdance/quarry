@@ -250,6 +250,13 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
       case Ok(v) => v.asString
       case Err(_) => "")
 
+    // BigQuery's secret is a service-account key (JSON): check a new one now
+    // rather than at the first query. No key = Application Default Credentials.
+    if kind == "bigquery" && rawPass.trim != "" then
+      val keyErr = bigqueryKeyError(rawPass)
+      if keyErr != "" then
+        return Response.json(py.dict("error" ~ keyErr), Status.BadRequest)
+
     // Snowflake has no Database field: each scope entry names its database,
     // and the first one is the session default (defaultNamespace).
     if kind == "snowflake" then

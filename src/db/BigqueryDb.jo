@@ -6,9 +6,12 @@
   ! Schema field: the default dataset, "dataset" (in the billing project) or
   !               "project.dataset" (from the scope's first entry)
   !
-  ! Authentication uses Application Default Credentials (ADC). Set
-  ! GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json in .env, or run
-  ! `gcloud auth application-default login` before starting the server.
+  ! Authentication: the source's service-account key (JSON), stored in
+  ! admin.db in the password column, like other sources' secrets. The sandbox
+  ! builds its client from the same key (BigqueryDriver). A source without a
+  ! key falls back to Application Default Credentials: on a laptop,
+  ! `gcloud auth application-default login`; on Google Cloud, the metadata
+  ! server.
   !
   ! Placeholder style: BigQuery uses named parameters (@name) with explicit
   ! type annotations — incompatible with the ? placeholder convention.
@@ -45,7 +48,7 @@ class BigqueryAdapter(ds: DataSource)
     if dataset != "" then cfg.default_dataset = defaultProject + "." + dataset
     if ds.queryTimeout > 0 then cfg.job_timeout_ms = ds.queryTimeout * 1000
     cfg
-  private val client  = py.module("google.cloud.bigquery").Client(project=project)
+  private val client  = bigqueryClient(project, ds.password)
 
   view DbAdapter
 
@@ -143,3 +146,26 @@ class BigqueryAdapter(ds: DataSource)
     "`" + name.replace("`", "``") + "`"
 end
 
+
+//[ A BigQuery client billing `project`: credentials from the service-account
+  ! key JSON, or Application Default Credentials when it is "".
+//]
+def bigqueryClient(project: String, keyJson: String): py.Dynamic =
+  val bq = py.module("google.cloud.bigquery")
+  if keyJson.trim == "" then bq.Client(project=project)
+  else
+    val info  = py.module("json").loads(keyJson)
+    val creds = py.module("google.oauth2.service_account").Credentials.from_service_account_info(info)
+    bq.Client(project=project, credentials=creds)
+
+//[ Why `keyJson` is not a usable service-account key, or "" if it is. //]
+def bigqueryKeyError(keyJson: String): String =
+  val parsed = py.try(py.module("json").loads(keyJson)) rescue Err(_) =>
+    return "The service-account key isn't valid JSON. Paste the whole key file."
+  val kind = py.try(parsed.get("type", "").asString) rescue Err(_) =>
+    return "The service-account key should be a JSON object (the key file)."
+  if kind != "service_account" then
+    return "That JSON isn't a service-account key (its \"type\" should be \"service_account\")."
+  match py.try(py.module("google.oauth2.service_account").Credentials.from_service_account_info(parsed))
+  case Ok(_)  => ""
+  case Err(e) => "The service-account key can't be used: " + e.message

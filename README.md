@@ -29,10 +29,9 @@ Settings that override `config.yml`, as environment variables:
 | `QUARRY_DATA_DIR` | `/data` | Where state lives (natively: `./data` and `./logs`) |
 | `QUARRY_HOST`, `QUARRY_PORT` | `0.0.0.0`, `8765` | Listen address |
 | `QUARRY_PROVIDER`, `QUARRY_MODEL`, `QUARRY_API_KEY` | from `config.yml` | LLM provider, model and key |
-| `QUARRY_ADMIN_USER`, `QUARRY_ADMIN_PASSWORD` | `admin`, `$ADMIN_PASSWORD` | The admin account created on first run |
 | `QUARRY_DEMO` | `1` | `0` skips the demo data source |
 
-The first run refuses to start without an admin password. `GET /healthz` answers when the server is up, with the running version.
+The first run refuses to start without `ADMIN_PASSWORD`. `GET /healthz` answers when the server is up, with the running version.
 
 Released images (amd64 and arm64) are on GHCR, so you can skip the build:
 
@@ -50,19 +49,20 @@ pip install -r requirements.txt
 
 # 2. Set up secrets and config
 cp .env.example .env   # fill in your LLM API key and ADMIN_PASSWORD
-# edit config.yml: model, provider, api_key
+# edit config.yml if needed: model, provider, api_key
 
 # 3. Download JS assets, seed the local DB, and start the server
 make dev
 ```
 
-Open `http://localhost:8765`, log in with the admin credentials from `config.yml`, then add your databases from the **Data Sources** panel.
+Open `http://localhost:8765`, log in as `admin` with your `ADMIN_PASSWORD`, then add your databases from the **Data Sources** panel.
 
 ## Configuration
 
-Configuration is split in two:
+Configuration is split in three:
 
-- **`config.yml`**: server settings, the LLM, and the initial admin account. Only credential fields use `${ENV_VAR}` placeholders, resolved from **`.env`** at startup.
+- **`config.yml`**: server settings and the LLM. Only `api_key` uses a `${ENV_VAR}` placeholder, resolved from **`.env`** at startup.
+- **`.env`**: the LLM key and `ADMIN_PASSWORD`. The first run creates the `admin` account with that password; later runs don't read it (change passwords in the **Users** panel).
 - **Data sources** are managed in the app, not in `config.yml`. Sign in as an admin and open the **Data Sources** panel (database icon in the sidebar footer). They are stored in `data/admin.db` and take effect immediately, with no restart.
 
 ### `config.yml`
@@ -76,10 +76,6 @@ model: gpt-5.6
 provider: openai          # anthropic | openai | openrouter
 api_key: ${OPENAI_API_KEY}
 
-admin:
-  username: admin
-  password: ${ADMIN_PASSWORD}
-
 # Optional tuning (defaults shown)
 # max_display_rows: 200   # rows shown in the UI table; larger results get a CSV download link
 # max_export_rows: 0      # rows written to the CSV export; 0 = unlimited
@@ -92,12 +88,11 @@ admin:
 | `model` | — | Model ID for the chosen provider |
 | `provider` | — | `anthropic`, `openai`, or `openrouter` |
 | `api_key` | — | API key for the provider, usually `${...}` from `.env` |
-| `admin.username` / `admin.password` | `admin` / `admin` | Seeds the first admin account **only when the user table is empty** (first run). Later changes here have no effect; manage users in the **Users** panel. |
 | `max_display_rows` | `200` | Max rows rendered in the result table |
 | `max_export_rows` | `0` | Max rows in the CSV export (`0` = unlimited) |
 | `llm_sample_rows` | `50` | Rows fed back to the LLM for truncated results (plus per-column stats) |
 
-**`.env`** holds the secrets that `config.yml` references:
+**`.env`** holds the secrets:
 
 ```
 OPENAI_API_KEY=sk-...
@@ -113,12 +108,14 @@ Add, edit, and remove data sources from the **Data Sources** panel. The form sho
 | `sqlite` | File path (relative paths resolve against the app directory) |
 | `postgres` | Host, port (5432), username, password, database, schema |
 | `mysql` | Host, port (3306), username, password, database, schema |
-| `bigquery` | Project ID (billing), datasets (`dataset` or `project.dataset`); auth via `GOOGLE_APPLICATION_CREDENTIALS` or ADC |
+| `bigquery` | Project ID (billing), service-account key (JSON), datasets (`dataset` or `project.dataset`) |
 | `snowflake` | Account identifier, username, password (or a programmatic access token), warehouse, schemas as `DATABASE.SCHEMA` (the first is the default; several databases allowed) |
 | `clickhouse` | Host, port (8123), username, password, database, schema |
 | `databricks` | Host, token, schema, HTTP path |
 
-Data source credentials are entered in the UI and stored in `data/admin.db`, so keep that file private. When editing a data source, leave the password blank to keep the existing one.
+Data source credentials are entered in the UI and stored in `data/admin.db`, so keep that file private. When editing a data source, leave the password (or key) blank to keep the existing one.
+
+**BigQuery** authenticates with the service-account key pasted into the form: it needs BigQuery Job User on the project and Data Viewer on the datasets (Data Editor to write). Each source has its own key. Without one, the source falls back to Application Default Credentials: on a laptop, `gcloud auth application-default login`; on Google Cloud, the instance's service account. `GOOGLE_APPLICATION_CREDENTIALS` isn't used: agent queries run in a sandbox that doesn't see the server's environment.
 
 Per-user access is controlled from the **Users** panel. There are two roles: `admin` (manages users and data sources, full access with write everywhere) and `user`. A user's access is set per data source: **Full**, **None**, or **Limited** to patterns in the source's Scope syntax (e.g. `sales, public.orders, !public.salaries`), with a separate **Write** checkbox. A user without a grant on a source can read all of it but not write. Changes apply on the user's next request.
 

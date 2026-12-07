@@ -7,7 +7,8 @@
   !             _DA_TEST_PG_PASSWORD, _DA_TEST_PG_DATABASE, _DA_TEST_PG_SCHEMA
   ! MySQL:      set _DA_TEST_MY_HOST, _DA_TEST_MY_PORT, _DA_TEST_MY_USER,
   !             _DA_TEST_MY_PASSWORD, _DA_TEST_MY_DATABASE
-  ! BigQuery:   set _DA_TEST_BQ_PROJECT, _DA_TEST_BQ_DATASET
+  ! BigQuery:   set _DA_TEST_BQ_PROJECT, _DA_TEST_BQ_DATASET, and _DA_TEST_BQ_KEY
+  !             (service-account key JSON; unset = Application Default Credentials)
 //]
 
 namespace sandbox.tests.integration.SqlCapImplTest
@@ -244,6 +245,7 @@ private def mysqlSuite(): Unit receives thisSuite =
 private def bqCapSuite(): Unit receives thisSuite =
   val bqProject = os.getenv("_DA_TEST_BQ_PROJECT", "")
   val bqDataset = os.getenv("_DA_TEST_BQ_DATASET", "")
+  val bqKey     = os.getenv("_DA_TEST_BQ_KEY", "")
 
   if bqProject == "" then
     test: "skipped — set _DA_TEST_BQ_PROJECT to run BigQuery tests", () => pass
@@ -252,38 +254,38 @@ private def bqCapSuite(): Unit receives thisSuite =
 
     suite: "query()", () =>
       thisSuite.beforeSuite = () =>
-        bqExecDirect(bqProject, bqDataset, "CREATE TABLE IF NOT EXISTS " + tbl + " (id INT64, name STRING)")
-        bqExecDirect(bqProject, bqDataset, "INSERT INTO " + tbl + " VALUES (1, 'hello')")
+        bqExecDirect(bqProject, bqDataset, bqKey, "CREATE TABLE IF NOT EXISTS " + tbl + " (id INT64, name STRING)")
+        bqExecDirect(bqProject, bqDataset, bqKey, "INSERT INTO " + tbl + " VALUES (1, 'hello')")
 
       test: "returns rows from an allowed table", () =>
-        val cap    = Cap.bigquery("test", bqProject, bqDataset, [tbl], false)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, bqKey, [tbl], false)
         val result = cap.query("SELECT id, name FROM " + tbl)
         check("is SqlOk",   isOk(result))
         check("has rows",   rowCount(result) >= 1)
 
       test: "returns SqlErr for table not in allowed set", () =>
-        val cap    = Cap.bigquery("test", bqProject, bqDataset, [], false)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, bqKey, [], false)
         val result = cap.query("SELECT * FROM " + tbl)
         check("blocked", isErr(result))
 
     suite: "mutate()", () =>
       thisSuite.beforeSuite = () =>
-        bqExecDirect(bqProject, bqDataset, "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT64)")
+        bqExecDirect(bqProject, bqDataset, bqKey, "CREATE TABLE IF NOT EXISTS " + tbl + "_m (x INT64)")
 
       test: "INSERT with write access succeeds", () =>
-        val cap    = Cap.bigquery("test", bqProject, bqDataset, [tbl + "_m"], true)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, bqKey, [tbl + "_m"], true)
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (42)")
         check("is SqlOk", isOk(result))
 
       test: "INSERT denied when canWrite is false", () =>
-        val cap    = Cap.bigquery("test", bqProject, bqDataset, [tbl + "_m"], false)
+        val cap    = Cap.bigquery("test", bqProject, bqDataset, bqKey, [tbl + "_m"], false)
         val result = cap.mutate("INSERT INTO " + tbl + "_m (x) VALUES (1)")
         check("write denied", isErr(result))
         check("mentions write", errMsg(result).contains("Write access denied"))
 
     test: "cleanup drops its test tables", () =>
-      bqExecDirect(bqProject, bqDataset, "DROP TABLE IF EXISTS " + tbl)
-      bqExecDirect(bqProject, bqDataset, "DROP TABLE IF EXISTS " + tbl + "_m")
+      bqExecDirect(bqProject, bqDataset, bqKey, "DROP TABLE IF EXISTS " + tbl)
+      bqExecDirect(bqProject, bqDataset, bqKey, "DROP TABLE IF EXISTS " + tbl + "_m")
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -327,9 +329,12 @@ private def myExecDirect(host: String, port: Int, user: String, password: String
   conn.close()
 
 // Execute SQL directly via BigQuery client (bypasses the cap — for test setup DDL/DML).
-private def bqExecDirect(project: String, dataset: String, sql: String): Unit =
+private def bqExecDirect(project: String, dataset: String, keyJson: String, sql: String): Unit =
   val bq        = py.module("google.cloud.bigquery")
-  val client    = bq.Client(project=project)
+  val client    =
+    if keyJson == "" then bq.Client(project=project)
+    else bq.Client(project=project, credentials=py.module("google.oauth2.service_account")
+                     .Credentials.from_service_account_info(py.module("json").loads(keyJson)))
   val jobConfig = bq.QueryJobConfig(default_dataset=project + "." + dataset)
   val _         = client.query(sql, job_config=jobConfig).result()
   client.close()
