@@ -49,12 +49,16 @@ class SnowflakeDriver(account: String, user: String, password: String, database:
   private def connect(): py.Dynamic =
     val sf = py.module("snowflake.connector")
     // database/schema only set the session default for bare names; "" = none.
+    // No async queries here, so closing always logs out (and connector 5.x
+    // warns unless that's said explicitly).
     val attempt =
       if database != "" then
         py.try(sf.connect(user=user, password=password, account=account,
-                          database=database, schema=schema, warehouse=warehouse))
+                          database=database, schema=schema, warehouse=warehouse,
+                          enable_server_session_keep_alive_auto_detection=false))
       else
-        py.try(sf.connect(user=user, password=password, account=account, warehouse=warehouse))
+        py.try(sf.connect(user=user, password=password, account=account, warehouse=warehouse,
+                          enable_server_session_keep_alive_auto_detection=false))
     match attempt
     case Err(e)   => abort("SnowflakeDriver: cannot connect: " + e.message)
     case Ok(conn) =>
