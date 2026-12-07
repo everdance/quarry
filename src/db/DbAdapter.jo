@@ -877,12 +877,6 @@ section DB
     else Some("Access denied: tables outside your access on this data source: [" +
               blocked.map(r => r.qualified).join(", ") + "]")
 
-  //[ Return the DSN for the local SQLite database that stores _sa_* app tables.
-    ! Always lives at {appHome}/data/admin.db regardless of the target DB.
-  //]
-  def admin(appHome: String): String =
-    resolveDsn(appHome, "sqlite:///data/admin.db")
-
   //[ Resolve relative SQLite paths against appHome. //]
   def resolveDsn(appHome: String, raw: String): String =
     if !raw.startsWith("sqlite:///") then

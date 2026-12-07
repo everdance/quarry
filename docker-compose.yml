@@ -1,0 +1,32 @@
+# Quarry with a persistent data volume.
+#
+#   cp .env.example .env    # set OPENAI_API_KEY and ADMIN_PASSWORD
+#   docker compose up -d
+#   open http://localhost:8765
+#
+# Users, data sources, sessions and logs live in the `quarry-data` volume.
+
+services:
+  quarry:
+    build: .
+    image: quarry
+    ports:
+      - "8765:8765"
+    env_file: .env
+    environment:
+      # "0" skips the demo data source on first run.
+      QUARRY_DEMO: "1"
+      # Other model settings (they override config.yml):
+      # QUARRY_PROVIDER: anthropic
+      # QUARRY_MODEL: <model id>
+      # QUARRY_API_KEY: <key>   # instead of the provider's own variable
+      # BigQuery: point the client at the key mounted below.
+      # GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/bq-key.json
+    volumes:
+      - quarry-data:/data
+      # BigQuery: a service-account key file.
+      # - ./bq-key.json:/run/secrets/bq-key.json:ro
+    restart: unless-stopped
+
+volumes:
+  quarry-data:

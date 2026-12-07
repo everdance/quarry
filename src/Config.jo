@@ -4,6 +4,13 @@
   ! Only credential fields (passwords, API keys, tokens) use ${ENV_VAR}
   ! placeholders resolved from .env at startup. All other fields — hosts,
   ! ports, database names, schemas — are plain values in config.yml.
+  !
+  ! Environment variables override it (for containers):
+  !   QUARRY_HOST, QUARRY_PORT             server.host, server.port
+  !   QUARRY_MODEL, QUARRY_PROVIDER        model, provider
+  !   QUARRY_API_KEY                       api_key
+  !   QUARRY_ADMIN_USER, QUARRY_ADMIN_PASSWORD   admin.username, admin.password
+  ! State locations: QUARRY_DATA_DIR (Paths.jo). Demo source: QUARRY_DEMO=0 skips it.
 //]
 
 namespace admin
@@ -94,7 +101,30 @@ section Config
       case Ok(v)  => v.asInt
       case Err(_) => 50
 
-    new AppConfig(host, port, model, provider, apiKey, adminUser, adminPass, maxDisplayRows, maxExportRows, llmSampleRows)
+    // QUARRY_* variables override config.yml, so a container needs no
+    // config file of its own (M6.1).
+    val portEnv = os.getenv("QUARRY_PORT", "").trim
+    val portVal =
+      if portEnv == "" then port
+      else match py.try(py.module("builtins").int(portEnv))
+        case Ok(p)  => p.asInt
+        case Err(_) => abort("Config: QUARRY_PORT is not a number: " + portEnv)
+    new AppConfig(
+      host           = envOr("QUARRY_HOST", host),
+      port           = portVal,
+      model          = envOr("QUARRY_MODEL", model),
+      provider       = envOr("QUARRY_PROVIDER", provider),
+      apiKey         = envOr("QUARRY_API_KEY", apiKey),
+      adminUser      = envOr("QUARRY_ADMIN_USER", adminUser),
+      adminPass      = envOr("QUARRY_ADMIN_PASSWORD", adminPass),
+      maxDisplayRows = maxDisplayRows,
+      maxExportRows  = maxExportRows,
+      llmSampleRows  = llmSampleRows)
+
+  //[ An environment variable's value, or dflt when it is unset or blank. //]
+  def envOr(name: String, dflt: String): String =
+    val v = os.getenv(name, "").trim
+    if v != "" then v else dflt
 
   //[ Substitute ${VAR} placeholders in a credential string with values from
     ! the process environment. Only called on user, password, token, api_key,

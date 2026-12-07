@@ -13,6 +13,7 @@
 namespace admin
 
 import harpe.ffi.json
+import harpe.util.File
 import admin.db.SqliteConn
 import admin.db.MetadataStore
 import admin.db.qualifyScope
@@ -25,6 +26,25 @@ section Bootstrap
   def ensureAdmin(db: SqliteConn, username: String, password: String): Unit =
     setupSchema(db)
     seedAdmin(db, username, password)
+
+  //[ On a first run, add a "Demo" SQLite data source built from seedSql
+    ! (data/seed.sql: a small product catalog) at <dataDir>/demo.db, so a new
+    ! install has something to ask about. "First run" means no data source
+    ! was ever saved, deleted ones included: removing the demo source is
+    ! permanent. Skipped when seedSql is missing.
+  //]
+  def registerDemo(db: SqliteConn, dataDir: String, seedSql: String): Unit =
+    val ever = db.execute("SELECT COUNT(*) FROM _sa_datasources", py.list()).fetchall()[0][0].asInt
+    if ever > 0 || !File.exists(seedSql) then return
+    val path = py.module("os").path.join(dataDir, "demo.db").asString
+    val demo = py.module("sqlite3").connect(path)
+    val _ = demo.executescript(File.read(seedSql))
+    demo.commit()
+    demo.close()
+    val _ = db.execute(
+      "INSERT INTO _sa_datasources (id, name, kind, host) VALUES ('demo', 'Demo', 'sqlite', ?)",
+      py.list(path))
+    db.commit()
 
   // ── private ──────────────────────────────────────────────────────────────
 
@@ -174,6 +194,10 @@ section Bootstrap
 
     val row: py.Dynamic = cur.fetchall()[0]
     if row[0].asInt == 0 then
+      // Never create an admin anyone can log in as (a container listens on
+      // every interface). Later runs don't need the password again.
+      if password.trim == "" then
+        abort("No admin password for the first run: set ADMIN_PASSWORD (or QUARRY_ADMIN_PASSWORD).")
       val hash = Auth.hashPassword(password)
       val args     = py.list(username, hash)
       val _ = db.execute(

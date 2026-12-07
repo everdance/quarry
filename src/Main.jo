@@ -43,9 +43,20 @@ private def serve(): Unit receives stdout, appHome =
     os.environ.set(keyVar, config.apiKey)
 
   // Open admin DB (always local SQLite), bootstrap on first run.
-  val adminDsn = DB.admin(appHome)
+  // State lives under Paths.data (QUARRY_DATA_DIR in a container).
+  File.ensureDir(Paths.data(appHome))
+  val adminDsn = Paths.adminDsn(appHome)
   val conn     = DB.openSqlite(adminDsn)
-  Bootstrap.ensureAdmin(conn, config.adminUser, config.adminPass)
+  match py.try(Bootstrap.ensureAdmin(conn, config.adminUser, config.adminPass))
+  case Ok(_)  => pass
+  case Err(e) =>
+    // e.g. no admin password on a first run: say so, without a traceback.
+    val msg = e.message.split(" (src/")[0]
+    println "Error: \{msg}"
+    sys.exit(1)
+  // A first run gets a demo data source unless QUARRY_DEMO=0.
+  if os.getenv("QUARRY_DEMO", "1").trim != "0" then
+    Bootstrap.registerDemo(conn, Paths.data(appHome), os.path.join(appHome, "data", "seed.sql"))
   conn.close()
 
   val brain  = Model.default()

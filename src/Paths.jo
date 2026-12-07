@@ -1,0 +1,35 @@
+//[ Paths.jo
+  !
+  ! Where Quarry keeps its state, in one place (M6.1):
+  !
+  !   <data>/admin.db           users, data sources, grants, audit log
+  !   <data>/<session id>/      a session's files (uploads.db, exports, charts)
+  !   <data>/demo.db            the demo data source, created on first run
+  !   <logs>/sessions/<user>/   session transcripts
+  !
+  ! By default <data> is <app>/data and <logs> is <app>/logs, as before.
+  ! QUARRY_DATA_DIR moves all of it under one directory, logs included
+  ! (<dir>/logs), so a container needs one volume (/data in the image).
+//]
+
+namespace admin
+
+import harpe.ffi.os
+
+section Paths
+
+  //[ The data directory: QUARRY_DATA_DIR if set, else <appHome>/data. //]
+  def data(appHome: String): String =
+    val dir = os.getenv("QUARRY_DATA_DIR", "").trim
+    if dir != "" then os.path.abspath(dir) else os.path.join(appHome, "data")
+
+  //[ The logs directory: <data>/logs with QUARRY_DATA_DIR, else <appHome>/logs. //]
+  def logs(appHome: String): String =
+    if os.getenv("QUARRY_DATA_DIR", "").trim != "" then os.path.join(data(appHome), "logs")
+    else os.path.join(appHome, "logs")
+
+  //[ The admin database's DSN. //]
+  def adminDsn(appHome: String): String =
+    "sqlite:///" + os.path.join(data(appHome), "admin.db")
+
+end

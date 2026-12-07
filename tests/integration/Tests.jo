@@ -24,6 +24,7 @@ import tests.integration.AuthTest
 import tests.integration.DatasourceRepoTest
 import tests.integration.DbAdapterTest
 import tests.integration.AdapterContractTest
+import tests.integration.DeployConfigTest
 import tests.integration.DiscoveryToolsTest
 import tests.integration.MetadataStoreTest
 import tests.integration.SavedQueriesTest
@@ -40,6 +41,7 @@ private def suites(): Unit receives thisSuite =
     DatasourceRepoTest.datasourceRepoSuite()
     DbAdapterTest.dbAdapterSuite()
     AdapterContractTest.adapterContractSuite()
+    DeployConfigTest.deployConfigSuite()
     DiscoveryToolsTest.discoveryToolsSuite()
     DiscoveryToolsTest.catalogSuite()
     MetadataStoreTest.metadataStoreSuite()

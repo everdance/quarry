@@ -1,0 +1,116 @@
+//[ DeployConfigTest.jo
+  !
+  ! The settings a container relies on (M6.1):
+  !   - Paths: state under <app>/data and <app>/logs, or all of it under
+  !     QUARRY_DATA_DIR
+  !   - Config: QUARRY_* variables override config.yml
+  !   - Bootstrap.registerDemo: a first run gets a Demo source, once
+//]
+
+namespace tests.integration.DeployConfigTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import admin.*
+import admin.db.DB
+import harpe.util.File
+
+def deployConfigSuite(): Unit receives thisSuite =
+  suite: "Deploy config", () =>
+
+    test: "state lives under the app by default", () =>
+      val old = setEnv("QUARRY_DATA_DIR", "")
+      val data = Paths.data("/app")
+      val logs = Paths.logs("/app")
+      val admin = Paths.adminDsn("/app")
+      restoreEnv("QUARRY_DATA_DIR", old)
+      checkEquals("data", data, "/app/data")
+      checkEquals("logs", logs, "/app/logs")
+      checkEquals("admin", admin, "sqlite:////app/data/admin.db")
+
+    test: "QUARRY_DATA_DIR moves all of it, logs included", () =>
+      val old = setEnv("QUARRY_DATA_DIR", "/data")
+      val data = Paths.data("/app")
+      val logs = Paths.logs("/app")
+      val admin = Paths.adminDsn("/app")
+      restoreEnv("QUARRY_DATA_DIR", old)
+      checkEquals("data", data, "/data")
+      checkEquals("logs", logs, "/data/logs")
+      checkEquals("admin", admin, "sqlite:////data/admin.db")
+
+    test: "QUARRY_* variables override config.yml", () =>
+      val home = tempDir()
+      File.write(home + "/config.yml",
+        "server:\n  host: 127.0.0.1\n  port: 8765\nmodel: m1\nprovider: openai\napi_key: k1\n" +
+        "admin:\n  username: admin\n  password: p1\n")
+      val plain = Config.load(home)
+      val names = ["QUARRY_HOST", "QUARRY_PORT", "QUARRY_API_KEY", "QUARRY_MODEL"]
+      val olds  = [setEnv("QUARRY_HOST", "0.0.0.0"), setEnv("QUARRY_PORT", "9000"),
+                   setEnv("QUARRY_API_KEY", "k2"), setEnv("QUARRY_MODEL", "m2")]
+      val c = Config.load(home)
+      for n ~ o in names.zip(olds) do restoreEnv(n, o)
+      removeTree(home)
+      checkEquals("plain host", plain.host, "127.0.0.1")
+      checkEquals("plain port", plain.port, 8765)
+      checkEquals("host", c.host, "0.0.0.0")
+      checkEquals("port", c.port, 9000)
+      checkEquals("key", c.apiKey, "k2")
+      checkEquals("model", c.model, "m2")
+      checkEquals("provider kept", c.provider, "openai")
+
+    test: "a first run gets a Demo source, once", () =>
+      val dir = tempDir()
+      val dsn = "sqlite:///" + dir + "/admin.db"
+      val db  = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      Bootstrap.registerDemo(db, dir, "data/seed.sql")
+      Bootstrap.registerDemo(db, dir, "data/seed.sql")   // a second run adds nothing
+      db.close()
+      val sources = DatasourceRepo.loadAll(dsn, dir)
+      checkEquals("one source", sources.map(s => s.id), ["demo"])
+      val demo = py.module("sqlite3").connect(dir + "/demo.db")
+      val n = demo.execute("SELECT COUNT(*) FROM categories").fetchall()[0][0].asInt
+      demo.close()
+      check("seeded", n > 0)
+      removeTree(dir)
+
+    test: "no Demo source once any source was ever saved", () =>
+      val dir = tempDir()
+      val dsn = "sqlite:///" + dir + "/admin.db"
+      val db  = DB.openSqlite(dsn)
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      val _ = db.execute("INSERT INTO _sa_datasources (id, name, kind, deleted_at) VALUES ('old', 'Old', 'sqlite', 'x')", py.list())
+      db.commit()
+      Bootstrap.registerDemo(db, dir, "data/seed.sql")
+      db.close()
+      check("no demo", DatasourceRepo.loadAll(dsn, dir).isEmpty)
+      check("no file", !File.exists(dir + "/demo.db"))
+      removeTree(dir)
+
+// ── helpers ──────────────────────────────────────────────────────────────────
+
+//[ Set (or, for "", unset) an environment variable; returns its old value. //]
+private def setEnv(name: String, value: String): py.Dynamic =
+  val env = py.module("os").environ
+  val old = env.get(name)
+  if value == "" then
+    val _ = env.pop(name, py.module("json").loads("null"))
+  else
+    env[name] = value
+  old
+
+private def restoreEnv(name: String, old: py.Dynamic): Unit =
+  val env = py.module("os").environ
+  if old.isNone then
+    val _ = env.pop(name, py.module("json").loads("null"))
+  else
+    env[name] = old
+
+private def tempDir(): String =
+  py.module("tempfile").mkdtemp().asString
+
+private def removeTree(dir: String): Unit =
+  val _ = py.try(py.module("shutil").rmtree(dir))

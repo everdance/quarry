@@ -168,7 +168,7 @@ PostgreSQL, SQLite and BigQuery are already covered; Postgres and MySQL also run
 - **Snowflake: fakesnow** (`requirements-dev.txt`), which patches `snowflake.connector` and runs Snowflake SQL on DuckDB in process. The server adapter's contract runs on it too, including `SHOW SCHEMAS IN ACCOUNT`. It doesn't list views in `information_schema.tables` and has no `ALTER SESSION` (the query timeout).
 - **Databricks: a fake connector** (`sandbox/tests/integration/fakes/databricks_fake.py`): SQL on DuckDB, rows built by the real connector's own `_convert_arrow_table`, so cells have its types. It checks the driver (connection arguments, results, the guard), not Databricks SQL.
 - **Found on the way:** Databricks returns ARRAY columns as numpy arrays and STRUCT columns as dicts, which both conversions turned into Python reprs (`['a' 'b']`). Arrays, lists and structs are now JSON text (`["a", "b"]`) in `jsonCell` and `toSqlValue`, and numpy scalars plain numbers. Snowflake's schema listing now skips `information_schema` in any case.
-- Next: C, a manually triggered workflow that runs the warehouse suites from repository secrets.
+- **Not planned:** a manually triggered workflow running the warehouse suites from repository secrets (trial accounts don't last). To check a real account, export its `_DA_TEST_*` variables and run the suites locally: the same checks then use it instead of the stand-in.
 
 For each kind:
 - Run `jo exec test-integration` with its env vars set; the suite must report passes, not "skipped".
@@ -440,17 +440,22 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 | JS vendor files fetched at setup; Vue unpinned (`vue@3`) | `Makefile` `vendor` target | Builds can drift silently; releases must bundle pinned copies. |
 | All 7 DB drivers always installed | `requirements.txt` | Large image; a slim variant is possible later. |
 
-### 1. Docker Image
+### 1. Docker Image ✓
 Exit gate: a fresh machine with only Docker runs Quarry, survives a container restart with users and data sources intact, and answers a question against the demo database. Re-run the M4.3 checklist from the image for at least one cloud source (network access, credential files).
 
+**Decisions** (the open questions below): laptop first; Docker for end users, native install for contributors; images on GHCR (M6.2); the demo source on by default.
+
 - **Code changes**
-  - `QUARRY_DATA_DIR` env: `admin.db`, session folders, uploads and logs all live under it (default `./data`, image `/data`).
-  - `QUARRY_HOST` / `QUARRY_PORT` env override `config.yml` (image default `0.0.0.0:8765`).
-  - `QUARRY_MODEL`, `QUARRY_PROVIDER`, `QUARRY_API_KEY` env, so no config file mount is needed.
-  - `GET /healthz` for container health checks.
-  - Optional: register `data/local.db` as a "Demo" data source on first run (`QUARRY_DEMO=1`).
-- **`Dockerfile`**: Python 3.12 + JDK 17 runtime, pinned Jo 0.14.x; `pip install -r requirements.txt`; pre-build agent, sandbox runtime and guest at image build; bundle pinned Vue / Chart.js / markdown-it; non-root user, `VOLUME /data`, `HEALTHCHECK` on `/healthz`.
-- **`docker-compose.yml`**: `.env` for secrets, named volume for `/data`, port 8765, commented example mounting a BigQuery service-account JSON.
+  - `QUARRY_DATA_DIR` (`src/Paths.jo`): `admin.db`, session folders, uploads, `demo.db` and logs (`<dir>/logs`) all live under it. Unset, state stays in `./data` and `./logs` as before. `DB.admin` is gone; `Paths.adminDsn` replaces it.
+  - `QUARRY_HOST`, `QUARRY_PORT`, `QUARRY_MODEL`, `QUARRY_PROVIDER`, `QUARRY_API_KEY`, `QUARRY_ADMIN_USER`, `QUARRY_ADMIN_PASSWORD` override `config.yml`, so no config file mount is needed.
+  - `GET /healthz` (public, no database checks).
+  - **Demo source:** on a first run (no data source ever saved, deleted ones included) `data/seed.sql` is built into `<data>/demo.db` and registered as "Demo". `QUARRY_DEMO=0` skips it.
+  - **No blank admin password:** the first run refuses to start without one (it used to create an admin with an empty password if `ADMIN_PASSWORD` was unset). Later runs don't need it.
+- **`Dockerfile`**: `python:3.12-slim-bookworm` + OpenJDK 17 JRE, Jo 0.14.3; system-wide `pip install` (the guest runs `python3` with only PATH); agent, sandbox runtime and guest built at image build as user `quarry` in `/app`, the user and path the container runs as, because runCode replays the compiler command that build recorded (absolute paths); pinned markdown-it and Chart.js downloaded at build (Vue is committed); `VOLUME /data`, `HEALTHCHECK` on `/healthz`; `CMD jo run agent`. 1.4 GB (arm64).
+- **`docker-compose.yml`**: `.env` for secrets, the `quarry-data` volume, port 8765, a commented BigQuery key mount.
+- **`.dockerignore`**: no `.env`, local data, logs or build output in the image.
+- CI pins Jo with `JO_VERSION=0.14.3`: the installer ignores arguments, so `sh -s -- 0.14.0` installed the latest release.
+- **Verified** (local build, arm64): no admin password → a one-line error and exit; with one → healthy, login, Demo source loaded, direct query; a new container on the same volume without the password → same admin and sources; a question answered through runCode (the agent's program compiled and ran in the container); sessions and logs under `/data`. Tests: `DeployConfigTest` (paths, overrides, demo once). **Not done:** an amd64 build (CI, M6.2) and a cloud source from the image.
 
 ### 2. Release & Versioning
 - On tag `v*`: GitHub Actions builds amd64 + arm64 and pushes `ghcr.io/everdance/quarry:<version>` and `:latest`. Verify the Jo installer works on linux/arm64 before enabling arm64.
@@ -536,7 +541,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.8 | Per-user access on scopes | High | Medium | ✓ |
 | M5.9 | Snowflake sources span databases | Medium | Low | ✓ |
 | M5.10 | Redshift removed | Low | Low | ✓ |
-| M6.1 | Docker image | High | Medium | pending |
+| M6.1 | Docker image | High | Medium | ✓ |
 | M6.2 | Release & versioning | Medium | Low | pending |
 | M6.3 | Native install (contributors) | Low | Low | pending |
 | M6.4 | Documentation & visual assets | High | Medium | pending |
