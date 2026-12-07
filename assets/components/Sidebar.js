@@ -157,8 +157,11 @@ window.AppComponents.Sidebar = {
 
       <div class="sidebar-footer">
         <div class="footer-user">
-          <span class="footer-avatar">{{ store.authUser ? store.authUser[0].toUpperCase() : '?' }}</span>
-          <span class="footer-username">{{ store.authUser }}</span>
+          <button type="button" class="footer-account" title="Change password"
+                  @click="store.passwordOpen = true">
+            <span class="footer-avatar">{{ store.authUser ? store.authUser[0].toUpperCase() : '?' }}</span>
+            <span class="footer-username">{{ store.authUser }}</span>
+          </button>
           <span v-if="store.version" class="footer-version" :title="'Quarry ' + store.version">v{{ store.version }}</span>
         </div>
         <div class="footer-actions">
