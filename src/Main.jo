@@ -76,7 +76,7 @@ private def serve(): Unit receives stdout, appHome =
 
   println """
 
-         ░▒▓ Quarry ▓▒░
+         ░▒▓ Quarry v\{Version.read(appHome)} ▓▒░
 
       Powered by Harpe · Jo
 

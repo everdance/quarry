@@ -457,10 +457,23 @@ Exit gate: a fresh machine with only Docker runs Quarry, survives a container re
 - CI pins Jo with `JO_VERSION=0.14.3`: the installer ignores arguments, so `sh -s -- 0.14.0` installed the latest release.
 - **Verified** (local build, arm64): no admin password → a one-line error and exit; with one → healthy, login, Demo source loaded, direct query; a new container on the same volume without the password → same admin and sources; a question answered through runCode (the agent's program compiled and ran in the container); sessions and logs under `/data`. Tests: `DeployConfigTest` (paths, overrides, demo once). **Not done:** an amd64 build (CI, M6.2) and a cloud source from the image.
 
-### 2. Release & Versioning
+### 2. Release & Versioning ✓
 - On tag `v*`: GitHub Actions builds amd64 + arm64 and pushes `ghcr.io/everdance/quarry:<version>` and `:latest`. Verify the Jo installer works on linux/arm64 before enabling arm64.
 - GitHub Release with notes from `CHANGELOG.md`.
 - `VERSION` file, shown in the startup banner and sidebar footer.
+
+**Done:**
+- `VERSION` (0.1.0), read by `Version.read` ("dev" without the file). Shown in the banner, the sidebar footer (via `/api/auth`) and `/healthz`.
+- `CHANGELOG.md` with an **Unreleased** section and 0.1.0.
+- `.github/workflows/release.yml`, on a `v*` tag:
+  - checks that the tag matches `VERSION` and that `CHANGELOG.md` has its section;
+  - builds amd64 and smoke-tests it (`/healthz` reports the version) before pushing anything;
+  - pushes amd64 + arm64 (QEMU) as `X.Y.Z`, `X.Y` and `latest` (suffixed tags are pre-releases and don't move `latest`);
+  - creates the GitHub Release.
+- CI builds and smoke-tests the amd64 image on every PR (the amd64 gap from M6.1).
+- The Jo installer works on linux/arm64: the M6.1 image was built on it.
+- **Verified:** local arm64 image reports 0.1.0 in the banner, `/healthz` and `/api/auth`. The release workflow itself runs only on the first tag.
+- **Note:** the repository is private, so the GHCR package starts private; make it public in the package settings when the repository is.
 
 ### 3. Native Install (contributors)
 - `make doctor`: checks Python 3.12+, Java 17, Jo 0.14.x and sqlite3, and prints the fix for each miss.
@@ -542,7 +555,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.9 | Snowflake sources span databases | Medium | Low | ✓ |
 | M5.10 | Redshift removed | Low | Low | ✓ |
 | M6.1 | Docker image | High | Medium | ✓ |
-| M6.2 | Release & versioning | Medium | Low | pending |
+| M6.2 | Release & versioning | Medium | Low | ✓ |
 | M6.3 | Native install (contributors) | Low | Low | pending |
 | M6.4 | Documentation & visual assets | High | Medium | pending |
 | M6.5 | Cleanup found while planning | Medium | Low | ✓ |

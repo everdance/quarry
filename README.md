@@ -32,7 +32,15 @@ Settings that override `config.yml`, as environment variables:
 | `QUARRY_ADMIN_USER`, `QUARRY_ADMIN_PASSWORD` | `admin`, `$ADMIN_PASSWORD` | The admin account created on first run |
 | `QUARRY_DEMO` | `1` | `0` skips the demo data source |
 
-The first run refuses to start without an admin password. `GET /healthz` answers when the server is up.
+The first run refuses to start without an admin password. `GET /healthz` answers when the server is up, with the running version.
+
+Released images (amd64 and arm64) are on GHCR, so you can skip the build:
+
+```bash
+docker run -d -p 8765:8765 -v quarry-data:/data --env-file .env ghcr.io/everdance/quarry:latest
+```
+
+Tags: `latest`, `X.Y` and `X.Y.Z`. See [CHANGELOG.md](CHANGELOG.md) for what each release changed.
 
 ### Native
 
@@ -121,6 +129,13 @@ make seed    # (re)apply data/seed.sql to data/local.db
 make reset   # wipe local.db and re-seed from scratch
 make vendor  # re-download vendored JS assets (Chart.js, markdown-it)
 ```
+
+### Releasing
+
+1. Rename the **Unreleased** section of `CHANGELOG.md` to the new version and set `VERSION` to match. Merge that to `main`.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+
+The Release workflow checks that the tag, `VERSION` and `CHANGELOG.md` agree, builds the image, smoke-tests it, pushes it for amd64 and arm64, and creates a GitHub Release with that version's changelog section as its notes. A tag with a suffix (`v0.2.0-rc.1`) makes a pre-release and doesn't move `latest`.
 
 ## Why Harpe + Jo?
 

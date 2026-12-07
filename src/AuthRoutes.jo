@@ -5,7 +5,7 @@
   ! because they close over the auth/rateLimiter fields and are used by all
   ! route groups from dispatch().
   !
-  !   GET  /api/auth    — returns {authenticated, username, role}
+  !   GET  /api/auth    — returns {authenticated, username, role, version}
   !   POST /api/login   — validates credentials, sets HttpOnly cookie `token`
   !   POST /api/logout  — clears the token cookie
 //]
@@ -17,18 +17,19 @@ import harpe.server.Http.Mime
 import harpe.server.request
 import harpe.server.Response
 
-class AuthRoutes(auth: Auth)
+class AuthRoutes(auth: Auth, version: String)
 
   def handleAuth(): Response receives request =
     val token = request.cookie("token").getOrElse("")
     match auth.verify(token)
     case None =>
-      Response.json(py.dict("authenticated" ~ false))
+      Response.json(py.dict("authenticated" ~ false, "version" ~ version))
     case Some(user) =>
       Response.json: py.dict:
         "authenticated" ~ true
         "username"      ~ user.username
         "role"          ~ user.role
+        "version"       ~ version
 
   def handleLogin(): Response receives request =
     val body     = request.json().getOrElse(py.dict())

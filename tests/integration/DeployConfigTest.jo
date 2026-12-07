@@ -5,6 +5,7 @@
   !     QUARRY_DATA_DIR
   !   - Config: QUARRY_* variables override config.yml
   !   - Bootstrap.registerDemo: a first run gets a Demo source, once
+  !   - Version.read: the VERSION file (M6.2)
 //]
 
 namespace tests.integration.DeployConfigTest
@@ -89,6 +90,14 @@ def deployConfigSuite(): Unit receives thisSuite =
       check("no demo", DatasourceRepo.loadAll(dsn, dir).isEmpty)
       check("no file", !File.exists(dir + "/demo.db"))
       removeTree(dir)
+
+    test: "the version comes from VERSION, else dev", () =>
+      val dir = tempDir()
+      checkEquals("no file", Version.read(dir), "dev")
+      File.write(dir + "/VERSION", "1.2.3\n")
+      checkEquals("trimmed", Version.read(dir), "1.2.3")
+      removeTree(dir)
+      check("repo has one", Version.read(".") != "dev")
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
