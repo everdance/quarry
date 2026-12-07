@@ -189,6 +189,14 @@ window.AppComponents.Sidebar = {
               <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
             </svg>
           </button>
+          <button class="footer-icon-btn" title="Change password" @click="store.passwordOpen = true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="7.5" cy="15.5" r="4.5"></circle>
+              <path d="M10.7 12.3 21 2"></path>
+              <path d="m16 7 3 3"></path>
+              <path d="m19 4 2 2"></path>
+            </svg>
+          </button>
           <button class="footer-icon-btn" title="Sign out" @click="logout()">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>

@@ -424,16 +424,6 @@ def groupColumns(rows: List[String ~ Column]): Map[String, List[Column]] =
   if cur != "" then out = out ++ Map(cur ~ cols)
   out
 
-//[ Table names from loadMetadata(), sorted. //]
-def tableNames(conn: DbAdapter): Result[List[String], String] =
-  val snap = conn.loadMetadata("", "") rescue Err(msg) => return Err(msg)
-  Ok(snap.tables.map(t => t.name).sortBy(t => t))
-
-//[ Columns of one table of the default namespace; empty if the table is absent. //]
-def columnsOf(conn: DbAdapter, table: String): Result[List[Column], String] =
-  val snap = conn.loadMetadata("", "") rescue Err(msg) => return Err(msg)
-  Ok(snap.columns.getOpt(table).getOrElse([]))
-
 //[ Parse a nullable driver value into a row count; -1 when NULL or not a number. //]
 def rowCountOf(v: py.Dynamic): Int =
   match py.try(py.module("builtins").int(v))
@@ -730,11 +720,6 @@ class DbPool(initialDatasources: List[DataSource], metaDsn: String)
       schemaCache.update(dsId, ds.name, entries.select(e => rule.allows(ns.resolve(e.ref))), namespaceOf(ds))
       true
     case _ => false
-
-  //[ Refresh schema for all datasources. Per-datasource errors are silently ignored. //]
-  def refreshAllSchemas(): Unit =
-    for ds in activeDatasources do
-      val _ = refreshSchema(ds.id)
 
   //[ Return the cached schema for one datasource, or None if not yet cached. //]
   def schema(dsId: String): Option[DsSchema] =

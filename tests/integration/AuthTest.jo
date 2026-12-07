@@ -172,6 +172,35 @@ def authSuite(): Unit receives thisSuite =
       check("second password is rejected",   isNone(auth.login("admin", "second")))
       cleanup(path)
 
+    test: "a password change signs out the user's other sessions", () =>
+      val dsn   = seeded()
+      val auth  = new Auth(dsn)
+      val admin = idOf(dsn, "admin")
+      val here  = unwrap(auth.login("admin", "pass"))
+      val there = unwrap(auth.login("admin", "pass"))
+      check("current matches", auth.passwordMatches(admin, "pass"))
+      check("wrong doesn't", !auth.passwordMatches(admin, "nope"))
+      check("changed", auth.setPassword(admin, "new-pass", here))
+      check("this session stays", isSome(auth.verify(here)))
+      check("the other is signed out", isNone(auth.verify(there)))
+      check("old password rejected", isNone(auth.login("admin", "pass")))
+      check("new password works", isSome(auth.login("admin", "new-pass")))
+      cleanup(dsn.split("///")[1])
+
+    test: "an admin reset signs the user out everywhere", () =>
+      val dsn  = seeded()
+      val auth = new Auth(dsn)
+      val bob  = addUser(dsn, "bob", "user")
+      exec(dsn, "UPDATE _sa_users SET password_hash = ? WHERE id = ?", py.list(Auth.hashPassword("bob-pass"), bob))
+      val bobToken   = unwrap(auth.login("bob", "bob-pass"))
+      val adminToken = unwrap(auth.login("admin", "pass"))
+      check("reset", auth.setPassword(bob, "fresh", ""))
+      check("bob signed out", isNone(auth.verify(bobToken)))
+      check("admin untouched", isSome(auth.verify(adminToken)))
+      check("bob's new password", isSome(auth.login("bob", "fresh")))
+      check("unknown user", !auth.setPassword(9999, "x", ""))
+      cleanup(dsn.split("///")[1])
+
     test: "the last admin is recognised; a second admin lifts it", () =>
       val dsn   = seeded()
       val api   = new AdminApi(dsn, new DbPool([], ""), _ => pass)

@@ -9,6 +9,7 @@ window.AppComponents.App = {
     'datasources-modal': window.AppComponents.DatasourcesModal,
     'users-modal':   window.AppComponents.UsersModal,
     'audit-modal':   window.AppComponents.AuditModal,
+    'password-modal': window.AppComponents.PasswordModal,
   },
   setup: function () {
     var store = AppStore.store;
@@ -53,6 +54,7 @@ window.AppComponents.App = {
       <datasources-modal />
       <users-modal />
       <audit-modal />
+      <password-modal />
     </template>
   `
 };

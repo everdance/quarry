@@ -56,7 +56,7 @@ If query results must not leave your network, use a provider and model you're al
 ## Accounts and sessions
 
 - Passwords are stored as bcrypt hashes.
-- Signing in sets an `HttpOnly` cookie that lasts 24 hours.
+- Signing in sets an `HttpOnly` cookie that lasts 24 hours. Changing or resetting a password signs out the user's other sessions.
 - Messages, direct queries and uploads are rate-limited per user (20 a minute).
 - Admins can read an [audit log](users-and-access.md#audit-log) of every SQL statement run against a data source.
 

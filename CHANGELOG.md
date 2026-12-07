@@ -4,6 +4,17 @@ The release workflow uses the section for a tag's version as that release's note
 
 ## Unreleased
 
+### Fixed
+- `provider` in `config.yml` now decides which LLM service is used. With `provider: anthropic` and an `OPENAI_API_KEY` also set, Quarry used to talk to OpenAI.
+- Natively, variables already set in the environment win over `.env` (they used to be overwritten).
+
+### Added
+- Change your password from the sidebar footer; admins can set any user's password in the Users panel. Either way the user's other sessions are signed out.
+- Query timeout in the Data Sources form (PostgreSQL, MySQL, ClickHouse, Snowflake, BigQuery).
+
+### Removed
+- Unused code: the approval flow (never reachable), `/api/subscribe`, `/api/info`, and other dead functions and styles. `make seed` is gone; `make reset` starts over with a fresh first run.
+
 ### Documentation
 - `docs/`: getting started, configuration, data sources (fields and permissions per kind), users and access, security and privacy, architecture, troubleshooting, contributing. The README is shorter and links there.
 

@@ -8,13 +8,9 @@ The first run creates the `admin` account and needs a password. Set `ADMIN_PASSW
 **`Error: set OPENAI_API_KEY, OPENROUTER_API_KEY, or ANTHROPIC_API_KEY …`**
 No LLM key reached the server. Set the key for your provider in `.env`.
 
-**Quarry uses the wrong provider.** The provider is chosen by which key variable is set, and OpenAI's is checked first. Remove the keys you don't use from `.env`. See [Configuration](configuration.md#the-llm).
-
-**A variable I exported is ignored (native).** `.env` replaces variables of the same name at startup. Change it in `.env`.
-
 **`Config: config.yml not found`** Restore it with `git checkout config.yml`.
 
-**I can't sign in as `admin`.** The password is only read on the first run. If `admin.db` already existed, the account has the password from that first run. To start over (this deletes all users, data sources and chats), stop Quarry and remove `data/admin.db`, or the `quarry-data` volume in Docker. Then start it with the password you want.
+**I can't sign in as `admin`.** `ADMIN_PASSWORD` is only read on the first run. Later, the password is whatever it was last changed to in the app. Another admin can set a new one from the **Users** panel. If there's no other admin, the only way back in is to start over. That deletes all users, data sources and grants: stop Quarry, then run `make reset` (or remove `data/admin.db`), or remove the `quarry-data` volume in Docker. Start it again with the password you want.
 
 **The port is in use.** Set `QUARRY_PORT`, or `server.port` in `config.yml`. With Docker, change the left side of the port mapping instead (`"9000:8765"`).
 

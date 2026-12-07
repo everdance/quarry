@@ -27,19 +27,19 @@
   !     POST   /admin/users/delete
   !     POST   /admin/users/role
   !     POST   /admin/users/access
+  !     POST   /admin/users/password
   !     GET    /admin/audit
   !     GET    /admin/datasources
   !     POST   /admin/datasources
   !     POST   /admin/datasources/delete
   !
   !   Protected endpoints (valid token):
-  !     GET    /api/info
+  !     POST   /api/password
   !     GET    /api/tables, /api/tables/search, /api/tables/list, /api/tables/describe
   !     GET    /api/datasources/status
   !     GET    /api/sessions
   !     GET    /api/history
   !     GET    /api/events
-  !     GET    /api/subscribe
   !     GET    /api/file
   !     GET    /api/saved-queries
   !     POST   /api/saved-queries
@@ -48,7 +48,6 @@
   !     POST   /api/query           (rate-limited)
   !     POST   /api/message         (rate-limited)
   !     POST   /api/stop
-  !     POST   /api/approval
   !     DELETE /api/session
 //]
 
@@ -69,7 +68,7 @@ import admin.db.*
 
 import jo.IO.stdout
 
-class ChatServer(brain: Model, name: String, home: String, adminDb: String, config: AppConfig)
+class ChatServer(brain: Model, home: String, adminDb: String, config: AppConfig)
   private val auth            = new Auth(adminDb)
   private val rateLimiter     = new RateLimiter(20, 60.0)
   private val savedQueries    = new SavedQueries(adminDb)
@@ -79,6 +78,8 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
   private val catalog         = new CatalogHandlers(db)
   private val admin           = new AdminApi(adminDb, db, id => dsHandlers.checkInBackground(id))
   private val runTool: RunCodeTool =
+    // Harpe requires approvalDeadline; Quarry's sandbox never requests an
+    // approval (see WebInteract), so it never applies.
     RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
 
   private val version         = Version.read(home)
@@ -104,6 +105,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/api/auth")                           => authRoutes.handleAuth()
     case Request.Post("/api/login")                         => authRoutes.handleLogin()
     case Request.Post("/api/logout")                        => authRoutes.handleLogout()
+    case Request.Post("/api/password")                      => withAuth(u => authRoutes.handleChangePassword(u))
 
     // Admin endpoints — require role = 'admin'
     case Request.Get("/admin/users")                        => withAdmin(u => admin.listUsers())
@@ -111,6 +113,7 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Post("/admin/users/delete")                => withAdmin(u => admin.deleteUser())
     case Request.Post("/admin/users/role")                  => withAdmin(u => admin.setRole())
     case Request.Post("/admin/users/access")                => withAdmin(u => admin.setAccess())
+    case Request.Post("/admin/users/password")              => withAdmin(u => authRoutes.handleResetPassword(u))
     case Request.Get("/admin/audit")                        => withAdmin(u => admin.listAuditLog())
     case Request.Get("/admin/datasources")                  => withAdmin(u => admin.listDatasources())
     case Request.Post("/admin/datasources")                 => withAdmin(u => admin.saveDatasource())
@@ -118,7 +121,6 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Post("/admin/datasources/test")            => withAdmin(u => dsHandlers.handleTestConnection())
 
     // Protected endpoints — require valid token
-    case Request.Get("/api/info")                           => withAuth(u => Response.json(py.dict("name" ~ name, "user" ~ u.username)))
     case Request.Get("/api/tables")                         => withAuth(u => catalog.overview(u))
     case Request.Get("/api/tables/search")                  => withAuth(u => catalog.search(u))
     case Request.Get("/api/tables/list")                    => withAuth(u => catalog.list(u))
@@ -127,7 +129,6 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Get("/api/sessions")                       => withAuth(u => sessionHandlers.handleSessions(u))
     case Request.Get("/api/history")                        => withAuth(u => sessionHandlers.handleHistory(u))
     case Request.Get("/api/events")                         => withAuth(u => sessionHandlers.handleEvents())
-    case Request.Get("/api/subscribe")                      => withAuth(u => sessionHandlers.handleSubscribe())
     case Request.Get("/api/file")                           => withAuth(u => sessionHandlers.handleFile())
 
     case Request.Get("/api/saved-queries")                  => withAuth(u => savedQueries.list(u))
@@ -138,7 +139,6 @@ class ChatServer(brain: Model, name: String, home: String, adminDb: String, conf
     case Request.Post("/api/query")                         => withRateLimit(u => dsHandlers.handleDirectQuery(u))
     case Request.Post("/api/message")                       => withRateLimit(u => sessionHandlers.handleMessage(u))
     case Request.Post("/api/stop")                          => withAuth(u => sessionHandlers.handleStop())
-    case Request.Post("/api/approval")                      => withAuth(u => sessionHandlers.handleApproval())
     case Request.Delete("/api/session")                     => withAuth(u => sessionHandlers.handleDeleteSession(u))
     case _ => Response.notFound()
 

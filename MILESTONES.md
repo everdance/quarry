@@ -511,11 +511,12 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 **Progress:**
 - **Pages ✓:** the eight pages above are in `docs/` (plus `docs/README.md` as the index). The README is now a short pitch, the Docker quick start and links into `docs/`. Facts were checked against the code (error messages quoted, permissions, what reaches the LLM).
 - **Visual assets:** pending (screenshots, GIF, favicon, `make screenshots`), as a separate PR; the README hero image comes with them.
-- **Gaps found while writing** (documented as they are, not fixed):
-  - No way to change a password: there's no endpoint or UI. Reset = delete and recreate the user.
-  - The LLM provider is chosen by which key variable is set (Harpe's `Model.default` checks OpenAI first), so `provider: anthropic` is ignored while `OPENAI_API_KEY` is also set.
-  - The per-source query timeout isn't in the Data Sources form (API only).
-  - Natively, `.env` overrides variables already in the environment.
+- **Gaps found while writing, fixed in the follow-up PR:**
+  - **Passwords can be changed:** `POST /api/password` (your own; needs the current one; signs out your other sessions) from a key icon in the sidebar footer, and `POST /admin/users/password` (an admin sets anyone's; signs them out everywhere) from the Users panel.
+  - **`provider` decides:** Harpe's `Model.default` picks the provider by which key variable is set (OpenAI first), so `Config.applyModel` removes the other providers' keys. `provider: anthropic` with `OPENAI_API_KEY` also set used to talk to OpenAI.
+  - **Query timeout in the Data Sources form,** for the kinds whose driver enforces it (not Databricks, set on the warehouse, or SQLite).
+  - **The environment wins over `.env`** (`Config.loadDotenv` replaces Harpe's loader, which overwrote set variables).
+- **Unused code removed** (same PR): the approval plumbing (Session state, `/api/approval`, the WebInteract callback, the sandbox runtime's broker connection; nothing in the sandbox can request one, and the UI never rendered one), `/api/subscribe` and the subscriber sinks behind it, `/api/info`, `Session.listFiles`, `DbPool.refreshAllSchemas`, `parseSqlResult` in the store, test-only helpers moved into the test, 14 unused CSS rules, and the Makefile's `seed` of an unused `data/local.db` (`make reset` now means a fresh first run).
 
 ### 5. Cleanup Found While Planning ✓
 - **CI silently skipped the Postgres/MySQL/BigQuery tests.** The workflow set `_DA_TEST_*_DSN` variables, but the tests read one variable per field (`_DA_TEST_PG_HOST`, …). Fixed. CI now also fails if the Postgres or MySQL suites report "skipped". BigQuery runs once the `BQ_TEST_PROJECT`, `BQ_TEST_DATASET` and `BQ_TEST_CREDENTIALS` (service-account JSON) repository secrets are set.

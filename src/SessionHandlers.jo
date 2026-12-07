@@ -6,8 +6,6 @@
   !   POST   /api/message    — start a turn in background, return session id immediately
   !   GET    /api/events     — cursor-based poll for turn events (replaces streaming body)
   !   POST   /api/stop       — cancel a running turn
-  !   POST   /api/approval   — approve / reject a pending tool call
-  !   GET    /api/subscribe  — legacy: block until turn ends, return buffered events
   !   GET    /api/sessions   — list persisted sessions
   !   DELETE /api/session    — delete a session
   !   GET    /api/history    — one session's committed messages
@@ -171,36 +169,6 @@ class SessionHandlers(
     registryLock.release()
 
     Response.json(py.dict("ok" ~ true))
-
-  def handleApproval(): Response receives request =
-    val body       = request.json().getOrElse(py.dict())
-    val sessionId  = Session.sanitizeName(body.get("session", "").asString)
-    val approvalId = body.get("id", "").asString
-    val decision   = body.get("decision", "").asString
-
-    val accepted =
-      match residentSession(sessionId)
-      case Some(session) => session.decideApproval(approvalId, decision)
-      case None          => false
-
-    Response.json(py.dict("ok" ~ accepted))
-
-  //[ Legacy: block until the active turn ends, then return all buffered events.
-    ! Prefer GET /api/events for progressive polling.
-  //]
-  def handleSubscribe(): Response receives request =
-    match residentSession(request.query("session").getOrElse(""))
-    case Some(session) if session.state is Active(_) =>
-      val chunks = py.list()
-      val sink: Sink = (obj: py.Dict) =>
-        chunks.append(py.dynamic(json.dumps(obj) + "\n"))
-      val subId = session.addSink(sink)
-      val _ = session.idle.wait()
-      session.removeSink(subId)
-      val ndjson = py.dynamic("").join(chunks).asString
-      Response.complete(Status.Success, Mime.Ndjson, ndjson)
-    case _ =>
-      Response.complete(Status.Success, Mime.Ndjson, "")
 
   // ── sessions listing / history ────────────────────────────────────────────
 
