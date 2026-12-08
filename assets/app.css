@@ -168,7 +168,7 @@ body.collapsed #sidebar { display: none; }
 
 .sidebar-footer {
   flex: none; padding: 8px; border-top: 1px solid var(--line);
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
 }
 .footer-user {
   display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1;
@@ -186,14 +186,14 @@ body.collapsed #sidebar { display: none; }
 }
 /* Shrinks to the avatar, never below it: the name is what gets clipped. */
 .footer-account {
-  display: flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 34px;
+  display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 34px;
   padding: 2px 6px 2px 2px; margin: -2px 0; border: none; border-radius: 6px;
   background: none; font: inherit; color: inherit; cursor: pointer; text-align: left;
 }
 .footer-account:hover { background: var(--agent); }
-.footer-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.footer-actions { display: flex; align-items: center; gap: 0; flex: none; }
 .footer-icon-btn {
-  width: 28px; height: 28px; border: none; background: transparent; color: var(--muted);
+  width: 27px; height: 28px; border: none; background: transparent; color: var(--muted);
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; border-radius: var(--radius); transition: background .12s, color .12s;
 }
@@ -1164,7 +1164,7 @@ body.collapsed .opener { display: grid; }
 .audit-refresh-btn svg { width: 13px; height: 13px; }
 .audit-refresh-btn:hover { color: var(--fg); border-color: var(--accent); }
 .audit-loading { color: var(--muted); font-size: 13px; padding: 16px 14px; display: flex; align-items: center; gap: 8px; }
-.audit-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.audit-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
 .audit-table th {
   text-align: left; padding: 5px 8px; font-size: 11px; font-weight: 600;
   text-transform: uppercase; letter-spacing: .4px; color: var(--muted); border-bottom: 1px solid var(--line);
@@ -1177,10 +1177,14 @@ body.collapsed .opener { display: grid; }
 .audit-row-fail:hover td { background: color-mix(in srgb, #c84 8%, transparent); }
 .audit-td-time { white-space: nowrap; color: var(--muted); font-size: 11px; }
 .audit-td-session { font-family: monospace; font-size: 11px; color: var(--muted); }
-.audit-td-tables { font-size: 11px; color: var(--muted); }
+/* Fixed column widths (the colgroup in AuditModal): long qualified table
+   names and SQL used to widen the table past the modal, pushing Rows, Status
+   and SQL out of view. Cells cut off with an ellipsis; the expanded entry
+   shows everything. */
+.audit-td-tables { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .audit-td-ds { font-size: 12px; white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .audit-td-rows { text-align: right; color: var(--muted); }
-.audit-td-sql { max-width: 260px; }
+.audit-td-sql { overflow: hidden; }
 .audit-sql-preview {
   display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-family: monospace; font-size: 11px; color: var(--fg);
@@ -1197,7 +1201,8 @@ body.collapsed .opener { display: grid; }
 .audit-expand-row td { padding: 0; }
 .audit-expand-panel { padding: 8px 12px 10px; background: var(--bg2); border-bottom: 1px solid var(--line); }
 .audit-expand-sql {
-  font-family: monospace; font-size: 12px; white-space: pre-wrap; word-break: break-word;
+  font-family: monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere;
   color: var(--fg); line-height: 1.5;
 }
+.audit-expand-tables { margin-top: 6px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .audit-expand-error { margin-top: 6px; font-size: 11px; color: var(--error); }

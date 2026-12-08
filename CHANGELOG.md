@@ -8,7 +8,9 @@ The release workflow uses the section for a tag's version as that release's note
 - `provider` in `config.yml` now decides which LLM service is used. With `provider: anthropic` and an `OPENAI_API_KEY` also set, Quarry used to talk to OpenAI.
 - Natively, variables already set in the environment win over `.env` (they used to be overwritten).
 - Databricks tables cached without their columns (by an older load, before `DESCRIBE` filled what `information_schema` hadn't yet) now get them on first describe; the result is stored.
-- The sidebar footer no longer overlaps for admins; the version moved next to the Quarry name.
+- The sidebar footer no longer overlaps for admins; the version moved next to the Quarry name. Change password is opened from your name alone (the duplicate key icon is gone), which leaves the name room to show.
+- The audit log's user filter takes a name; it used to match only a numeric user ID, so typing a name found nothing.
+- The audit log fits its window: long table lists and SQL no longer push the Rows, Status and SQL columns out of view. An expanded entry shows the full SQL and every table.
 - The table finder no longer jumps back to its overview when the catalog reloads (a source's status changing, a Test). After an admin's Test it shows the reloaded tables.
 
 ### Added
