@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Quarry: a Q cut from layered strata. -->
+  <rect width="64" height="64" rx="14" fill="#4c63b6"/>
+  <clipPath id="q"><circle cx="30" cy="30" r="17"/></clipPath>
+  <g clip-path="url(#q)">
+    <rect x="10" y="13" width="40" height="9" fill="#ffffff"/>
+    <rect x="10" y="25" width="40" height="9" fill="#ffffff" fill-opacity=".78"/>
+    <rect x="10" y="37" width="40" height="11" fill="#ffffff" fill-opacity=".55"/>
+  </g>
+  <path d="M39 39 L51 51" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+</svg>

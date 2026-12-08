@@ -93,6 +93,7 @@ body.collapsed #sidebar { display: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3;
 }
 .brand .icon-btn { margin-left: auto; flex: none; }
+.brand-version { margin-left: 6px; font-size: 10.5px; font-weight: 500; color: var(--muted); }
 .panel-section {
   padding: 0 8px; font-size: 11px; text-transform: uppercase;
   letter-spacing: .5px; color: var(--muted); margin-top: 4px;
@@ -179,16 +180,17 @@ body.collapsed #sidebar { display: none; }
   display: flex; align-items: center; justify-content: center;
 }
 .footer-username {
+  min-width: 0;
   font-size: 12.5px; font-weight: 500; color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* Shrinks to the avatar, never below it: the name is what gets clipped. */
 .footer-account {
-  display: flex; align-items: center; gap: 7px; min-width: 0;
+  display: flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 34px;
   padding: 2px 6px 2px 2px; margin: -2px 0; border: none; border-radius: 6px;
   background: none; font: inherit; color: inherit; cursor: pointer; text-align: left;
 }
 .footer-account:hover { background: var(--agent); }
-.footer-version { font-size: 10px; color: var(--muted); flex: none; }
 .footer-actions { display: flex; align-items: center; gap: 2px; flex: none; }
 .footer-icon-btn {
   width: 28px; height: 28px; border: none; background: transparent; color: var(--muted);

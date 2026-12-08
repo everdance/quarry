@@ -1,5 +1,7 @@
 # Quarry documentation
 
+![Asking Quarry for orders per year: it writes the SQL, runs it, and charts the result](assets/quarry.gif)
+
 | Page | Read it to |
 |---|---|
 | [Getting started](getting-started.md) | Run Quarry with Docker or natively and ask a first question |

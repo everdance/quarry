@@ -77,6 +77,7 @@ window.AppComponents.Sidebar = {
       <div class="brand">
         <div class="brand-mark" title="New chat" @click="newChat()">
           <span class="brand-company">Quarry</span>
+          <span v-if="store.version" class="brand-version" :title="'Quarry ' + store.version">v{{ store.version }}</span>
         </div>
         <button class="icon-btn" aria-label="Collapse" title="Collapse"
                 @click="store.sidebarCollapsed = true">
@@ -162,7 +163,6 @@ window.AppComponents.Sidebar = {
             <span class="footer-avatar">{{ store.authUser ? store.authUser[0].toUpperCase() : '?' }}</span>
             <span class="footer-username">{{ store.authUser }}</span>
           </button>
-          <span v-if="store.version" class="footer-version" :title="'Quarry ' + store.version">v{{ store.version }}</span>
         </div>
         <div class="footer-actions">
           <button v-if="store.authRole === 'admin'" class="footer-icon-btn" title="Audit log"

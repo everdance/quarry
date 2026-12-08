@@ -2,6 +2,8 @@
 
 Chat with your databases. Ask a question in plain English: Quarry's agent finds the tables, writes and runs the SQL, and answers with a table or a chart. It can only touch the tables you allow.
 
+![Asking Quarry for orders per year: it writes the SQL, runs it on Snowflake, and charts the result](docs/assets/quarry.gif)
+
 ## Features
 
 - **Seven kinds of database:** SQLite, PostgreSQL, MySQL, ClickHouse, Snowflake, Databricks and BigQuery. One chat can query several at once, plus CSV and Excel files you drop in.
@@ -10,6 +12,12 @@ Chat with your databases. Ask a question in plain English: Quarry's agent finds 
 - **Per-user access:** Full, Limited (patterns) or None per source, with a separate write permission, and an audit log of every statement.
 - **Results you can use:** charts, sortable tables, CSV export, saved queries, direct SQL, and a table finder to browse schemas and preview rows.
 - **Any of three LLM providers:** OpenAI, Anthropic or OpenRouter.
+
+| Browse every source's tables | Answers with their SQL and data |
+|---|---|
+| ![The table finder: sources, schemas and table counts](docs/assets/screenshots/home.png) | ![A question answered with a table of the top customers](docs/assets/screenshots/chat-table.png) |
+| **Charts from any result** | **Any table's columns and first rows** |
+| ![Orders per year as a bar chart](docs/assets/screenshots/chat-chart.png) | ![A Databricks table's columns, with its first rows previewed](docs/assets/screenshots/finder-table.png) |
 
 ## Quick start
 

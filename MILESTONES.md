@@ -510,7 +510,13 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 
 **Progress:**
 - **Pages ✓:** the eight pages above are in `docs/` (plus `docs/README.md` as the index). The README is now a short pitch, the Docker quick start and links into `docs/`. Facts were checked against the code (error messages quoted, permissions, what reaches the LLM).
-- **Visual assets:** pending (screenshots, GIF, favicon, `make screenshots`), as a separate PR; the README hero image comes with them.
+- **Visual assets ✓:** done as planned below (screenshots in the README and on the Getting started, Data sources, Users and access, Security and Architecture pages; the GIF in the README and the docs home; `assets/favicon.svg` for the app and the site). The run also found and fixed: Databricks tables cached without columns now reload on describe (`Catalog.describe`), and the admin sidebar footer overlapped (the version moved to the header). The plan, as agreed:
+  - `scripts/screenshots.py` (Playwright for Python, in `requirements-dev.txt`; `playwright install chromium` once), run by `make screenshots`.
+  - It drives a **running** instance, not a fresh demo: `QUARRY_URL` (default `http://127.0.0.1:8765`), `QUARRY_SHOT_USER`, `QUARRY_SHOT_PASSWORD`. Credentials never go in the repo. The login must be an admin, for the Data Sources and Users panels.
+  - What appears is what that login can see, so it must only see public data: the maintainer's instance uses the Snowflake, Databricks and ClickHouse samples plus a local SQLite file. Hosts and account IDs are blurred in the Data Sources panel anyway.
+  - Shots at 1440×900, 2× scale, into `docs/assets/screenshots/`: sign-in, a chat answer with its table, the same as a chart, the table finder (search, columns, preview), direct SQL, Data Sources, Users. Questions are asked live, so the images vary a little between runs: review before committing.
+  - A ~20 s GIF (Playwright video → `ffmpeg`) of question → answer → chart for the README.
+  - An SVG favicon. Then the README hero and the screenshots placed into the docs pages.
 - **Gaps found while writing, fixed in the follow-up PR:**
   - **Passwords can be changed:** `POST /api/password` (your own; needs the current one; signs out your other sessions) from a key icon in the sidebar footer, and `POST /admin/users/password` (an admin sets anyone's; signs them out everywhere) from the Users panel.
   - **`provider` decides:** Harpe's `Model.default` picks the provider by which key variable is set (OpenAI first), so `Config.applyModel` removes the other providers' keys. `provider: anthropic` with `OPENAI_API_KEY` also set used to talk to OpenAI.
@@ -573,7 +579,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M6.1 | Docker image | High | Medium | ✓ |
 | M6.2 | Release & versioning | Medium | Low | ✓ |
 | M6.3 | Native install (contributors) | Low | Low | pending |
-| M6.4 | Documentation & visual assets | High | Medium | partial (pages ✓, visuals pending) |
+| M6.4 | Documentation & visual assets | High | Medium | ✓ |
 | M6.5 | Cleanup found while planning | Medium | Low | ✓ |
 
 ---

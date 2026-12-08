@@ -7,13 +7,14 @@ CHART_JS_OUT := assets/chart.umd.min.js
 VUE_URL      := https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js
 VUE_OUT      := assets/vue.global.prod.js
 
-.PHONY: dev reset vendor help
+.PHONY: dev reset vendor screenshots help
 
 help:
 	@echo "Usage:"
 	@echo "  make dev    — first-time setup + start the server"
 	@echo "  make reset  — delete admin.db and demo.db: the next start is a first run"
 	@echo "  make vendor — download vendored JS assets (markdown-it, Chart.js, Vue)"
+	@echo "  make screenshots — docs screenshots + GIF from a running app (see scripts/screenshots.py)"
 
 ## First-time setup: copy .env, vendor assets, start the server
 dev:
@@ -39,3 +40,9 @@ vendor:
 reset:
 	@rm -f $(ADMIN_FILE) $(DEMO_FILE)
 	@echo "Removed $(ADMIN_FILE) and $(DEMO_FILE); the next start is a first run"
+
+## Screenshots and the README GIF, from a running app with public data only.
+## Needs requirements-dev.txt, `python -m playwright install chromium`, ffmpeg,
+## and QUARRY_SHOT_USER / QUARRY_SHOT_PASSWORD (an admin login).
+screenshots:
+	python scripts/screenshots.py

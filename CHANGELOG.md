@@ -7,16 +7,19 @@ The release workflow uses the section for a tag's version as that release's note
 ### Fixed
 - `provider` in `config.yml` now decides which LLM service is used. With `provider: anthropic` and an `OPENAI_API_KEY` also set, Quarry used to talk to OpenAI.
 - Natively, variables already set in the environment win over `.env` (they used to be overwritten).
+- Databricks tables cached without their columns (by an older load, before `DESCRIBE` filled what `information_schema` hadn't yet) now get them on first describe; the result is stored.
+- The sidebar footer no longer overlaps for admins; the version moved next to the Quarry name.
 
 ### Added
 - Change your password from the sidebar footer; admins can set any user's password in the Users panel. Either way the user's other sessions are signed out.
 - Query timeout in the Data Sources form (PostgreSQL, MySQL, ClickHouse, Snowflake, BigQuery).
 
-### Removed
-- Unused code: the approval flow (never reachable), `/api/subscribe`, `/api/info`, and other dead functions and styles. `make seed` is gone; `make reset` starts over with a fresh first run.
-
 ### Documentation
 - `docs/`: getting started, configuration, data sources (fields and permissions per kind), users and access, security and privacy, architecture, troubleshooting, contributing. The README is shorter and links there.
+- Screenshots and an animated walkthrough in the README and the docs; a favicon for the app and the docs site. `make screenshots` regenerates them from a running instance.
+
+### Removed
+- Unused code: the approval flow (never reachable), `/api/subscribe`, `/api/info`, and other dead functions and styles. `make seed` is gone; `make reset` starts over with a fresh first run.
 
 ### Deployment
 - Faster multi-platform image builds: Jo is installed and the app compiled once, natively, in a build stage; only Python packages and the JRE are installed per platform.

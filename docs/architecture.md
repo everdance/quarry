@@ -12,6 +12,8 @@ flowchart LR
 
 ## A question, start to finish
 
+![A question answered: the agent's SQL above, its result below](assets/screenshots/chat-table.png)
+
 1. **The browser sends the message** (`POST /api/message`). The chat streams back over server-sent events: the agent's text, the programs it runs, and their results.
 2. **The server builds the agent's context.** For each source the user may access, it lists the tables and columns: in full for small sources, schemas only for large ones. It also adds the agent's instructions (`AGENT.md`) and reference notes (`skills/`).
 3. **The LLM can look things up.** Discovery tools (`listNamespaces`, `listTables`, `searchTables`, `describeTables`) answer from the schema cache, filtered by the user's access. The server runs them; they don't touch the sandbox.

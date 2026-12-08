@@ -60,6 +60,24 @@ def discoveryToolsSuite(): Unit receives thisSuite =
       check("cached now", tools.listTables("s", "", "").result.contains("b"))
       removeFile(path)
 
+    test: "a table cached without columns is described live", () =>
+      // An older load stored the table but missed its columns (as Databricks'
+      // lazily filled information_schema did): describing it reloads them.
+      val path = tempSqliteWith("CREATE TABLE b (y TEXT, z INTEGER)")
+      val dsn  = freshAdminDb()
+      val pool = new DbPool([sqliteDs("s", path)], dsn)
+      val _ = pool.refreshSchema("s") rescue Err(msg) => abort(msg)
+      val cached = pool.entries("s")
+      MetadataStore.save(dsn, "s", cached.map(e => new TableEntry(e.catalog, e.schema, e.info, [])))
+      val stale = new DbPool([sqliteDs("s", path)], dsn)
+      check("loaded", stale.loadStoredSchema("s"))
+      check("no columns cached", stale.entries("s").forall(e => e.columns.isEmpty))
+      val tools = new DiscoveryTools(stale, user([]), "/nonexistent/uploads.db")
+      val out = tools.describeTables("s", ["b"])
+      check("columns now", out.result.contains("y") && out.result.contains("z"))
+      check("stored", stale.entries("s").exists(e => e.columns.size == 2))
+      removeFile(path)
+
     test: "tables outside the scope are not shown", () =>
       val dsn = freshAdminDb()
       MetadataStore.save(dsn, "dbx", [
