@@ -143,9 +143,6 @@ Add and remove datasources at runtime via the admin API without restarting the s
 - `src/AdminApi.jo`: `GET /admin/datasources`, `POST /admin/datasources`, `POST /admin/datasources/delete` — persist to DB, reload in-memory list, trigger schema refresh.
 - `config.yml` datasources section removed; replaced by a comment with migration instructions. Add the section back temporarily to seed a fresh deployment.
 
-### 2. Admin DB as PostgreSQL (optional)
-Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres instead of SQLite. Low priority — SQLite is fine for individual use; this matters only if someone deploys for a small team.
-
 ### 3. Live Testing of Other Data Sources
 PostgreSQL, SQLite and BigQuery are already covered; Postgres and MySQL also run in CI against service containers (M6.5). The warehouse suites skip unless their env vars are set. Databricks, Snowflake and ClickHouse have been used end-to-end in the app against real accounts (schema load, table finder, queries), but their integration suites haven't been run. Redshift was removed instead (M5.10).
 
@@ -560,7 +557,6 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M3.4 | Schema scoping for large sources | High | High | ✓ partial |
 | M3.5 | Drag & drop + Excel upload | Medium | Low | ✓ |
 | M4.1 | Dynamic datasource add/remove | Medium | Medium | ✓ |
-| M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
 | M4.3 | Live testing: MySQL, ClickHouse, Snowflake, Databricks | High | Medium | partial |
 | M5.1 | Stop row counts on warehouses | High | Low | ✓ |
 | M5.2 | Metadata store with bulk loading | High | High | ✓ |
