@@ -21,6 +21,8 @@ nav:
 
 theme:
   name: material
+  favicon: assets/favicon.svg
+  logo: assets/favicon.svg
   features:
     - navigation.sections
     - navigation.footer

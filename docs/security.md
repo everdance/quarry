@@ -30,6 +30,8 @@ Every statement from the agent goes through these checks, inside the trusted run
 
 Direct SQL from the query editor goes through the same checks and is limited to `SELECT`.
 
+![The query editor, open on the agent's SQL](assets/screenshots/direct-sql.png)
+
 Write access is off unless an admin grants it per user and source. Even with write access, the account Quarry connects with is the final limit. Give each data source an account with only the privileges you want the agent to have. [Data sources](data-sources.md) lists them per kind.
 
 ## What the LLM provider sees

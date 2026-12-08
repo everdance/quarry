@@ -1,7 +1,12 @@
-# Test-only dependencies, on top of the app's. Not needed to run Quarry.
+# Development dependencies (tests, screenshots), on top of the app's. Not
+# needed to run Quarry.
 -r requirements.txt
 
 # Stand-in for Snowflake in the integration tests: patches snowflake.connector
 # and runs Snowflake SQL on DuckDB in process. Its DuckDB also backs the fake
 # Databricks connector (sandbox/tests/integration/fakes/databricks_fake.py).
 fakesnow>=0.14
+
+# Screenshots for the docs (scripts/screenshots.py, make screenshots); after
+# installing, run once: python -m playwright install chromium
+playwright>=1.48

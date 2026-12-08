@@ -4,6 +4,8 @@ Admins add, edit, test and remove data sources in the **Data Sources** panel, op
 
 Supported kinds: SQLite, PostgreSQL, MySQL, ClickHouse, Snowflake, Databricks and BigQuery.
 
+![The Data Sources panel: each source's kind, name and connection status](assets/screenshots/datasources.png)
+
 ## Scope: which tables a source covers
 
 Every kind except SQLite has a scope field (named **Schemas**, **Datasets** or **Other databases**, depending on the kind). It's a comma-separated list of patterns:
@@ -108,6 +110,12 @@ A stopped warehouse starts on the first query, which can take a minute or two.
 The service account needs **BigQuery Job User** on the billing project and **BigQuery Data Viewer** on the datasets. Use **Data Editor** for writes.
 
 Each source has its own key, so different sources can use different accounts. A source without a key uses Application Default Credentials: on a laptop, `gcloud auth application-default login`; on Google Cloud, the instance's service account. `GOOGLE_APPLICATION_CREDENTIALS` isn't used. Agent queries run in a sandbox that doesn't see the server's environment, so give the key in the form.
+
+## Browsing a source
+
+Everyone can browse what they have access to in the help panel: search tables and columns, open a table to see its columns, and preview its first rows in the data pane.
+
+![A Databricks table's columns, with its first rows previewed](assets/screenshots/finder-table.png)
 
 ## Status and testing
 

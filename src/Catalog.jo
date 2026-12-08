@@ -140,7 +140,14 @@ class Catalog(db: DbPool, user: UserAuth, uploadsPath: String)
         var loadErr = ""
         val nsKey = ref.catalog.toLower + "." + ref.schema.toLower
         val nsLoaded = known.exists(e => sameNamespace(e, ref.catalog, ref.schema))
-        if found is None && !v.live && !reloaded.contains(nsKey) && (!nsLoaded || !v.warehouse) then
+        // Cached without columns: an older load missed them (Databricks fills
+        // information_schema.columns lazily). Reload the schema once; the
+        // result is stored, so this is paid once.
+        val noColumns = match found
+          case Some(e) => e.columns.isEmpty
+          case None    => false
+        val missing = found is None && (!nsLoaded || !v.warehouse)
+        if (missing || noColumns) && !v.live && !reloaded.contains(nsKey) then
           reloaded = reloaded + nsKey
           match db.loadNamespace(dsId, ref.catalog, ref.schema)
           case Ok(es) =>
