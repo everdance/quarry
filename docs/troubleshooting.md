@@ -14,7 +14,9 @@ No LLM key reached the server. Set the key for your provider in `.env`.
 
 **The port is in use.** Set `QUARRY_PORT`, or `server.port` in `config.yml`. With Docker, change the left side of the port mapping instead (`"9000:8765"`).
 
-**`jo: command not found`, or Java errors (native).** Install Java 17 and Jo 0.14 ([Getting started](getting-started.md#natively)), and make sure `~/.local/bin` is on your `PATH`.
+**`jo: command not found`, or Java errors (native).** Run `make doctor`: it says what's missing and how to install it. Jo needs Java 17 or later, and its installer puts `jo` in `~/.local/bin`, which must be on your `PATH`.
+
+**A blank page, or `Vue is not defined` (native).** The browser libraries weren't downloaded. Run `make vendor`.
 
 ## Data sources
 

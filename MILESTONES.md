@@ -99,9 +99,6 @@ User personas:
 
 **Goal:** Be reliably correct on any schema you throw at it. This is the core differentiator for a local-first, open-source tool — users adopt based on trust in the answers, not the feature list.
 
-### 1. Test Database Suite (internal quality gate)
-Build a benchmark suite of realistic SQLite databases (e-commerce, HR, finance, etc.) with known ground-truth questions and expected results. Used internally to measure and prevent regressions in answer quality before shipping any intelligence change. No user-facing surface.
-
 ### 2. Table Metadata in Schema Context ✓
 Inject row counts and column metadata into the schema block the LLM receives. Helps the agent reason correctly about data shape (e.g., notice a table is empty, understand column types and nullability).
 
@@ -481,9 +478,9 @@ Exit gate: a fresh machine with only Docker runs Quarry, survives a container re
 - **The admin is `admin`, with `ADMIN_PASSWORD`.** `config.yml` no longer has an `admin:` section (an old one is ignored); `QUARRY_ADMIN_USER`/`QUARRY_ADMIN_PASSWORD` are removed. Existing installs are unaffected: the password is read only when the user table is empty.
 - `snowflake-connector` 5.x: `enable_server_session_keep_alive_auto_detection=False` set explicitly (no async queries), which silences its FutureWarning.
 
-### 3. Native Install (contributors)
-- `make doctor`: checks Python 3.12+, Java 17, Jo 0.14.x and sqlite3, and prints the fix for each miss.
-- Pin Vue, Chart.js and markdown-it versions in the `Makefile`; treat all three vendor files the same in `.gitignore` (today only Vue is committed).
+### 3. Native Install (contributors) ✓
+- `make doctor` (`scripts/doctor.sh`): checks Python 3.12+ and that `requirements.txt` is installed for it, Java 17+, Jo 0.14.x, `sqlite3`, `curl`, and `.env`/`ADMIN_PASSWORD` (a warning only). Prints the fix for each miss and exits 1. `make dev` runs it first.
+- Vue, Chart.js and markdown-it are pinned in the `Makefile` (`*_VERSION`) and none is committed (Vue was). `make vendor` downloads only when a file is missing or a pin changed (`assets/.vendor-versions`); `make vendor-force` always does. The Docker build runs `make vendor-force`, so the pins live in one place.
 - Later: a slim image without the BigQuery, Snowflake and Databricks drivers.
 
 ### 4. Documentation
@@ -558,7 +555,6 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | UX | Copy result as Markdown | Medium | Low | ✓ |
 | UX | Suggested starter questions | Medium | Medium | removed |
 | UX | Multi-result navigation | Medium | Medium | ✓ |
-| M3.1 | Test database suite | High | Medium | pending |
 | M3.2 | Table metadata in schema context | High | Medium | ✓ |
 | M3.3 | LLM data feeding strategy | High | Low | ✓ |
 | M3.4 | Schema scoping for large sources | High | High | ✓ partial |
@@ -578,7 +574,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.10 | Redshift removed | Low | Low | ✓ |
 | M6.1 | Docker image | High | Medium | ✓ |
 | M6.2 | Release & versioning | Medium | Low | ✓ |
-| M6.3 | Native install (contributors) | Low | Low | pending |
+| M6.3 | Native install (contributors) | Low | Low | ✓ |
 | M6.4 | Documentation & visual assets | High | Medium | ✓ |
 | M6.5 | Cleanup found while planning | Medium | Low | ✓ |
 

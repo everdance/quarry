@@ -5,9 +5,11 @@ logs
 # Generated database files (see data/seed.sql for schema + test data)
 data/
 
-# Vendored assets (downloaded by `make vendor`)
+# Browser libraries (downloaded by `make vendor`; versions pinned in the Makefile)
 assets/markdown-it.min.js
 assets/chart.umd.min.js
+assets/vue.global.prod.js
+assets/.vendor-versions
 
 # Python
 __pycache__/

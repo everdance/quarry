@@ -17,6 +17,8 @@ __pycache__/
 # Downloaded at image build, pinned.
 assets/markdown-it.min.js
 assets/chart.umd.min.js
+assets/vue.global.prod.js
+assets/.vendor-versions
 
 .git/
 .github/
