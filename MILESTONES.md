@@ -99,9 +99,6 @@ User personas:
 
 **Goal:** Be reliably correct on any schema you throw at it. This is the core differentiator for a local-first, open-source tool — users adopt based on trust in the answers, not the feature list.
 
-### 1. Test Database Suite (internal quality gate)
-Build a benchmark suite of realistic SQLite databases (e-commerce, HR, finance, etc.) with known ground-truth questions and expected results. Used internally to measure and prevent regressions in answer quality before shipping any intelligence change. No user-facing surface.
-
 ### 2. Table Metadata in Schema Context ✓
 Inject row counts and column metadata into the schema block the LLM receives. Helps the agent reason correctly about data shape (e.g., notice a table is empty, understand column types and nullability).
 
@@ -146,17 +143,14 @@ Add and remove datasources at runtime via the admin API without restarting the s
 - `src/AdminApi.jo`: `GET /admin/datasources`, `POST /admin/datasources`, `POST /admin/datasources/delete` — persist to DB, reload in-memory list, trigger schema refresh.
 - `config.yml` datasources section removed; replaced by a comment with migration instructions. Add the section back temporarily to seed a fresh deployment.
 
-### 2. Admin DB as PostgreSQL (optional)
-Allow `admin.db` (sessions, saved queries, audit log) to be backed by Postgres instead of SQLite. Low priority — SQLite is fine for individual use; this matters only if someone deploys for a small team.
-
-### 3. Live Testing of Other Data Sources
-PostgreSQL, SQLite and BigQuery are already covered; Postgres and MySQL also run in CI against service containers (M6.5). The warehouse suites skip unless their env vars are set. Databricks, Snowflake and ClickHouse have been used end-to-end in the app against real accounts (schema load, table finder, queries), but their integration suites haven't been run. Redshift was removed instead (M5.10).
+### 3. Live Testing of Other Data Sources ✓
+PostgreSQL, SQLite and BigQuery are already covered; Postgres, MySQL and ClickHouse also run in CI against service containers (M6.5). Databricks, Snowflake and ClickHouse were tested live against real accounts; MySQL is covered by its CI suite rather than a live account. The warehouse suites skip unless their env vars are set. Redshift was removed instead (M5.10).
 
 | Kind | Integration test env vars | Live setup needed | Status |
 |---|---|---|---|
-| Databricks | `_DA_TEST_DB_HOST`, `_HTTP_PATH`, `_TOKEN`, `_SCHEMA` | SQL warehouse + personal access token | used in the app; suite pending |
-| Snowflake | `_DA_TEST_SF_ACCOUNT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA`, `_WAREHOUSE` | Trial account + warehouse; a PAT as the password | used in the app; suite pending |
-| ClickHouse | `_DA_TEST_CH_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse Cloud trial (port 8443) or local container | used in the app; suite pending |
+| Databricks | `_DA_TEST_DB_HOST`, `_HTTP_PATH`, `_TOKEN`, `_SCHEMA` | SQL warehouse + personal access token | ✓ tested live |
+| Snowflake | `_DA_TEST_SF_ACCOUNT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA`, `_WAREHOUSE` | Trial account + warehouse; a PAT as the password | ✓ tested live |
+| ClickHouse | `_DA_TEST_CH_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | ClickHouse Cloud trial (port 8443) or local container | ✓ tested live |
 | MySQL | `_DA_TEST_MY_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` | Local container | ✓ in CI |
 
 **Test layers (step A ✓).**
@@ -190,7 +184,7 @@ Findings so far:
 - ✓ **Databricks schema load crashed** (`jo_py_len` on a Jo `List` in `DatabricksAdapter.tables()`), and `split("\\.")` is a literal split, so `catalog.schema` was never split. Fixed: `splitCatalogSchema` helper; the connection now sets `catalog`/`schema` on the session so `information_schema` and unqualified names resolve in the configured catalog. Tests: `tests/unit/DsHeartbeatTest.jo`.
 - ✓ **Databricks schema queries failed with `PARSE_SYNTAX_ERROR … near '%'`**: the adapter rewrote `?` to `%s`, but databricks-sql-connector ≥ 3.0 (4.8 installed) uses native `?` parameters and rejects `%s`. Fixed: SQL is passed through unchanged.
 - ✓ **Databricks listed no tables**: `tables()` filtered on `table_type = 'BASE TABLE'`, which Databricks never reports (it uses MANAGED / EXTERNAL / VIEW / …). Fixed: no type filter, so views and shared tables are included.
-- [ ] **Databricks: browse all catalogs.** A source covers one `catalog.schema`, so each schema (e.g. `samples.tpch`, `samples.nyctaxi`) needs its own source. Addressed by Milestone 5.
+- ✓ **Databricks: browse all catalogs.** A source used to cover one `catalog.schema`. Its scope now spans catalogs (`samples.tpch, samples.*`; M5.4).
 - Databricks: `query_timeout` is not applied by the adapter (set statement timeout on the warehouse instead).
 
 ---
@@ -409,7 +403,7 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 
 **Tests:** `TableNamesTest` (default from the scope, legacy fallback, BigQuery split, `qualifyScope`, a scope across databases); `DatasourceRepoTest` (the migration, idempotent, Postgres untouched).
 
-**Not done:** a live run against Snowflake (the M4.3 checklist). Key-pair authentication.
+**Not done:** key-pair authentication. (The live Snowflake run was done under M4.3.)
 
 ### 10. Redshift removed ✓
 **Why.** Redshift was the one listed kind never run against a real instance, and it's hard to keep tested: no free tier (only a short Serverless trial), and nothing that stands in for it locally. Postgres isn't close enough: the adapter used Redshift-only catalog views (`svv_table_info`), and the Postgres catalog queries use columns Redshift lacks (`relispartition`). Its driver, `redshift_connector`, pulled boto3 and botocore (~30 MB) into every install, and Redshift users (AWS-centred companies) are unlikely early users.
@@ -481,9 +475,9 @@ Exit gate: a fresh machine with only Docker runs Quarry, survives a container re
 - **The admin is `admin`, with `ADMIN_PASSWORD`.** `config.yml` no longer has an `admin:` section (an old one is ignored); `QUARRY_ADMIN_USER`/`QUARRY_ADMIN_PASSWORD` are removed. Existing installs are unaffected: the password is read only when the user table is empty.
 - `snowflake-connector` 5.x: `enable_server_session_keep_alive_auto_detection=False` set explicitly (no async queries), which silences its FutureWarning.
 
-### 3. Native Install (contributors)
-- `make doctor`: checks Python 3.12+, Java 17, Jo 0.14.x and sqlite3, and prints the fix for each miss.
-- Pin Vue, Chart.js and markdown-it versions in the `Makefile`; treat all three vendor files the same in `.gitignore` (today only Vue is committed).
+### 3. Native Install (contributors) ✓
+- `make doctor` (`scripts/doctor.sh`): checks Python 3.12+ and that `requirements.txt` is installed for it, Java 17+, Jo 0.14.x, `sqlite3`, `curl`, and `.env`/`ADMIN_PASSWORD` (a warning only). Prints the fix for each miss and exits 1. `make dev` runs it first.
+- Vue, Chart.js and markdown-it are pinned in the `Makefile` (`*_VERSION`) and none is committed (Vue was). `make vendor` downloads only when a file is missing or a pin changed (`assets/.vendor-versions`); `make vendor-force` always does. The Docker build runs `make vendor-force`, so the pins live in one place.
 - Later: a slim image without the BigQuery, Snowflake and Databricks drivers.
 
 ### 4. Documentation
@@ -558,14 +552,12 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | UX | Copy result as Markdown | Medium | Low | ✓ |
 | UX | Suggested starter questions | Medium | Medium | removed |
 | UX | Multi-result navigation | Medium | Medium | ✓ |
-| M3.1 | Test database suite | High | Medium | pending |
 | M3.2 | Table metadata in schema context | High | Medium | ✓ |
 | M3.3 | LLM data feeding strategy | High | Low | ✓ |
 | M3.4 | Schema scoping for large sources | High | High | ✓ partial |
 | M3.5 | Drag & drop + Excel upload | Medium | Low | ✓ |
 | M4.1 | Dynamic datasource add/remove | Medium | Medium | ✓ |
-| M4.2 | Admin DB as PostgreSQL | Low | Medium | pending |
-| M4.3 | Live testing: MySQL, ClickHouse, Snowflake, Databricks | High | Medium | partial |
+| M4.3 | Live testing: MySQL, ClickHouse, Snowflake, Databricks | High | Medium | ✓ |
 | M5.1 | Stop row counts on warehouses | High | Low | ✓ |
 | M5.2 | Metadata store with bulk loading | High | High | ✓ |
 | M5.3 | Qualified names end to end | High | High | ✓ |
@@ -578,7 +570,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.10 | Redshift removed | Low | Low | ✓ |
 | M6.1 | Docker image | High | Medium | ✓ |
 | M6.2 | Release & versioning | Medium | Low | ✓ |
-| M6.3 | Native install (contributors) | Low | Low | pending |
+| M6.3 | Native install (contributors) | Low | Low | ✓ |
 | M6.4 | Documentation & visual assets | High | Medium | ✓ |
 | M6.5 | Cleanup found while planning | Medium | Low | ✓ |
 

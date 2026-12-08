@@ -32,7 +32,7 @@ Tags: `latest`, `X.Y` and `X.Y.Z`. [CHANGELOG.md](https://github.com/everdance/q
 For working on Quarry, or running it without Docker. You need:
 
 - Python 3.12 or later;
-- Java 17 (the Jo compiler runs on the JVM);
+- Java 17 or later (the Jo compiler runs on the JVM);
 - [Jo](https://jo-lang.org) 0.14: `curl -sSf https://jo-lang.org/install.sh | JO_VERSION=0.14.3 sh`;
 - `sqlite3` and `curl`.
 
@@ -40,8 +40,10 @@ For working on Quarry, or running it without Docker. You need:
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env      # set OPENAI_API_KEY and ADMIN_PASSWORD
-make dev                  # downloads the browser libraries, then starts the server
+make dev                  # checks the toolchain, downloads the browser libraries, starts the server
 ```
+
+`make dev` runs `make doctor` first. It checks Python, the installed packages, Java, Jo, `sqlite3` and `curl`, and prints the fix for anything missing. The browser libraries (Vue, Chart.js, markdown-it) are pinned in the `Makefile` and downloaded once; `make vendor` fetches them again only when a pin changes.
 
 Natively, state lives in `data/` and `logs/` inside the checkout. A variable you export wins over the same one in `.env`.
 

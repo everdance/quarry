@@ -17,6 +17,10 @@ jo build --spec sandbox/jo.toml guest       # the guest template runCode compile
 jo run agent                                # start the server
 ```
 
+### Browser libraries
+
+Vue, Chart.js and markdown-it are not committed. Their versions are pinned at the top of the `Makefile`. To upgrade one, change its `*_VERSION` there: the next `make vendor` or `make dev` downloads it, and so does the Docker build.
+
 ## Tests
 
 | Command | Covers | Needs |

@@ -23,6 +23,8 @@ The release workflow uses the section for a tag's version as that release's note
 
 ### Deployment
 - Faster multi-platform image builds: Jo is installed and the app compiled once, natively, in a build stage; only Python packages and the JRE are installed per platform.
+- `make doctor` checks a native setup (Python and its packages, Java, Jo, `sqlite3`, `curl`) and prints the fix for each miss; `make dev` runs it first.
+- Vue, Chart.js and markdown-it are pinned in the `Makefile` and downloaded by `make vendor` (and the Docker build); Vue is no longer committed.
 
 ## 0.1.0
 

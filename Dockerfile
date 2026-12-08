@@ -25,12 +25,10 @@ ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 FROM --platform=$BUILDPLATFORM ${PYTHON_IMAGE} AS build
 
 ARG JO_VERSION=0.14.3
-ARG MARKDOWN_IT_URL=https://cdn.jsdelivr.net/npm/markdown-it@14.1.0/dist/markdown-it.min.js
-ARG CHART_JS_URL=https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js
 
 # bookworm: the last Debian release with OpenJDK 17.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends openjdk-17-jre-headless curl ca-certificates \
+ && apt-get install -y --no-install-recommends openjdk-17-jre-headless curl ca-certificates make \
  && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home --uid 1000 quarry \
@@ -46,9 +44,8 @@ RUN curl -sSf https://jo-lang.org/install.sh | JO_VERSION=$JO_VERSION sh \
 
 COPY --chown=quarry:quarry . /app
 
-# Pinned copies of the browser libraries (Vue is committed).
-RUN curl -sSfL "$MARKDOWN_IT_URL" -o assets/markdown-it.min.js \
- && curl -sSfL "$CHART_JS_URL" -o assets/chart.umd.min.js
+# The browser libraries, at the versions pinned in the Makefile.
+RUN make vendor-force
 
 RUN jo build agent \
  && jo build --spec sandbox/jo.toml runtime \
