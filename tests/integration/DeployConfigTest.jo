@@ -103,6 +103,40 @@ def deployConfigSuite(): Unit receives thisSuite =
       removeTree(dir)
       check("repo has one", Version.read(".") != "dev")
 
+    test: "the configured provider's key is the only one left", () =>
+      val names = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "MODEL"]
+      val olds  = [setEnv("OPENAI_API_KEY", "sk-openai"), setEnv("ANTHROPIC_API_KEY", ""),
+                   setEnv("OPENROUTER_API_KEY", "or-key"), setEnv("MODEL", "")]
+      Config.applyModel(new AppConfig(host = "h", port = 1, model = "claude-x", provider = "anthropic",
+        apiKey = "sk-ant", maxDisplayRows = 200, maxExportRows = 0, llmSampleRows = 50))
+      val os = py.module("os")
+      val openai = os.getenv("OPENAI_API_KEY", "").asString
+      val ant    = os.getenv("ANTHROPIC_API_KEY", "").asString
+      val orr    = os.getenv("OPENROUTER_API_KEY", "").asString
+      val model  = os.getenv("MODEL", "").asString
+      for n ~ o in names.zip(olds) do restoreEnv(n, o)
+      checkEquals("anthropic key set", ant, "sk-ant")
+      checkEquals("openai key removed", openai, "")
+      checkEquals("openrouter key removed", orr, "")
+      checkEquals("model", model, "claude-x")
+
+    test: ".env doesn't replace what's already set", () =>
+      val dir   = tempDir()
+      File.write(dir + "/.env",
+        "# comment\nQUARRY_T_SET=from-file\nQUARRY_T_NEW=\"quoted value\"\n\nQUARRY_T_EQ=a=b\nnot a pair\n")
+      val names = ["QUARRY_T_SET", "QUARRY_T_NEW", "QUARRY_T_EQ"]
+      val olds  = [setEnv("QUARRY_T_SET", "from-env"), setEnv("QUARRY_T_NEW", ""), setEnv("QUARRY_T_EQ", "")]
+      Config.loadDotenv(dir + "/.env")
+      val os  = py.module("os")
+      val set = os.getenv("QUARRY_T_SET", "").asString
+      val nw  = os.getenv("QUARRY_T_NEW", "").asString
+      val eq  = os.getenv("QUARRY_T_EQ", "").asString
+      for n ~ o in names.zip(olds) do restoreEnv(n, o)
+      removeTree(dir)
+      checkEquals("environment wins", set, "from-env")
+      checkEquals("new one loaded, quotes removed", nw, "quoted value")
+      checkEquals("value keeps its =", eq, "a=b")
+
     test: "a BigQuery key is checked when saved", () =>
       check("not JSON", bigqueryKeyError("nope").contains("valid JSON"))
       check("not an object", bigqueryKeyError("[1]").contains("JSON object"))

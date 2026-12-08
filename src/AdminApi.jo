@@ -224,7 +224,11 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     val dbName  = body.get("database_name", "").asString
     val schName  = body.get("schema_name", "").asString
     val poolSize = body.get("pool_size", 0).asInt
-    val qTimeout = body.get("query_timeout", 0).asInt
+    val qTimeout = match py.try(py.module("builtins").int(body.get("query_timeout", 0)))
+      case Ok(n)  => n.asInt
+      case Err(_) => -1
+    if qTimeout < 0 then
+      return Response.json(py.dict("error" ~ "The query timeout must be a whole number of seconds, 0 or more."), Status.BadRequest)
 
     val extraObj = body.get("extra", py.dict())
     val extraStr = match py.try(py.module("json").dumps(extraObj))

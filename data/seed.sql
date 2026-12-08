@@ -1,5 +1,6 @@
--- Local development seed data
--- Applied automatically by `make seed` or on first run if data/local.db does not exist.
+-- The Demo data source: a small product catalog.
+-- On the first run (no data source ever saved), Quarry builds data/demo.db
+-- from this file and registers it as "Demo" (Bootstrap.registerDemo).
 -- Safe to re-run: all statements use IF NOT EXISTS / INSERT OR IGNORE.
 
 -- ── Business tables (sample product catalog schema) ───────────────────────────

@@ -112,6 +112,48 @@ section Config
       maxExportRows  = maxExportRows,
       llmSampleRows  = llmSampleRows)
 
+  //[ The environment variable holding each provider's key. //]
+  def providerKeys: Map[String, String] = Map(
+    "openai"     ~ "OPENAI_API_KEY",
+    "anthropic"  ~ "ANTHROPIC_API_KEY",
+    "openrouter" ~ "OPENROUTER_API_KEY")
+
+  //[ Point Harpe's Model.default() at the configured provider and model.
+    ! Model.default() picks the provider by which key variable is set
+    ! (OpenAI's first), so the other providers' keys are removed: otherwise
+    ! `provider: anthropic` would still talk to OpenAI whenever
+    ! OPENAI_API_KEY is also set. No provider configured: left as it is.
+  //]
+  def applyModel(config: AppConfig): Unit =
+    if config.model != "" then os.environ.set("MODEL", config.model)
+    if config.provider == "" then return
+    val keyVar = match providerKeys.getOpt(config.provider)
+      case Some(v) => v
+      case None    => abort("Config: unknown provider '" + config.provider + "'. Expected: anthropic, openai, or openrouter")
+    if config.apiKey != "" then os.environ.set(keyVar, config.apiKey)
+    for _ ~ other in providerKeys do
+      if other != keyVar then
+        val _ = py.module("os").environ.pop(other, "")
+
+  //[ Load KEY=VALUE lines from a .env file into the environment, without
+    ! replacing variables that are already set: the environment wins, as with
+    ! most dotenv loaders. Blank lines and # comments are skipped; one pair of
+    ! surrounding quotes is removed from a value.
+  //]
+  def loadDotenv(path: String): Unit =
+    if !File.exists(path) then return
+    val env = py.module("os").environ
+    for line in File.read(path).lines do
+      val t  = line.trim
+      val eq = t.indexOf("=")
+      if t != "" && !t.startsWith("#") && eq > 0 then
+        val key = t.substring(0, eq).trim
+        var value = t.substring(eq + 1, t.size).trim
+        val dq = value.startsWith("\"") && value.endsWith("\"")
+        val sq = value.startsWith("'") && value.endsWith("'")
+        if value.size >= 2 && (dq || sq) then value = value.substring(1, value.size - 2)   // (start, length)
+        if os.getenv(key, "") == "" then env[key] = value
+
   //[ An environment variable's value, or dflt when it is unset or blank. //]
   def envOr(name: String, dflt: String): String =
     val v = os.getenv(name, "").trim

@@ -65,7 +65,34 @@ window.AppComponents.UsersModal = {
 
     function toggleExpand(userId) {
       expandedUserId.value = expandedUserId.value === userId ? null : userId;
+      resetUserId.value = null;
     }
+
+    // Set another user's password (they are signed out everywhere). Your
+    // own goes through Change password in the sidebar footer.
+    var resetUserId = ref(null);
+    var resetPassword = ref('');
+    var resetMsg = ref('');
+    function toggleReset(userId) {
+      resetUserId.value = resetUserId.value === userId ? null : userId;
+      resetPassword.value = '';
+      resetMsg.value = '';
+      expandedUserId.value = null;
+    }
+    function saveReset(user) {
+      resetMsg.value = '';
+      if (!resetPassword.value) { resetMsg.value = 'Enter a new password.'; return; }
+      AppStore.resetUserPassword(user.id, resetPassword.value)
+        .then(function (data) {
+          if (data.error) { resetMsg.value = data.error; return; }
+          resetUserId.value = null;
+          userError.value = '';
+          flashMsg.value = 'Password set for ' + user.username + '. They have been signed out.';
+          setTimeout(function () { flashMsg.value = ''; }, 4000);
+        })
+        .catch(function () { resetMsg.value = 'Request failed.'; });
+    }
+    var flashMsg = ref('');
 
     // A user's grant on a source; no grant = full read, no write.
     function grantOf(user, dsId) {
@@ -124,7 +151,9 @@ window.AppComponents.UsersModal = {
       newRole: newRole, addError: addError, accessError: accessError, userError: userError, expandedUserId: expandedUserId,
       allDatasources: allDatasources,
       setRole: setRole, addUser: addUser, deleteUser: deleteUser,
-      toggleExpand: toggleExpand, grantOf: grantOf, isRestricted: isRestricted,
+      toggleExpand: toggleExpand, grantOf: grantOf,
+      resetUserId: resetUserId, resetPassword: resetPassword, resetMsg: resetMsg, flashMsg: flashMsg,
+      toggleReset: toggleReset, saveReset: saveReset, isRestricted: isRestricted,
       accessKinds: accessKinds, setAccessKind: setAccessKind, setScope: setScope, setWrite: setWrite,
     };
   },
@@ -174,6 +203,17 @@ window.AppComponents.UsersModal = {
                     </button>
                   </td>
                   <td class="admin-actions">
+                    <button v-if="u.username !== store.authUser" class="admin-del-btn admin-reset-btn"
+                            :class="{ active: resetUserId === u.id }"
+                            title="Set password"
+                            @click="toggleReset(u.id)">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="7.5" cy="15.5" r="4.5"></circle>
+                        <path d="M10.7 12.3 21 2"></path>
+                        <path d="m16 7 3 3"></path>
+                        <path d="m19 4 2 2"></path>
+                      </svg>
+                    </button>
                     <button class="admin-del-btn"
                             :disabled="u.username === store.authUser"
                             title="Delete user"
@@ -184,6 +224,17 @@ window.AppComponents.UsersModal = {
                         <path d="M10 11v6"></path><path d="M14 11v6"></path>
                       </svg>
                     </button>
+                  </td>
+                </tr>
+                <tr v-if="resetUserId === u.id" class="admin-access-row">
+                  <td colspan="4">
+                    <form class="admin-reset-row" @submit.prevent="saveReset(u)">
+                      <span>New password for <strong>{{ u.username }}</strong></span>
+                      <input type="password" autocomplete="new-password" v-model="resetPassword">
+                      <button type="submit" class="admin-ds-save-btn">Set</button>
+                      <button type="button" class="admin-ds-cancel-btn" @click="toggleReset(u.id)">Cancel</button>
+                    </form>
+                    <div v-if="resetMsg" class="admin-err">{{ resetMsg }}</div>
                   </td>
                 </tr>
                 <tr v-if="expandedUserId === u.id && u.role !== 'admin' && u.username !== store.authUser" class="admin-access-row">
@@ -246,6 +297,7 @@ window.AppComponents.UsersModal = {
           <button id="add-user-btn" @click="addUser()">Add</button>
         </div>
         <div v-if="addError" class="admin-err">{{ addError }}</div>
+        <div v-if="flashMsg" class="admin-flash-line">{{ flashMsg }}</div>
       </div>
     </div>
   `

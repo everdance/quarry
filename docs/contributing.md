@@ -1,0 +1,105 @@
+# Contributing
+
+## Setup
+
+Follow [Getting started → Natively](getting-started.md#natively). For the tests, install the development requirements instead of the plain ones:
+
+```bash
+pip install -r requirements-dev.txt   # requirements.txt + fakesnow
+```
+
+## Build
+
+```bash
+jo build agent                              # the server
+jo build --spec sandbox/jo.toml runtime     # the sandbox runtime
+jo build --spec sandbox/jo.toml guest       # the guest template runCode compiles against
+jo run agent                                # start the server
+```
+
+## Tests
+
+| Command | Covers | Needs |
+|---|---|---|
+| `jo exec unit` | Server logic: config, names, rate limiter, uploads | Nothing |
+| `jo exec test-sandbox` | The SQL guard and the sandbox's scope rules | Nothing |
+| `jo exec test-integration` | Adapters, catalog, access, auth, bootstrap, deployment settings | SQLite always; other databases when configured |
+| `jo exec test-sandbox-integration` | The sandbox drivers against real databases | Same |
+
+Integration tests run against SQLite, plus **fakesnow** for Snowflake and a DuckDB-backed fake for Databricks. Real databases are skipped unless their variables are set. Each skipped suite prints `skipped — set _DA_TEST_…`.
+
+| Database | Variables |
+|---|---|
+| PostgreSQL | `_DA_TEST_PG_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_SCHEMA` |
+| MySQL | `_DA_TEST_MY_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` |
+| ClickHouse | `_DA_TEST_CH_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_DATABASE` |
+| BigQuery | `_DA_TEST_BQ_PROJECT`, `_DATASET`, `_KEY` (service-account key JSON) |
+| Snowflake (real account) | `_DA_TEST_SF_ACCOUNT`, `_USER`, `_PASSWORD`, `_DATABASE`, `_WAREHOUSE`, `_SCHEMA` |
+| Databricks (real workspace) | `_DA_TEST_DB_HOST`, `_HTTP_PATH`, `_TOKEN`, `_SCHEMA` |
+
+The tests create uniquely named tables and drop them when they finish.
+
+CI (`.github/workflows/ci.yml`) runs PostgreSQL, MySQL and ClickHouse in service containers and fails if their suites were skipped. It runs BigQuery when the `BQ_TEST_*` repository secrets are set. It also builds the Docker image and smoke-tests it.
+
+## Layout
+
+```
+src/                 the server (Jo)
+  Server.jo          routes
+  Session*.jo        chats and the agent loop
+  Access.jo          who may see and write what
+  Catalog.jo         schema search and describe
+  AdminApi.jo        users, grants, data sources
+  db/                one adapter per kind of database, plus the schema cache
+sandbox/
+  API.jo             the interface generated programs compile against
+  Task.jo            the guest template
+  runtime/           SQL guard and drivers (trusted)
+  tests/             sandbox tests
+assets/              the web app (Vue 3, no build step)
+AGENT.md, skills/    what the LLM is told, and the notes it can read
+tests/unit/, tests/integration/
+data/seed.sql        the Demo data source
+docs/                this documentation
+```
+
+[Architecture](architecture.md) explains how the pieces fit together.
+
+## Adding a kind of database
+
+A new kind touches both sides of the sandbox:
+
+1. **Server adapter** (`src/db/<Kind>Db.jo`): implement `DbAdapter` (connect, query, schema loading, namespaces, ping). Then add the kind to `supportedKinds`, `DB.connect` and the name model in `src/db/DbAdapter.jo`: how many levels its names have, and its default namespace.
+2. **Sandbox driver** (`sandbox/runtime/<Kind>Driver.jo`): implement `Driver` and wire it into `Runtime.jo`.
+3. **Form** (`assets/components/DatasourcesModal.js`): which fields the kind shows.
+4. **Tests:** add the kind to the adapter and driver contract tests (`tests/integration/AdapterContractTest.jo`, `sandbox/tests/integration/DriverContractTest.jo`), with a local fake if there's one.
+5. **Docs:** a section in [Data sources](data-sources.md), including the permissions its account needs.
+
+## Documentation
+
+The docs are Markdown in `docs/`: GitHub renders them, and `.github/workflows/docs.yml` builds them into the GitHub Pages site with MkDocs Material. A PR that touches them gets a strict build, so a broken link or anchor fails. To preview:
+
+```bash
+pip install "mkdocs-material==9.8.*"
+mkdocs serve        # http://127.0.0.1:8000
+```
+
+A new page also goes in `nav:` in `mkdocs.yml`. Link to files outside `docs/` with their GitHub URL.
+
+## Plans
+
+Planned work lives in [MILESTONES.md](https://github.com/everdance/quarry/blob/main/MILESTONES.md): what each milestone is for, the decisions made, and what was verified. Add new plans there as a milestone.
+
+## Releasing
+
+1. In `CHANGELOG.md`, rename **Unreleased** to the new version, and set `VERSION` to match. Merge that to `main`.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+
+The Release workflow (`.github/workflows/release.yml`):
+
+1. checks that the tag, `VERSION` and `CHANGELOG.md` agree;
+2. builds the image and smoke-tests it;
+3. pushes it to `ghcr.io/everdance/quarry` for amd64 and arm64;
+4. creates a GitHub Release, with that version's changelog section as its notes.
+
+A tag with a suffix (`v0.2.0-rc.1`) makes a pre-release and doesn't move `latest`.

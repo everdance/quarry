@@ -1,7 +1,8 @@
-//[ Session.jo — adapted from harpe web template.
+//[ Session.jo — adapted from the Harpe web template.
   !
-  ! Identical to the template except the namespace is `admin`. The auth layer
-  ! lives in Auth.jo; the session object itself is auth-agnostic.
+  ! One chat: its transcript, and the agent turn running in the background.
+  ! A turn's events are buffered in `chunks`, which the browser polls through
+  ! GET /api/events. The auth layer lives in Auth.jo.
 //]
 
 namespace admin
@@ -15,7 +16,6 @@ import harpe.ffi.threading
 
 import harpe.util.Process
 import harpe.Agent
-import harpe.Approvals
 import harpe.Toolset
 import harpe.Tool
 import harpe.Tool.ToolInput
@@ -37,13 +37,6 @@ import harpe.turns.TurnData
 
 union SessionState = Idle | Active(request: Value)
 
-class Subscriber(id: Int, sink: Sink)
-
-private class PendingApproval(id: String, title: String, detail: String)
-  val ready = threading.Event()
-  var decision = ""
-end
-
 class Session(
     id: String, userId: Int, auditDsn: String, appHome: String,
     brain: Model, tools: Toolset, context: Context)
@@ -56,86 +49,9 @@ class Session(
 
   var lastActive : Float        = Clock.now()
   var state      : SessionState = Idle
-  val idle   = threading.Event()
   val chunks : py.List = py.list()   // per-turn event buffer; polled via /api/events
 
-  private val sinksLock = threading.Lock()
-  private var subs: List[Subscriber] = []
-  private var nextSubId: Int = 0
-  private val approvalLock = threading.Lock()
-  private var pendingApproval: Option[PendingApproval] = None
-
-  def addSink(sink: Sink): Int =
-    sinksLock.acquire()
-    val id = nextSubId
-    nextSubId = nextSubId + 1
-    subs = subs + new Subscriber(id, sink)
-    sinksLock.release()
-
-    approvalLock.acquire()
-    val pending = pendingApproval
-    approvalLock.release()
-    match pending
-    case Some(item) => sink(approvalEvent(item))
-    case None       => pass
-    id
-
-  def removeSink(id: Int): Unit =
-    sinksLock.acquire()
-    subs = subs.select(s => s.id != id)
-    sinksLock.release()
-
-  def broadcast(obj: py.Dict): Unit =
-    chunks.append(obj)                    // persist for /api/events polling
-    sinksLock.acquire()
-    val current = subs
-    sinksLock.release()
-    for s in current do val _ = py.try(s.sink(obj))
-
-  private def approvalEvent(item: PendingApproval): py.Dict =
-    py.dict("type" ~ "approval", "id" ~ item.id, "title" ~ item.title, "detail" ~ item.detail)
-
-  private def requestApproval(id: String, title: String, detail: String): Approvals.Decision =
-    val item = new PendingApproval(id, title, detail)
-    approvalLock.acquire()
-    pendingApproval = Some(item)
-    approvalLock.release()
-    broadcast(approvalEvent(item))
-
-    val deadline = Clock.now() + 600.0
-    var decision: Approvals.Decision = Approvals.TimedOut
-    var waiting = true
-
-    while waiting do
-      if stop.is_set().asBool then
-        decision = Approvals.Cancelled
-        waiting  = false
-      else if Clock.now() >= deadline then
-        decision = Approvals.TimedOut
-        waiting  = false
-      else if item.ready.wait(0.1).asBool then
-        decision = Approvals.fromWire(item.decision)
-        waiting  = false
-
-    approvalLock.acquire()
-    if pendingApproval is Some(current) && current.id == id then pendingApproval = None
-    approvalLock.release()
-    broadcast(py.dict("type" ~ "approval-ended", "id" ~ id, "decision" ~ Approvals.wire(decision)))
-    decision
-
-  def decideApproval(id: String, decision: String): Bool =
-    approvalLock.acquire()
-    val accepted =
-      match pendingApproval
-      case Some(item) =>
-        if item.id == id && (decision == "approved" || decision == "rejected") then
-          item.decision = decision
-          item.ready.set()
-          true
-        else false
-      case None => false
-    approvalLock.release()
-    accepted
+  def broadcast(obj: py.Dict): Unit = chunks.append(obj)
 
   //[ Return events since `cursor` and whether the turn is still active.
     ! Safe to call from any thread — CPython GIL makes list reads atomic.
@@ -156,7 +72,6 @@ class Session(
   def startTurn(request: Value, prompt: String): Unit =
     py.dynamic(chunks).clear()
     state  = Active(request)
-    idle.clear()
     val _ = Process.daemon(() => runTurn(request, prompt)).start()
 
   def runTurn(request: Value, prompt: String): Unit =
@@ -166,11 +81,10 @@ class Session(
 
     this.lock.acquire()
     state = Active(request)
-    idle.clear()
     py.dynamic(chunks).clear()         // reset for this turn
 
     val emit: Sink = obj => this.broadcast(obj)
-    val channel = new WebInteract(emit, this.stop, (id, title, detail) => requestApproval(id, title, detail))
+    val channel = new WebInteract(emit, this.stop)
 
     val turn = with logger = log in
       Agent.ask:
@@ -201,7 +115,6 @@ class Session(
 
     state = Idle
     stop.clear()
-    idle.set()
     this.lock.release()
     transcript.response(response)
 
@@ -214,7 +127,6 @@ class Session(
 end
 
 class SessionMeta(id: String, title: String, time: Float, datasources: List[String])
-class SessionFile(name: String, size: Int, mime: String, modified: Float)
 
 section Session
   //[ Strip path separators and reject traversal tokens; return "" for unsafe input. //]
@@ -242,19 +154,6 @@ section Session
     else
       val dir = os.path.join(Paths.data(appHome), base)
       if os.path.isdir(dir) then Some(dir) else None
-
-  def listFiles(dir: String): List[SessionFile] =
-    if !os.path.isdir(dir) then []
-    else
-      var files: List[SessionFile] = []
-      for nameDyn in os.listdir(dir) do
-        val name = nameDyn.asString
-        val p    = os.path.join(dir, name)
-        if os.path.isfile(p) then
-          files = files + SessionFile(name, os.path.getsize(p),
-            File.mimeType(name).getOrElse("application/octet-stream"),
-            os.path.getmtime(p))
-      files.sortBy(f => f.modified).reverse
 
   def removeStored(id: String, userId: Int): Unit receives appHome =
     val transcript = sessionPath(id, userId)

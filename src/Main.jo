@@ -21,7 +21,7 @@ import jo.IO.stdout
 param appHome: String
 
 def main(): Unit receives stdout =
-  Process.loadDotenv(".env")
+  Config.loadDotenv(".env")
   with appHome = os.path.abspath(".") in serve()
 
 private def serve(): Unit receives stdout, appHome =
@@ -31,16 +31,8 @@ private def serve(): Unit receives stdout, appHome =
 
   val config = Config.load(appHome)
 
-  // Propagate model and API key to env so Model.default() picks them up.
-  if config.model != "" then
-    os.environ.set("MODEL", config.model)
-  if config.apiKey != "" then
-    val keyVar =
-      if config.provider == "anthropic"   then "ANTHROPIC_API_KEY"
-      else if config.provider == "openai" then "OPENAI_API_KEY"
-      else if config.provider == "openrouter" then "OPENROUTER_API_KEY"
-      else abort("Config: unknown provider '" + config.provider + "'. Expected: anthropic, openai, or openrouter")
-    os.environ.set(keyVar, config.apiKey)
+  // Model.default() reads MODEL and picks the provider by which key is set.
+  Config.applyModel(config)
 
   // Open admin DB (always local SQLite), bootstrap on first run.
   // State lives under Paths.data (QUARRY_DATA_DIR in a container).
@@ -61,7 +53,7 @@ private def serve(): Unit receives stdout, appHome =
   conn.close()
 
   val brain  = Model.default()
-  val server = new ChatServer(brain, "Quarry", appHome, adminDsn, config)
+  val server = new ChatServer(brain, appHome, adminDsn, config)
   server.init()
 
   val host = config.host

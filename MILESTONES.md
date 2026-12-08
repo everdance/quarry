@@ -508,6 +508,16 @@ Visual assets (`docs/assets/`):
 
 README rewrite: hero GIF, Docker quick start in under 5 lines, features with screenshots, links into `docs/`.
 
+**Progress:**
+- **Pages ✓:** the eight pages above are in `docs/` (plus `docs/README.md` as the index). The README is now a short pitch, the Docker quick start and links into `docs/`. Facts were checked against the code (error messages quoted, permissions, what reaches the LLM).
+- **Visual assets:** pending (screenshots, GIF, favicon, `make screenshots`), as a separate PR; the README hero image comes with them.
+- **Gaps found while writing, fixed in the follow-up PR:**
+  - **Passwords can be changed:** `POST /api/password` (your own; needs the current one; signs out your other sessions) from a key icon in the sidebar footer, and `POST /admin/users/password` (an admin sets anyone's; signs them out everywhere) from the Users panel.
+  - **`provider` decides:** Harpe's `Model.default` picks the provider by which key variable is set (OpenAI first), so `Config.applyModel` removes the other providers' keys. `provider: anthropic` with `OPENAI_API_KEY` also set used to talk to OpenAI.
+  - **Query timeout in the Data Sources form,** for the kinds whose driver enforces it (not Databricks, set on the warehouse, or SQLite).
+  - **The environment wins over `.env`** (`Config.loadDotenv` replaces Harpe's loader, which overwrote set variables).
+- **Unused code removed** (same PR): the approval plumbing (Session state, `/api/approval`, the WebInteract callback, the sandbox runtime's broker connection; nothing in the sandbox can request one, and the UI never rendered one), `/api/subscribe` and the subscriber sinks behind it, `/api/info`, `Session.listFiles`, `DbPool.refreshAllSchemas`, `parseSqlResult` in the store, test-only helpers moved into the test, 14 unused CSS rules, and the Makefile's `seed` of an unused `data/local.db` (`make reset` now means a fresh first run).
+
 ### 5. Cleanup Found While Planning ✓
 - **CI silently skipped the Postgres/MySQL/BigQuery tests.** The workflow set `_DA_TEST_*_DSN` variables, but the tests read one variable per field (`_DA_TEST_PG_HOST`, …). Fixed. CI now also fails if the Postgres or MySQL suites report "skipped". BigQuery runs once the `BQ_TEST_PROJECT`, `BQ_TEST_DATASET` and `BQ_TEST_CREDENTIALS` (service-account JSON) repository secrets are set.
 - **What the skipped tests hid:** `exec()` on the Postgres, MySQL, Redshift and Snowflake adapters never committed (the interface said "call commit()" but has no `commit()`), so a table created in a test's setup was gone when the test ran. `exec()` now commits each statement. No server code path writes through it.
@@ -563,7 +573,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M6.1 | Docker image | High | Medium | ✓ |
 | M6.2 | Release & versioning | Medium | Low | ✓ |
 | M6.3 | Native install (contributors) | Low | Low | pending |
-| M6.4 | Documentation & visual assets | High | Medium | pending |
+| M6.4 | Documentation & visual assets | High | Medium | partial (pages ✓, visuals pending) |
 | M6.5 | Cleanup found while planning | Medium | Low | ✓ |
 
 ---

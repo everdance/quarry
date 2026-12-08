@@ -174,7 +174,7 @@ window.AppComponents.DatasourcesModal = {
         host: form.host, port: form.port,
         username: form.username, password: form.password,
         database_name: form.database_name,
-        pool_size: form.pool_size, query_timeout: form.query_timeout,
+        pool_size: form.pool_size, query_timeout: Math.max(0, Math.floor(Number(form.query_timeout) || 0)),
       };
       var extra = {};
       if (form.warehouse) extra.warehouse = form.warehouse;
@@ -236,6 +236,9 @@ window.AppComponents.DatasourcesModal = {
     // default; scope adds other databases.
     function extraDatabasesOnly(kind) { return kind === 'mysql' || kind === 'clickhouse'; }
     function showScope(kind)     { return kind !== 'sqlite'; }
+    // Kinds whose driver enforces a per-query timeout. Databricks sets it on
+    // the SQL warehouse; SQLite has none.
+    function showTimeout(kind)   { return ['postgres','mysql','clickhouse','snowflake','bigquery'].indexOf(kind) !== -1; }
     function scopeLabel(kind) {
       if (extraDatabasesOnly(kind)) return 'Other databases';
       if (kind === 'bigquery') return 'Datasets';
@@ -272,7 +275,7 @@ window.AppComponents.DatasourcesModal = {
       statusOf: statusOf, testResults: testResults, testDs: testDs, deleteDs: deleteDs,
       form: form, formIsNew: formIsNew, formError: formError, saving: saving,
       openAdd: openAdd, openEdit: openEdit, closeForm: closeForm, save: save,
-      showPort: showPort, showCreds: showCreds, showDatabase: showDatabase,
+      showPort: showPort, showCreds: showCreds, showDatabase: showDatabase, showTimeout: showTimeout,
       showWarehouse: showWarehouse, showHttpPath: showHttpPath,
       hostLabel: hostLabel, passwordLabel: passwordLabel,
       showScope: showScope, scopeLabel: scopeLabel, scopePlaceholder: scopePlaceholder,
@@ -410,6 +413,11 @@ window.AppComponents.DatasourcesModal = {
                 <span>{{ scopeLabel(form.kind) }}</span>
                 <input type="text" autocomplete="off" v-model="form.scope" :placeholder="scopePlaceholder(form.kind)">
                 <small class="admin-ds-help">{{ scopeHelp(form.kind) }}</small>
+              </label>
+              <label v-if="showTimeout(form.kind)" class="admin-ds-field">
+                <span>Query timeout (seconds)</span>
+                <input type="number" min="0" step="1" v-model.number="form.query_timeout">
+                <small class="admin-ds-help">Stops a query that runs longer than this. 0 = no limit.</small>
               </label>
             </div>
           </div>
