@@ -1,6 +1,9 @@
 // TableFinder — the help panel's table finder: search every source the user
 // can see, browse a schema's tables, open one table's columns.
 // Views: overview (source cards) · search hits · one schema's tables · one table.
+// The ↻ button in a schema or a table resyncs that schema from the database
+// (new and dropped tables, changed columns); with no schema, the whole
+// source (admins only).
 // Emits 'done' after Ask about it, which moves focus to the composer. Preview
 // keeps the finder open: its button shows the query running, then where the
 // rows went (the data pane opens beside it).
@@ -23,6 +26,7 @@ window.AppComponents.TableFinder = {
     var copied = ref(false);
     var previewState = ref('');             // '' | 'running' | 'done'
     var expanded = ref({});                  // source id -> all its schemas shown
+    var resyncing = ref({ busy: false, note: '', error: '' });
     var searchTimer = null;
     var searchSeq = 0;
 
@@ -48,11 +52,13 @@ window.AppComponents.TableFinder = {
       if (!loading && previewState.value === 'running') previewState.value = 'done';
     });
 
-    function go(next) { back.push(view.value); view.value = next; }
+    function go(next) { back.push(view.value); view.value = next; clearResync(); }
 
-    function goBack() { view.value = back.length ? back.pop() : { kind: 'overview' }; }
+    function goBack() { view.value = back.length ? back.pop() : { kind: 'overview' }; clearResync(); }
 
-    function home() { back = []; view.value = { kind: 'overview' }; }
+    function home() { back = []; view.value = { kind: 'overview' }; clearResync(); }
+
+    function clearResync() { resyncing.value = { busy: false, note: '', error: '' }; }
 
     function openNamespace(ds, dsName, ns) {
       go({ kind: 'namespace', ds: ds, dsName: dsName, ns: ns });
@@ -78,12 +84,52 @@ window.AppComponents.TableFinder = {
       go({ kind: 'table', ds: ds, dsName: dsName, name: name });
       copied.value = false;
       previewState.value = '';
+      loadDetail();
+    }
+
+    function loadDetail() {
       detail.value = { loading: true, table: null, error: '' };
       var v = view.value;
-      AppStore.catalogDescribe(ds, name).then(function (data) {
+      AppStore.catalogDescribe(v.ds, v.name).then(function (data) {
         if (view.value !== v) return;
         detail.value = data.error ? { loading: false, table: null, error: data.error }
                                   : { loading: false, table: data, error: '' };
+      });
+    }
+
+    // The schema the current view resyncs: the one listed, or the table's.
+    // '' means the whole source, which only an admin may resync.
+    function resyncNamespace() {
+      var v = view.value;
+      if (v.kind === 'namespace') return v.ns || '';
+      return (detail.value.table && detail.value.table.namespace) || '';
+    }
+
+    var canResync = computed(function () {
+      if (view.value.kind === 'table' && !detail.value.table) return false;
+      return resyncNamespace() !== '' || store.authRole === 'admin';
+    });
+
+    var resyncTitle = computed(function () {
+      var ns = resyncNamespace();
+      return 'Resync ' + (ns ? ns : 'every schema of this source') + ' from the database: new and dropped tables, changed columns';
+    });
+
+    function resync() {
+      var v = view.value;
+      var ns = resyncNamespace();
+      resyncing.value = { busy: true, note: '', error: '' };
+      AppStore.catalogResync(v.ds, ns).then(function (data) {
+        if (view.value !== v) return;
+        if (data.error) { resyncing.value = { busy: false, note: '', error: data.error }; return; }
+        resyncing.value = { busy: false, error: '',
+          note: 'Resynced ' + (ns || 'every schema') + ': ' + data.tables + (data.tables === 1 ? ' table' : ' tables') };
+        if (v.kind === 'namespace') {
+          listing.value = { loading: true, tables: [], total: 0, error: '' };
+          loadPage(0);
+        } else {
+          loadDetail();
+        }
       });
     }
 
@@ -137,7 +183,7 @@ window.AppComponents.TableFinder = {
 
     return {
       store: store, query: query, view: view, search: search, listing: listing, detail: detail,
-      nsFilter: nsFilter, copied: copied, previewState: previewState, searching: searching, connected: connected, shownTables: shownTables,
+      nsFilter: nsFilter, copied: copied, resyncing: resyncing, canResync: canResync, resyncTitle: resyncTitle, resync: resync, previewState: previewState, searching: searching, connected: connected, shownTables: shownTables,
       goBack: goBack, home: home, schemasOf: schemasOf, expand: expand, openNamespace: openNamespace, openTable: openTable, openSource: openSource,
       loadPage: loadPage, rowsText: rowsText, preview: preview, ask: ask, copyName: copyName,
       PAGE: 200
@@ -220,7 +266,17 @@ window.AppComponents.TableFinder = {
           <span v-if="view.ns" class="tf-sep">›</span>
           <span v-if="view.ns" class="tf-crumb-cur">{{ view.ns }}</span>
           <span class="tf-count">{{ listing.total.toLocaleString() }} {{ listing.total === 1 ? 'table' : 'tables' }}</span>
+          <button v-if="canResync" class="tf-resync" :class="{ busy: resyncing.busy }" :disabled="resyncing.busy"
+                  :title="resyncTitle" @click="resync">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 0 1-15.5 6.2"></path><polyline points="3 20 3 14 9 14"></polyline>
+              <path d="M3 12a9 9 0 0 1 15.5-6.2"></path><polyline points="21 4 21 10 15 10"></polyline>
+            </svg>
+          </button>
         </div>
+        <div v-if="resyncing.error" class="tf-note tf-err">{{ resyncing.error }}</div>
+        <div v-else-if="resyncing.busy" class="tf-note">Resyncing from the database…</div>
+        <div v-else-if="resyncing.note" class="tf-note">{{ resyncing.note }}</div>
         <input v-if="listing.total > 10" v-model="nsFilter" class="tf-filter" type="search"
                placeholder="Filter by name…" spellcheck="false">
         <div class="tf-list">
@@ -251,7 +307,18 @@ window.AppComponents.TableFinder = {
             <span class="tf-sep">›</span>
             <button class="tf-crumb" @click="openNamespace(view.ds, view.dsName, detail.table.namespace)">{{ detail.table.namespace }}</button>
           </template>
+          <span class="tf-spacer"></span>
+          <button v-if="canResync" class="tf-resync" :class="{ busy: resyncing.busy }" :disabled="resyncing.busy"
+                  :title="resyncTitle" @click="resync">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 0 1-15.5 6.2"></path><polyline points="3 20 3 14 9 14"></polyline>
+              <path d="M3 12a9 9 0 0 1 15.5-6.2"></path><polyline points="21 4 21 10 15 10"></polyline>
+            </svg>
+          </button>
         </div>
+        <div v-if="resyncing.error" class="tf-note tf-err">{{ resyncing.error }}</div>
+        <div v-else-if="resyncing.busy" class="tf-note">Resyncing from the database…</div>
+        <div v-else-if="resyncing.note" class="tf-note">{{ resyncing.note }}</div>
         <div v-if="detail.error" class="tf-note tf-err">{{ detail.error }}</div>
         <div v-else-if="detail.loading" class="tf-note">Loading…</div>
         <template v-else-if="detail.table">

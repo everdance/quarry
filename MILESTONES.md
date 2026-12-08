@@ -301,7 +301,7 @@ How this keeps traditional databases unchanged:
   - Table-valued functions (Databricks `read_files`, Postgres `dblink`, …) don't appear as table references, so the guard can't see them. Follow-up: reject functions in `FROM` outside a per-dialect allowlist.
   - Server and sandbox rules are twin implementations with parallel test cases, not one shared vector file.
 
-### 6. Discovery tools for the agent ✓ (partial)
+### 6. Discovery tools for the agent ✓
 The model finds tables through server tools, not sandbox code (`src/DiscoveryTools.jo`, wired beside `runCode` per session and scoped to the session's user). The tools read loaded metadata, with no warehouse queries unless something in scope isn't loaded yet.
 - **The tools** (camelCase, like harpe's `skillsRead`):
   - `listNamespaces(datasource)`: schemas with table counts, the scope, and the default schema.
@@ -313,7 +313,8 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 - **Prompt.** A source with at most 50 tables and 500 columns is listed in full, as before. A larger one gets an overview: its schemas with table counts and a pointer to the tools. The temp-table heuristic and the names-only fallback are gone.
 - **Uploads.** The tools read `__uploads__` live from the session's `uploads.db`. **Changed from the plan:** the per-turn uploads note stays in the prompt, so the agent notices files uploaded mid-chat without having to call a tool.
 - **Tests:** `tests/integration/DiscoveryToolsTest.jo` covers list, describe and search from loaded metadata; live describe of a table created after the load; scope filtering (table exclusion, other schema, namespace refused); blocked and unknown sources; live uploads.
-- **Not done:** namespace comments, which aren't loaded.
+- **Manual resync** (added after M6). The schema refresh question below was answered "manual": `POST /api/tables/resync {ds, namespace}` (`Catalog.resync`) reloads one schema with `DbPool.loadNamespace` and replaces its cached and stored tables, so new tables appear and dropped ones go. Any user who can see the schema may resync it. `namespace` `""` resyncs the whole source (`refreshSchema`) and is admin-only, since a wide warehouse scope means many metadata queries. It shares the message rate limit. In the table finder, a ↻ button in a schema's list and in a table's view resyncs that schema. The finder used to unmount on every catalog reload (`tableListLoading`), which reset it to the overview after a resync or a status change; now only the first load shows the loading state. Tests: three resync cases in `DiscoveryToolsTest`.
+- **Later, not planned:** namespace comments, which aren't loaded. Only sources whose schemas carry comments would benefit.
 - **Dropped: the tree sidebar (planned as §7).** The discovery tools cover the agent, and naming a table in the question does what pinning would have. People get the table finder (§7) instead.
 
 ### 7. Table finder in the help panel ✓
@@ -421,7 +422,7 @@ The model finds tables through server tools, not sandbox code (`src/DiscoveryToo
 ### Open questions
 - Threshold for full-schema-in-prompt: table count, column count, or token estimate?
 - Should a source allow several connection-level defaults (e.g. Postgres multiple databases), or stay one database per source? (Proposed: one database per source; cross-database is a different connection.)
-- Metadata refresh policy for warehouses: manual only, or on a long TTL (e.g. daily)?
+- ~~Metadata refresh policy for warehouses: manual only, or on a long TTL (e.g. daily)?~~ Manual: resync a schema in the table finder, or Test the source (§6).
 
 ---
 
@@ -571,7 +572,7 @@ README rewrite: hero GIF, Docker quick start in under 5 lines, features with scr
 | M5.3 | Qualified names end to end | High | High | ✓ |
 | M5.4 | Scope instead of a schema field | High | Medium | ✓ |
 | M5.5 | Access by scope, not by table list | High | Medium | ✓ |
-| M5.6 | Discovery tools for the agent | High | Medium | ✓ partial |
+| M5.6 | Discovery tools for the agent | High | Medium | ✓ |
 | M5.7 | Table finder in the help panel | Medium | Medium | ✓ |
 | M5.8 | Per-user access on scopes | High | Medium | ✓ |
 | M5.9 | Snowflake sources span databases | Medium | Low | ✓ |

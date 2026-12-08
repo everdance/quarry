@@ -815,6 +815,15 @@ body.collapsed .opener { display: grid; }
   width: 26px; height: 26px; cursor: pointer; color: var(--muted); font-size: 14px; line-height: 1; flex: none;
 }
 .tf-back:hover { border-color: var(--accent); color: var(--accent); }
+.tf-spacer { margin-left: auto; }
+.tf-resync {
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+  width: 26px; height: 26px; padding: 0; cursor: pointer; color: var(--muted); flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.tf-resync svg { width: 14px; height: 14px; }
+.tf-resync:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.tf-resync.busy svg { animation: tf-spin 0.9s linear infinite; }
 .tf-crumb {
   border: none; background: none; padding: 0; cursor: pointer;
   font: inherit; color: var(--muted);

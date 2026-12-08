@@ -9,10 +9,12 @@ The release workflow uses the section for a tag's version as that release's note
 - Natively, variables already set in the environment win over `.env` (they used to be overwritten).
 - Databricks tables cached without their columns (by an older load, before `DESCRIBE` filled what `information_schema` hadn't yet) now get them on first describe; the result is stored.
 - The sidebar footer no longer overlaps for admins; the version moved next to the Quarry name.
+- The table finder no longer jumps back to its overview when the catalog reloads (a source's status changing, a Test). After an admin's Test it shows the reloaded tables.
 
 ### Added
 - Change your password from the sidebar footer; admins can set any user's password in the Users panel. Either way the user's other sessions are signed out.
 - Query timeout in the Data Sources form (PostgreSQL, MySQL, ClickHouse, Snowflake, BigQuery).
+- Resync a schema from the table finder (**↻** in a schema or a table): new and dropped tables and changed columns show up without a restart or an admin's Test. Anyone who can see the schema can resync it; a whole source stays admin-only.
 
 ### Documentation
 - `docs/`: getting started, configuration, data sources (fields and permissions per kind), users and access, security and privacy, architecture, troubleshooting, contributing. The README is shorter and links there.

@@ -113,7 +113,7 @@ Each source has its own key, so different sources can use different accounts. A 
 
 ## Browsing a source
 
-Everyone can browse what they have access to in the help panel: search tables and columns, open a table to see its columns, and preview its first rows in the data pane.
+Everyone can browse what they have access to in the help panel: search tables and columns, open a table to see its columns, and preview its first rows in the data pane. The **↻** button in a schema or a table resyncs that schema from the database, for tables added, dropped or changed since the last scan (see [Schema metadata](configuration.md#schema-metadata)).
 
 ![A Databricks table's columns, with its first rows previewed](assets/screenshots/finder-table.png)
 

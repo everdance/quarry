@@ -8,6 +8,7 @@
   !   GET /api/tables/search?q=&ds=                ranked hits by name, column or comment
   !   GET /api/tables/list?ds=&namespace=&offset=  one schema's tables, a page at a time
   !   GET /api/tables/describe?ds=&name=           one table's columns
+  !   POST /api/tables/resync  {ds, namespace}      reload one schema (or, admins, a source)
   !
   ! Search reads loaded metadata only. Listing a schema, or describing a
   ! table in a schema, that isn't loaded yet loads it (a click, never a
@@ -109,6 +110,23 @@ class CatalogHandlers(db: DbPool)
           cols.append(py.dict("name" ~ c.name, "type" ~ c.colType, "pk" ~ c.pk, "nullable" ~ c.nullable))
         d.set("columns", cols)
         Response.json(d)
+
+  //[ POST /api/tables/resync — Body: {ds, namespace}. Reloads one schema
+    ! (namespace "" = the whole source, admins only) and replaces its cached
+    ! metadata. {ok, tables} or {error}.
+  //]
+  def resync(user: UserAuth): Response receives request =
+    val body = request.json().getOrElse(py.dict())
+    val ds   = body.get("ds", "").asString.trim
+    val ns   = body.get("namespace", "").asString.trim
+    if ds == "" then return Response.json(py.dict("error" ~ "ds required"), Status.BadRequest)
+    if ns == "" && !user.isAdmin then
+      return Response.json(py.dict("error" ~ "Only an admin can resync a whole data source."), Status.Forbidden)
+    // py.try: an adapter exception is reported, not a 500.
+    match py.try(new Catalog(db, user, "").resync(ds, ns))
+    case Ok(Ok(_ ~ n)) => Response.json(py.dict("ok" ~ true, "tables" ~ n))
+    case Ok(Err(msg))  => Response.json(py.dict("error" ~ msg), Status.BadRequest)
+    case Err(e)        => Response.json(py.dict("error" ~ e.message), Status.BadRequest)
 
   private def tableDict(v: CatalogSource, e: TableEntry): py.Dict =
     py.dict:

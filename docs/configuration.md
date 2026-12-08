@@ -88,6 +88,8 @@ Data source credentials don't go here. They're entered in the **Data Sources** p
 
 ## Schema metadata
 
-Quarry keeps each data source's tables, columns, comments and row counts in `admin.db`. A restart serves the last known schema without scanning the source again. Warehouses (Snowflake, Databricks, BigQuery) are scanned again only when an admin saves or tests the source. After you add tables there, open **Data Sources** and press **Test** to pick them up.
+Quarry keeps each data source's tables, columns, comments and row counts in `admin.db`. On a restart, PostgreSQL, MySQL, ClickHouse and SQLite sources are scanned again. Warehouses (Snowflake, Databricks, BigQuery) are served from the stored schema, because a scan costs warehouse time. They are scanned again only when an admin saves or tests the source, or when someone resyncs a schema.
+
+To pick up tables or columns changed since the last scan, open the schema or a table in the help panel and press **↻** (resync). That reloads the one schema and replaces what was stored for it: new tables appear, dropped ones go. Anyone who can see the schema can resync it. To resync a whole source, an admin presses **Test** in **Data Sources**.
 
 The agent can still find a table that isn't in the cache: its discovery tools look it up live when asked.

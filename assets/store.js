@@ -610,8 +610,10 @@
     { id: 'count',  label: 'Count', tpl: function (t) { return 'How many rows are in ' + t + '?'; }, send: true }
   ];
 
+  // Only the first load shows the loading state: the finder is hidden while
+  // it's set, so a reload (a resync, a status change) would reset its view.
   function loadTableList() {
-    store.tableListLoading = true;
+    if (!store.catalog.length) store.tableListLoading = true;
     apiFetch('/api/tables', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
@@ -645,6 +647,22 @@
 
   function catalogDescribe(dsId, name) {
     return catalogGet('/api/tables/describe?ds=' + encodeURIComponent(dsId) + '&name=' + encodeURIComponent(name));
+  }
+
+  // Reload one schema from the database (ns '' = the whole source, admins
+  // only), then the overview's counts. Resolves to { ok, tables } or { error }.
+  function catalogResync(dsId, ns) {
+    return apiFetch('/api/tables/resync', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ds: dsId, namespace: ns || '' })
+    })
+      .then(function (r) {
+        if (r.status === 429) return { error: 'Too many requests. Try again in a moment.' };
+        return r.json();
+      })
+      .then(function (data) { if (data.ok) loadTableList(); return data; })
+      .catch(function () { return { error: 'Request failed.' }; });
   }
 
   function checkDsStatus() {
@@ -914,6 +932,7 @@
     catalogSearch: catalogSearch,
     catalogList: catalogList,
     catalogDescribe: catalogDescribe,
+    catalogResync: catalogResync,
     startDsHeartbeat: startDsHeartbeat,
     stopDsHeartbeat: stopDsHeartbeat,
     insertTemplate: insertTemplate,

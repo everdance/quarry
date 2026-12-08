@@ -36,6 +36,7 @@
   !   Protected endpoints (valid token):
   !     POST   /api/password
   !     GET    /api/tables, /api/tables/search, /api/tables/list, /api/tables/describe
+  !     POST   /api/tables/resync (rate-limited)
   !     GET    /api/datasources/status
   !     GET    /api/sessions
   !     GET    /api/history
@@ -125,6 +126,7 @@ class ChatServer(brain: Model, home: String, adminDb: String, config: AppConfig)
     case Request.Get("/api/tables/search")                  => withAuth(u => catalog.search(u))
     case Request.Get("/api/tables/list")                    => withAuth(u => catalog.list(u))
     case Request.Get("/api/tables/describe")                => withAuth(u => catalog.describe(u))
+    case Request.Post("/api/tables/resync")                 => withRateLimit(u => catalog.resync(u))
     case Request.Get("/api/datasources/status")             => withAuth(u => dsHandlers.handleSourceStatus(u))
     case Request.Get("/api/sessions")                       => withAuth(u => sessionHandlers.handleSessions(u))
     case Request.Get("/api/history")                        => withAuth(u => sessionHandlers.handleHistory(u))

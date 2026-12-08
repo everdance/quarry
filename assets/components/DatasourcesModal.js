@@ -110,6 +110,7 @@ window.AppComponents.DatasourcesModal = {
         .then(function (data) {
           testResults[id] = { busy: false, ok: !!data.ok, error: data.ok ? '' : (data.error || 'Connection failed') };
           refreshStatus();
+          if (data.ok) AppStore.loadTableList();   // Test reloads the schema
         })
         .catch(function () {
           testResults[id] = { busy: false, ok: false, error: 'Request failed.' };
