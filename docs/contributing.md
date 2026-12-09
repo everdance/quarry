@@ -100,7 +100,7 @@ python -m playwright install chromium     # once; ffmpeg is needed for the GIF
 QUARRY_SHOT_USER=… QUARRY_SHOT_PASSWORD=… make screenshots
 ```
 
-- **The login must be an admin,** for the Data Sources and Users panels. `QUARRY_URL` points it elsewhere than `http://127.0.0.1:8765`.
+- **The login must be an admin,** for the Data Sources, Users and audit log panels. Use an account made for screenshots: the audit log shot is filtered to it, and skipped if any other user's queries would show. `QUARRY_URL` points it elsewhere than `http://127.0.0.1:8765`.
 - **Everything that login can see may end up in published images.** Use an instance with public data only, such as the Snowflake, Databricks and ClickHouse samples. Hosts and account IDs are blurred; names, tables and results aren't.
 - **It asks its questions live,** so look at the images before committing them. It deletes the chats it creates.
 - `--only NAME …` retakes some shots, `--no-gif` skips the GIF, and `--gif-only` takes only the GIF.

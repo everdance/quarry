@@ -13,7 +13,8 @@ Everything the login can see may end up in the images, which are published
 with the docs. Point it at an instance with public data only (the sample
 databases). Hosts and account IDs are blurred in the Data Sources panel, and
 connection errors too, but source names, schemas, tables and query results
-are not. Questions are asked live, so answers vary between runs: look at the
+are not. The audit log shot is filtered to the screenshot user, so other
+users' queries stay out of it; use an account made for screenshots. Questions are asked live, so answers vary between runs: look at the
 images before committing them.
 
 Needs: pip install -r requirements-dev.txt, then once
@@ -52,13 +53,13 @@ ANSWER_TIMEOUT_MS = 300_000
 
 # Blur anything that can carry a host, account or project ID.
 REDACT_CSS = """
-.admin-ds-host-label, .admin-ds-test-err, .admin-ds-status.bad {
+.admin-ds-host-label, .admin-ds-test-err, .admin-ds-status.bad, .audit-td-session {
   filter: blur(5px) !important;
 }
 """
 
 SHOTS = ["home", "finder-table", "chat-table", "chat-chart", "direct-sql",
-         "datasources", "users"]
+         "datasources", "users", "audit"]
 
 
 def log(msg: str) -> None:
@@ -196,8 +197,39 @@ def take_screenshots(only: set[str]) -> None:
             shot(page, "users", only)
             page.evaluate("() => { AppStore.store.usersOpen = false; }")
 
+            if not only or "audit" in only:
+                audit_shot(page, only)
+
         delete_chats(page)
         browser.close()
+
+
+def audit_shot(page: Page, only: set[str]) -> None:
+    """The audit log, filtered to the screenshot user (the queries this run
+    and earlier runs made), with the newest successful agent query (one with
+    a session; the finder's preview has none) expanded."""
+    page.click('button[title="Audit log"]')
+    page.wait_for_selector(".audit-filters", timeout=15_000)
+    page.fill(".audit-filter-input >> nth=0", USER)
+    page.press(".audit-filter-input >> nth=0", "Enter")
+    page.wait_for_timeout(300)
+    page.wait_for_function("() => !document.querySelector('.audit-loading')", timeout=15_000)
+    users = set(page.locator(".audit-row td:nth-child(2)").all_inner_texts())
+    if not users:
+        log(f"no audit entries for {USER!r}: audit skipped")
+    elif users != {USER}:
+        # Never publish another user's queries (an old server may ignore a name filter).
+        log(f"the audit filter showed other users ({len(users)}): audit skipped")
+    else:
+        ok = page.locator(".audit-row:not(.audit-row-fail)").filter(
+            has_not=page.locator(".audit-td-session", has_text="—"))
+        if not ok.count():
+            ok = page.locator(".audit-row:not(.audit-row-fail)")
+        if ok.count():
+            ok.first.click()
+            page.wait_for_selector(".audit-expand-panel")
+        shot(page, "audit", only)
+    page.evaluate("() => { AppStore.store.auditOpen = false; }")
 
 
 def record_gif() -> None:

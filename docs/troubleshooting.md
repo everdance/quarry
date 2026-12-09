@@ -38,7 +38,7 @@ No LLM key reached the server. Set the key for your provider in `.env`.
 
 **BigQuery works in the table finder but not in chat.** The source has no key, and the server found credentials the sandbox can't: `GOOGLE_APPLICATION_CREDENTIALS`. Paste the service-account key into the source instead.
 
-**New tables don't appear (warehouses).** Snowflake, Databricks and BigQuery schemas are cached. Press **Test** on the source to reload them. The agent can still describe a new table by name in the meantime.
+**New tables or columns don't appear, or a dropped table is still listed.** Schemas are cached, and warehouse schemas (Snowflake, Databricks, BigQuery) aren't rescanned on a restart. In the help panel, open the schema or the table and press **↻** to resync it. Admins can also press **Test** on the source. The agent can still describe a new table by name in the meantime.
 
 **SQLite in Docker: "unable to open database file".** The path is inside the container. Mount the file (`-v ./shop.db:/sources/shop.db`) and use `/sources/shop.db`.
 

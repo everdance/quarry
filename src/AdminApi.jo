@@ -321,7 +321,7 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
 
   //[ GET /admin/audit — query the audit log.
     ! Query params (all optional):
-    !   user_id    — filter by user ID (integer)
+    !   user_id    — filter by user: a username or a numeric user ID
     !   session_id — filter by session ID (exact match)
     !   datasource — filter by datasource ID (exact match)
     !   success    — "1" for successes only, "0" for failures only
@@ -349,7 +349,9 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
       """
     val args = py.list()
     if userId != "" then
-      sql = sql + " AND a.user_id = ?"
+      // The filter box says "User": take a name as well as an ID.
+      sql = sql + " AND (u.username = ? OR CAST(a.user_id AS TEXT) = ?)"
+      args.append(userId)
       args.append(userId)
     if sessionId != "" then
       sql = sql + " AND a.session_id = ?"

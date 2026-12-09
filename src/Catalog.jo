@@ -161,6 +161,29 @@ class Catalog(db: DbPool, user: UserAuth, uploadsPath: String)
             if loadErr != "" then "could not load its schema: " + loadErr else "table not found")
     Ok(v ~ out)
 
+  //[ Reload one schema from the database, replacing what was cached and
+    ! stored for it: new tables appear, dropped ones go, columns and row
+    ! estimates are current. nsText "" reloads the whole source (every schema
+    ! its scope covers), which only an admin may do: on a warehouse with a
+    ! wide scope it is many metadata queries. Returns how many of the
+    ! schema's (or source's) tables the user can see afterwards.
+  //]
+  def resync(dsId: String, nsText: String): Result[CatalogSource ~ Int, String] =
+    val v = source(dsId) rescue Err(msg) => return Err(msg)
+    if v.live then return Err("Uploads are read live; there is nothing to resync.")
+    if nsText.trim == "" then
+      if !user.isAdmin then return Err("Only an admin can resync a whole data source. Resync one schema instead.")
+      db.refreshSchema(dsId) rescue Err(msg) => return Err("Could not resync \{v.name}: \{msg}")
+      val after = source(dsId) rescue Err(msg) => return Err(msg)
+      return Ok(after ~ after.tables.size)
+    val c ~ s = parseNamespace(v.ns, nsText)
+    if !v.rule.allowsNamespace(c, s) then
+      return Err("\{nsText} is outside the scope of \{dsId}.")
+    val es = db.loadNamespace(dsId, c, s) rescue Err(msg) =>
+      return Err("Could not resync \{nsText}: \{msg}")
+    val after = source(dsId) rescue Err(msg) => return Err(msg)
+    Ok(after ~ es.select(e => v.rule.allows(v.ns.resolve(e.ref))).size)
+
   //[ Tables whose name, column names or comment contain keyword, case-
     ! insensitively, in one source ("" for every source). Ranked: exact name,
     ! name prefix, name contains, column, comment; source order within a rank.

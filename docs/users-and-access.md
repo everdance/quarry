@@ -11,7 +11,7 @@ The first run creates one admin, named `admin`, with the password from `ADMIN_PA
 
 ### Passwords
 
-- **Your own:** click your name in the sidebar footer (or its key icon). It asks for your current password, and signs out your other sessions.
+- **Your own:** click your name in the sidebar footer. It asks for your current password, and signs out your other sessions.
 - **Someone else's (admins):** the key button on their row in the **Users** panel sets a new password. They're signed out everywhere and sign in again with it.
 
 ![The Users panel](assets/screenshots/users.png)
@@ -58,4 +58,6 @@ The same rule decides access everywhere a user can reach data:
 
 ## Audit log
 
-Admins can open the audit log from the document icon in the sidebar footer. It records each SQL statement run against a data source, by the agent or from the query editor: who ran it, on which source, which tables it touched, how many rows, and whether it succeeded.
+Admins can open the audit log from the document icon in the sidebar footer. It records each SQL statement run against a data source, by the agent or from the query editor: who ran it, on which source, which tables it touched, how many rows, and whether it succeeded. Filter by user (name or ID), session, source or outcome; click an entry to see its full SQL, and the error if it failed.
+
+![The audit log filtered to one user, with an entry expanded to its full SQL](assets/screenshots/audit.png)

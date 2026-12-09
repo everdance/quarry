@@ -82,7 +82,7 @@ window.AppComponents.AuditModal = {
         </div>
 
         <div class="audit-filters">
-          <input class="audit-filter-input" type="text" placeholder="User" v-model="filterUser" @keydown.enter="refresh()">
+          <input class="audit-filter-input" type="text" placeholder="User name or ID" v-model="filterUser" @keydown.enter="refresh()">
           <input class="audit-filter-input" type="text" placeholder="Session ID" v-model="filterSession" @keydown.enter="refresh()">
           <select class="audit-filter-select" v-model="filterDs" @change="refresh()">
             <option value="">All sources</option>
@@ -111,6 +111,11 @@ window.AppComponents.AuditModal = {
           <div v-if="loading" class="audit-loading"><span class="dot"></span>Loading\u2026</div>
           <div v-else-if="!entries.length" class="admin-empty">No entries found.</div>
           <table v-else class="admin-table audit-table">
+            <colgroup>
+              <col style="width: 138px"><col style="width: 84px"><col style="width: 70px">
+              <col style="width: 120px"><col style="width: 68px"><col style="width: 180px">
+              <col style="width: 52px"><col style="width: 54px"><col>
+            </colgroup>
             <thead>
               <tr>
                 <th>Time</th>
@@ -132,7 +137,7 @@ window.AppComponents.AuditModal = {
                   <td class="audit-td-session" :title="e.session_id">{{ shortSession(e.session_id) }}</td>
                   <td class="audit-td-ds" :title="e.datasource">{{ e.datasource_name || '—' }}</td>
                   <td><span class="audit-op" :class="'audit-op-' + e.op_type">{{ e.op_type || '?' }}</span></td>
-                  <td class="audit-td-tables">{{ e.tables_used || '—' }}</td>
+                  <td class="audit-td-tables" :title="e.tables_used">{{ e.tables_used ? e.tables_used.split(',').join(', ') : '—' }}</td>
                   <td class="audit-td-rows">{{ e.success ? e.row_count : '—' }}</td>
                   <td>
                     <span class="audit-status" :class="e.success ? 'audit-ok' : 'audit-err'">
@@ -147,6 +152,7 @@ window.AppComponents.AuditModal = {
                   <td colspan="9">
                     <div class="audit-expand-panel">
                       <div class="audit-expand-sql">{{ e.sql_text }}</div>
+                      <div v-if="e.tables_used" class="audit-expand-tables">Tables: {{ e.tables_used.split(',').join(', ') }}</div>
                       <div v-if="!e.success && e.error_text" class="audit-expand-error">{{ e.error_text }}</div>
                     </div>
                   </td>

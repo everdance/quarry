@@ -186,6 +186,52 @@ def catalogSuite(): Unit receives thisSuite =
       case Ok(_ ~ es)  => checkEquals("only granted", es.map(e => e.info.name), ["apples"])
       removeFile(path)
 
+    test: "resync replaces a schema's cached and stored tables", () =>
+      val dsn  = freshAdminDb()
+      val path = tempSqliteWith("CREATE TABLE a (x INTEGER); CREATE TABLE b (y INTEGER)")
+      val pool = new DbPool([sqliteDs("s", path)], dsn)
+      val _ = pool.refreshSchema("s") rescue Err(msg) => abort(msg)
+      execSql(path, "DROP TABLE a; ALTER TABLE b ADD COLUMN z TEXT; CREATE TABLE c (w INTEGER)")
+      match new Catalog(pool, user([]), "").resync("s", "main")
+      case Err(msg)   => abort(msg)
+      case Ok(_ ~ n)  => checkEquals("count", n, 2)
+      val names = pool.entries("s").map(e => e.info.name).sortBy(n => n)
+      checkEquals("cached", names, ["b", "c"])
+      val bCols = pool.entries("s").find(e => e.info.name == "b").map(e => e.columns.map(c => c.name)).getOrElse([])
+      checkEquals("columns", bCols, ["y", "z"])
+      // Stored too: a restart serves the resynced schema.
+      val stored = MetadataStore.load(dsn, "s").getOrElse([]).map(e => e.info.name).sortBy(n => n)
+      checkEquals("stored", stored, ["b", "c"])
+      removeFile(path)
+      cleanup(dsn)
+
+    test: "only an admin resyncs a whole source", () =>
+      val path = tempSqliteWith("CREATE TABLE a (x INTEGER)")
+      val pool = new DbPool([sqliteDs("s", path)], "")
+      val _ = pool.refreshSchema("s") rescue Err(msg) => abort(msg)
+      execSql(path, "CREATE TABLE later (y INTEGER)")
+      val refused = new Catalog(pool, user([]), "").resync("s", "").map(p => p.snd) rescue Err(msg) => -1
+      checkEquals("user refused", refused, -1)
+      val admin = new UserAuth(2, "admin", "admin", Map())
+      val n = new Catalog(pool, admin, "").resync("s", "").map(p => p.snd) rescue Err(msg) => abort(msg)
+      checkEquals("admin", n, 2)
+      check("picked up", pool.entries("s").exists(e => e.info.name == "later"))
+      removeFile(path)
+
+    test: "resync refuses uploads and schemas outside the scope", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "dbx", [entry("samples", "tpch", "customer", ["c_custkey"])])
+      val pool = new DbPool([dbx("samples.tpch")], dsn)
+      check("loaded", pool.loadStoredSchema("dbx"))
+      val up = tempSqliteWith("CREATE TABLE u (x INTEGER)")
+      val c = new Catalog(pool, user([]), up)
+      val outside = c.resync("dbx", "other.schema").map(p => "ok") rescue Err(msg) => msg
+      check("outside", outside.contains("outside the scope"))
+      val uploads = c.resync("__uploads__", "main").map(p => "ok") rescue Err(msg) => msg
+      check("uploads", uploads.contains("read live"))
+      removeFile(up)
+      cleanup(dsn)
+
     test: "hidden and unknown sources give the same error", () =>
       val path = tempSqliteWith("CREATE TABLE a (x INTEGER)")
       val pool = new DbPool([sqliteDs("s", path)], "")
