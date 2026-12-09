@@ -75,8 +75,16 @@ section AuditLog
 
   // ── private ──────────────────────────────────────────────────────────────
 
-  private def opType(sql: String): String =
-    val first = sql.trim.split(" ")[0].trim.toLower
-    if first == "select" then "select" else "dml"
+  //[ "select" for a read (SELECT, a CTE query, a parenthesized or set
+    ! query), "dml" otherwise. Read from the parse, not the first word: agent
+    ! SQL is often multi-line ("SELECT\n  name") or starts with WITH.
+  //]
+  def opType(sql: String): String =
+    val first = py.module("re").search("^\\W*(\\w+)", sql)
+    val word  = if first.isNone then "" else first.group(1).asString.toLower
+    if word == "select" then return "select"
+    match py.try(DB.isReadQuery(sql))
+    case Ok(read) => if read then "select" else "dml"
+    case Err(_)   => "dml"
 
 end

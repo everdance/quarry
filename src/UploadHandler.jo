@@ -72,10 +72,13 @@ section UploadHandler
     val rawSid    = request.query("session").getOrElse("")
     val sessionId = if rawSid != "" then Session.sanitizeName(rawSid) else ""
 
-    if sessionId != "" && !File.exists(Session.sessionPath(sessionId, user.userId)) then
+    // Before its first message a session has no transcript, only the owner
+    // mark its first upload (or the chat that created it) left.
+    if sessionId != "" && !Session.ownedBy(sessionId, user.userId) then
       return Response.complete(Status.Forbidden, Mime.Json, "{\"error\":\"session not found\"}")
 
     val id = if sessionId != "" then sessionId else mintSessionId()
+    if sessionId == "" then Session.claim(id, user.userId)
 
     val form = request.form(Session.dataDir(id)) rescue None =>
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"expected multipart/form-data with a file\"}")

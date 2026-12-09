@@ -15,17 +15,30 @@ import harpe.ffi.threading
 import harpe.util.Clock
 
 class RateLimiter(maxRequests: Int, windowSeconds: Float)
-  private var windows: Map[Int, List[Float]] = Map()
+  private var windows: Map[String, List[Float]] = Map()
   private val lock = threading.Lock()
 
   //[ Check whether userId may proceed. Returns allowed ~ retryAfter seconds. //]
-  def check(userId: Int): Bool ~ Int =
+  def check(userId: Int): Bool ~ Int = checkKey(userId.toString)
+
+  //[ True when key has used up its window (without counting a request). //]
+  def peek(key: String): Bool =
+    val cutoff = Clock.now() - windowSeconds
+    lock.acquire()
+    val used = windows.getOrElse(key, []).select(t => t >= cutoff).size
+    lock.release()
+    used >= maxRequests
+
+  //[ Check whether one more request under key (a user id, a username) may
+    ! proceed, and count it if so. Returns allowed ~ retryAfter seconds.
+  //]
+  def checkKey(key: String): Bool ~ Int =
     val now    = Clock.now()
     val cutoff = now - windowSeconds
 
     lock.acquire()
 
-    val ts    = windows.getOrElse(userId, [])
+    val ts    = windows.getOrElse(key, [])
     val fresh = ts.select(t => t >= cutoff)
 
     val allowed = fresh.size < maxRequests
@@ -38,7 +51,14 @@ class RateLimiter(maxRequests: Int, windowSeconds: Float)
           if wait < 1 then 1 else wait
         case [] => 1
 
-    windows = windows ++ Map(userId ~ (if allowed then fresh + now else fresh))
+    windows = windows ++ Map(key ~ (if allowed then fresh + now else fresh))
+    // Keys may be anything a client sends (usernames at login): drop the
+    // ones with nothing in the window so the map can't grow without bound.
+    if windows.size > 1000 then
+      var kept: Map[String, List[Float]] = Map()
+      for k ~ v in windows do
+        if v.exists(t => t >= cutoff) then kept = kept ++ Map(k ~ v)
+      windows = kept
 
     lock.release()
     allowed ~ retryAfter

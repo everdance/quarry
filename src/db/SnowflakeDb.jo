@@ -10,8 +10,8 @@
   ! Authentication: user and password. A programmatic access token (PAT) works
   ! as the password. Key-pair auth is not supported.
   !
-  ! Placeholder style: snowflake-connector-python uses %s (pyformat).
-  ! translatePlaceholders() converts ? → %s.
+  ! Placeholder style: snowflake-connector-python uses %s (pyformat);
+  ! executePyformat converts ? → %s when params are given.
   !
   ! Transaction model: exec() commits each statement.
   !
@@ -52,7 +52,7 @@ class SnowflakeAdapter(ds: DataSource)
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
     val cur = conn.cursor()
-    match py.try(cur.execute(translatePlaceholders(sql), params))
+    match py.try(executePyformat(cur, sql, params))
     case Err(e) => Err(e.message)
     case Ok(_) =>
       val desc = cur.description
@@ -64,7 +64,7 @@ class SnowflakeAdapter(ds: DataSource)
 
   def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
-    match py.try(cur.execute(translatePlaceholders(sql), params))
+    match py.try(executePyformat(cur, sql, params))
     case Err(e) =>
       val _ = py.try(conn.rollback())   // leave the connection usable
       Err(e.message)
@@ -146,9 +146,5 @@ class SnowflakeAdapter(ds: DataSource)
 
   def quoteIdentifier(name: String): String =
     "\"" + name.replace("\"", "\"\"") + "\""
-
-  //[ Translate ? placeholders to %s for snowflake-connector-python. //]
-  private def translatePlaceholders(sql: String): String =
-    sql.replace("?", "%s")
 end
 

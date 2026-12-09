@@ -57,6 +57,14 @@ def auditLogSuite(): Unit receives thisSuite =
       checkEquals("datasource", lastDatasource(dsn), "sf")
       cleanup(dsn)
 
+    test: "the op type reads the statement, not the first word", () =>
+      checkEquals("multi-line select", AuditLog.opType("SELECT\n  name\nFROM t"), "select")
+      checkEquals("cte", AuditLog.opType("WITH a AS (SELECT 1) SELECT * FROM a"), "select")
+      checkEquals("union", AuditLog.opType("(SELECT 1) UNION SELECT 2"), "select")
+      checkEquals("insert", AuditLog.opType("INSERT INTO t VALUES (1)"), "dml")
+      checkEquals("update", AuditLog.opType("  update t set a = 1"), "dml")
+      checkEquals("cte delete", AuditLog.opType("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d"), "dml")
+
     test: "startup adds the column to an older audit table", () =>
       val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")
       val dsn = "sqlite:///" + ret[1].asString

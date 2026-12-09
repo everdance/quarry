@@ -111,14 +111,13 @@ class SessionHandlers(
 
     if reqId != "" && sanitizedId != reqId then
       return Response.json(py.dict("error" ~ "invalid session"))
+    if reqId != "" && !owns(sanitizedId, user) then
+      return Response.json(py.dict("error" ~ "session not found"), Status.NotFound)
     if text.trim == "" && attachmentItems.size == 0 then
       return Response.json(py.dict("error" ~ "empty message"))
 
     evictIdle()
     val session = if reqId == "" then createSession(user) else openSession(sanitizedId, user)
-
-    if session.state is Active(_) then
-      return Response.json(py.dict("error" ~ "session is busy"))
 
     val attachments = parseAttachments(attachmentItems, Session.dataDir(session.id))
     val turnReq     = Journal.payload("text" ~ text, "files" ~ uploadedFiles(attachments))
@@ -146,27 +145,28 @@ class SessionHandlers(
       else if uploadsNote != "" then uploadsNote + basePrompt
       else basePrompt
 
-    session.startTurn(turnReq, fullPrompt)
+    if !session.startTurn(turnReq, fullPrompt) then
+      return Response.json(py.dict("error" ~ "session is busy"))
     Response.json(py.dict("session" ~ session.id))
 
   //[ Return events since cursor `seen`. Never blocks — returns immediately.
     ! Response: { events: [...], next: Int, active: Bool }
     ! Client polls repeatedly until active = false.
   //]
-  def handleEvents(): Response receives request =
+  def handleEvents(user: UserAuth): Response receives request =
     val sessionId = Session.sanitizeName(request.query("session").getOrElse(""))
     val cursor    = Int.parse(request.query("seen").getOrElse("0")) rescue None => 0
     match residentSession(sessionId)
-    case Some(session) => Response.json(session.since(cursor))
-    case None          => Response.json(py.dict("events" ~ py.list(), "next" ~ 0, "active" ~ false))
+    case Some(session) if session.userId == user.userId => Response.json(session.since(cursor))
+    case _ => Response.json(py.dict("events" ~ py.list(), "next" ~ 0, "active" ~ false))
 
-  def handleStop(): Response receives request =
+  def handleStop(user: UserAuth): Response receives request =
     val body = request.json().getOrElse(py.dict())
     val id   = body.get("session", "").asString
 
-    registryLock.acquire()
-    if registry.getOpt(id) is Some(session) then session.requestStop()
-    registryLock.release()
+    match residentSession(id)
+    case Some(session) if session.userId == user.userId => session.requestStop()
+    case _ => pass
 
     Response.json(py.dict("ok" ~ true))
 
@@ -187,6 +187,8 @@ class SessionHandlers(
 
     if id == "" || id != requested then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"ok\":false,\"error\":\"invalid session\"}")
+    if !owns(id, user) then
+      return Response.complete(Status.NotFound, Mime.Json, "{\"ok\":false,\"error\":\"session not found\"}")
 
     registryLock.acquire()
     val resident = registry.getOpt(id)
@@ -205,6 +207,8 @@ class SessionHandlers(
 
   def handleHistory(user: UserAuth): Response receives request, appHome =
     val id      = request.query("session").getOrElse("")
+    if !owns(id, user) then
+      return Response.json(py.dict("messages" ~ py.list(), "state" ~ stateToJson(Idle)))
     val dataDir = Session.existingDataDir(id)
 
     val arr = py.list()
@@ -215,18 +219,29 @@ class SessionHandlers(
       "messages" ~ arr
       "state"    ~ stateToJson(residentState(id))
 
-  def handleFile(): Response receives request, appHome =
+  def handleFile(user: UserAuth): Response receives request, appHome =
     val name = Session.sanitizeName(request.query("name").getOrElse(""))
-    match Session.existingDataDir(request.query("session").getOrElse(""))
+    val id   = request.query("session").getOrElse("")
+    if !owns(id, user) then return Response.notFound()
+    match Session.existingDataDir(id)
     case None => Response.notFound()
     case Some(dir) =>
       val p = os.path.join(dir, name)
-      if name == "" || !os.path.isfile(p) || !Session.within(dir, p) then
+      if name == "" || name.startsWith(".") || !os.path.isfile(p) || !Session.within(dir, p) then
         Response.notFound()
       else
         Response.file(p)
 
   // ── session lifecycle ─────────────────────────────────────────────────────
+
+  //[ Is session id this user's? A resident session knows its user; a stored
+    ! one is checked on disk (Session.ownedBy). Every handler taking a
+    ! session id checks this, so ids, which are guessable, give no access.
+  //]
+  private def owns(id: String, user: UserAuth): Bool receives appHome =
+    match residentSession(id)
+    case Some(session) => session.userId == user.userId
+    case None          => Session.ownedBy(id, user.userId)
 
   private def residentSession(id: String): Option[Session] =
     registryLock.acquire()
@@ -410,6 +425,7 @@ class SessionHandlers(
       initial    = []
 
     val session = new Session(id, user.userId, adminDb, home, brain, tools(id, user), context)
+    Session.claim(id, user.userId)
     registryLock.acquire()
     registry = registry ++ Map(id ~ session)
     builtFor = builtFor ++ Map(id ~ user.accessKey)
@@ -449,18 +465,23 @@ class SessionHandlers(
       registryLock.release()
       winner
 
+  //[ Drop sessions idle for 30 minutes (a running turn is never idle) and
+    ! close their transcript files. //]
   private def evictIdle(): Unit =
     val cutoff = Clock.now() - 1800.0
     registryLock.acquire()
     var kept: Map[String, Session] = Map()
+    var dropped: List[Session] = []
     for k ~ v in registry do
-      if v.lastActive >= cutoff then kept = kept ++ Map(k ~ v)
+      if v.lastActive >= cutoff || (v.state is Active(_)) then kept = kept ++ Map(k ~ v)
+      else dropped = dropped + v
     registry = kept
     var keys: Map[String, String] = Map()
     for k ~ v in builtFor do
       if kept.contains(k) then keys = keys ++ Map(k ~ v)
     builtFor = keys
     registryLock.release()
+    for s in dropped do s.close()
 
   // ── helpers ───────────────────────────────────────────────────────────────
 

@@ -92,6 +92,18 @@ def tableNamesSuite(): Unit receives thisSuite =
       test: "DML is still refused first", () =>
         check("dml", DB.validateQuery("DELETE FROM customer", tables, dbx).getOrElse("").contains("SELECT"))
 
+      test: "a SELECT that changes data is refused", () =>
+        val cte = DB.validateQuery("WITH d AS (DELETE FROM customer RETURNING *) SELECT * FROM d", tables, dbx)
+        check("data-modifying CTE", cte is Some(_))
+        val pg = new SqlNamespace("postgres", "", "public")
+        val pgRule = new AccessRule([new ScopeRule([new SqlTableRef("", "public", "*")], [])], false)
+        check("SELECT INTO", DB.validateQuery("SELECT * INTO copy FROM t", pgRule, pg) is Some(_))
+
+      test: "UNION and parenthesized queries pass", () =>
+        check("union", DB.validateQuery("SELECT 1 FROM customer UNION SELECT 2 FROM orders", tables, dbx) is None)
+        check("union blocked table", DB.validateQuery(
+          "SELECT 1 FROM customer UNION SELECT 2 FROM samples.tpch_sf1000.x", tables, dbx) is Some(_))
+
       test: "a table in scope passes without metadata", () =>
         check("allowed", DB.validateQuery("SELECT * FROM anything", tables, dbx) is None)
 

@@ -6,7 +6,8 @@ var AppUtils = (function () {
     return String(s)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   // Jo syntax highlighting
@@ -44,7 +45,11 @@ var AppUtils = (function () {
       })
     : null;
 
-  function renderMarkdown(src) { return md ? md.render(src) : null; }
+  // HTML for v-html. Without markdown-it (failed to load) the text is
+  // escaped, never inserted raw: it comes from the model, which reads data.
+  function renderMarkdown(src) {
+    return md ? md.render(src) : escapeHtml(src).replace(/\n/g, '<br>');
+  }
 
   return { escapeHtml: escapeHtml, highlightJo: highlightJo, renderMarkdown: renderMarkdown };
 })();

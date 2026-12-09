@@ -2,7 +2,7 @@
   !
   ! PostgreSQL implementation of DbAdapter via psycopg2.
   !
-  ! Placeholder translation: ? in caller SQL → %s for psycopg2.
+  ! Placeholders: ? in caller SQL → %s when params are given (executePyformat).
   ! loadMetadata() — tables, views and columns of the schema from pg_catalog
   ! exec()        — runs one statement and commits it
 //]
@@ -29,7 +29,7 @@ class PostgresAdapter(ds: DataSource)
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =
     val cur = conn.cursor()
-    match py.try(cur.execute(translatePlaceholders(sql), params))
+    match py.try(executePyformat(cur, sql, params))
     case Err(e) => Err(e.message)
     case Ok(_) =>
       val desc = cur.description
@@ -41,7 +41,7 @@ class PostgresAdapter(ds: DataSource)
 
   def exec(sql: String, params: py.List): Result[Int, String] =
     val cur = conn.cursor()
-    match py.try(cur.execute(translatePlaceholders(sql), params))
+    match py.try(executePyformat(cur, sql, params))
     case Err(e) =>
       val _ = py.try(conn.rollback())   // leave the connection usable
       Err(e.message)
@@ -140,9 +140,5 @@ class PostgresAdapter(ds: DataSource)
 
   def quoteIdentifier(name: String): String =
     "\"" + name.replace("\"", "\"\"") + "\""
-
-  //[ Translate ? placeholders to %s for psycopg2. //]
-  private def translatePlaceholders(sql: String): String =
-    sql.replace("?", "%s")
 end
 

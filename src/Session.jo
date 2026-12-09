@@ -65,14 +65,25 @@ class Session(
       i = i + 1
     py.dict("events" ~ arr, "next" ~ size, "active" ~ (state is Active(_)))
 
+  private val startLock = threading.Lock()
+
   //[ Start a new turn on a background daemon thread and return immediately.
     ! Sets state=Active and clears the chunk buffer before spawning so that
-    ! the first /api/events poll sees `active:true` right away.
+    ! the first /api/events poll sees `active:true` right away. Returns false
+    ! (and starts nothing) when a turn is already running: the check and the
+    ! state change are one step, so two messages at once can't both start.
   //]
-  def startTurn(request: Value, prompt: String): Unit =
-    py.dynamic(chunks).clear()
-    state  = Active(request)
+  def startTurn(request: Value, prompt: String): Bool =
+    startLock.acquire()
+    val busy = state is Active(_)
+    if !busy then
+      py.dynamic(chunks).clear()
+      state      = Active(request)
+      lastActive = Clock.now()
+    startLock.release()
+    if busy then return false
     val _ = Process.daemon(() => runTurn(request, prompt)).start()
+    true
 
   def runTurn(request: Value, prompt: String): Unit =
     transcript.request(request)
@@ -81,18 +92,22 @@ class Session(
 
     this.lock.acquire()
     state = Active(request)
-    py.dynamic(chunks).clear()         // reset for this turn
 
     val emit: Sink = obj => this.broadcast(obj)
     val channel = new WebInteract(emit, this.stop)
 
-    val turn = with logger = log in
-      Agent.ask:
-        prompt
-        brain      = brain
-        tools      = tools
-        interact   = channel
-        context    = context
+    // An exception out of the agent loop must still end the turn: otherwise
+    // the session stays Active (and locked) for good.
+    val asked = py.try(askAgent(prompt, channel))
+    val turn = match asked
+      case Ok(t)  => t
+      case Err(e) =>
+        broadcast(py.dict("type" ~ "failed", "detail" ~ ("Internal error: " + e.message)))
+        state = Idle
+        stop.clear()
+        lastActive = Clock.now()
+        this.lock.release()
+        return
 
     val durationMs = ((Clock.now() - startTime) * 1000.0).toInt
     val response = Journal.payload("reply" ~ Session.reply(turn))
@@ -115,8 +130,18 @@ class Session(
 
     state = Idle
     stop.clear()
+    lastActive = Clock.now()
     this.lock.release()
     transcript.response(response)
+
+  private def askAgent(prompt: String, channel: WebInteract): TurnData =
+    with logger = log in
+      Agent.ask:
+        prompt
+        brain      = brain
+        tools      = tools
+        interact   = channel
+        context    = context
 
   def requestStop(): Unit =
     match state
@@ -147,6 +172,27 @@ section Session
     val dir = os.path.join(Paths.data(appHome), id)
     if !os.path.isdir(dir) then File.ensureDir(dir)
     dir
+
+  //[ Record userId as the owner of a new session (in its data folder). A
+    ! session made by an upload has no transcript until its first message;
+    ! this is how the upload's user, and only they, can then use it.
+  //]
+  def claim(id: String, userId: Int): Unit receives appHome =
+    File.write(os.path.join(dataDir(id), ".owner"), userId.toString)
+
+  //[ True if the stored session belongs to userId: it has a transcript in
+    ! their folder, or its data folder was claimed by them. Session ids are
+    ! guessable (a timestamp and 4 hex digits), so every handler that takes
+    ! one checks ownership before using it.
+  //]
+  def ownedBy(id: String, userId: Int): Bool receives appHome =
+    if id == "" || sanitizeName(id) != id then return false
+    if File.exists(sessionPath(id, userId)) then return true
+    match existingDataDir(id)
+    case None      => false
+    case Some(dir) =>
+      val f = os.path.join(dir, ".owner")
+      File.exists(f) && File.read(f).trim == userId.toString
 
   def existingDataDir(id: String): Option[String] receives appHome =
     val base = os.path.basename(id.replace("\\", "/"))

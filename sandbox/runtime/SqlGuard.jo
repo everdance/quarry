@@ -108,32 +108,16 @@ section SqlGuard
   //]
   def checkIn(sql: String, isDml: Bool, rules: List[ScopeRule], ns: Namespace): Option[String] =
     val expMod   = py.module("sqlglot.expressions")
-    val builtins = py.module("builtins")
 
     match py.try(parse(sql, ns.dialect))
     case Err(_) => Some("SQL parse error: could not parse the statement")
     case Ok(ast) =>
 
-      val ddlTuple = py.tuple(
-        expMod.Create, expMod.Drop, expMod.Alter,
-        expMod.TruncateTable, expMod.Command)
-      match py.try(builtins.isinstance(ast, ddlTuple))
+      match py.try(statementError(ast, isDml, expMod))
       case Err(_) => Some("Could not validate SQL statement type")
-      case Ok(isDdlVal) =>
-        if isDdlVal.asBool then
-          Some("DDL statements (CREATE, DROP, ALTER, TRUNCATE) are not permitted")
-        else
-
-          match py.try(builtins.isinstance(ast, expMod.Select))
-          case Err(_) => Some("Could not determine SQL statement type")
-          case Ok(isSelectVal) =>
-            val isSelect = isSelectVal.asBool
-            if isDml && isSelect then
-              Some("Use query() for SELECT statements; mutate() is for INSERT/UPDATE/DELETE only")
-            else if !isDml && !isSelect then
-              Some("Only SELECT statements are permitted via query()")
+      case Ok(kindErr) =>
+            if kindErr != "" then Some(kindErr)
             else
-
               match py.try(referencedTables(ast, expMod))
               case Err(e) => Some("Table reference extraction failed: " + e.message)
               case Ok(refs) =>
@@ -170,6 +154,50 @@ section SqlGuard
         names.sortBy(n => n)
 
   // ── private ──────────────────────────────────────────────────────────────
+
+  //[ Why the statement's kind can't run through this method, or "" if it
+    ! can. query(): a SELECT, UNION/INTERSECT/EXCEPT or parenthesized query
+    ! that changes nothing anywhere inside: no data-modifying CTE
+    ! (`WITH d AS (DELETE …) SELECT`) and no SELECT INTO. mutate(): INSERT,
+    ! UPDATE or DELETE. Neither allows DDL, or session, transaction, COPY,
+    ! PRAGMA, ATTACH or GRANT statements anywhere in the tree. Mirrors
+    ! admin.db.statementError (the server's direct queries).
+  //]
+  private def statementError(ast: py.Dynamic, isDml: Bool, expMod: py.Dynamic): String =
+    val b = py.module("builtins")
+    val banned = typesOf(expMod, ["Create", "Drop", "Alter", "TruncateTable", "Command", "Copy",
+      "Pragma", "Set", "Use", "Grant", "Revoke", "Attach", "Detach", "Transaction", "Commit",
+      "Rollback", "Into", "Comment", "Analyze", "Kill", "Install", "LoadData", "Cache", "Uncache",
+      "Refresh", "Merge"])
+    val writes = typesOf(expMod, ["Insert", "Update", "Delete", "Merge"])
+    if b.isinstance(ast, typesOf(expMod, ["Create", "Drop", "Alter", "TruncateTable", "Command"])).asBool then
+      return "DDL statements (CREATE, DROP, ALTER, TRUNCATE) are not permitted"
+    if isDml then
+      if b.isinstance(ast, expMod.Query).asBool then
+        return "Use query() for SELECT statements; mutate() is for INSERT/UPDATE/DELETE only"
+      if !b.isinstance(ast, typesOf(expMod, ["Insert", "Update", "Delete"])).asBool then
+        return "Only INSERT, UPDATE and DELETE statements are permitted via mutate()"
+    else
+      if !b.isinstance(ast, expMod.Query).asBool then
+        return "Only SELECT statements are permitted via query()"
+    for node in py.iter(ast.find_all(banned)) do
+      if b.isinstance(node, expMod.Into).asBool then
+        return "SELECT INTO is not permitted"
+      return "DDL, session and administrative statements (CREATE, DROP, ALTER, TRUNCATE, COPY, SET, PRAGMA, ATTACH, GRANT, MERGE, …) are not permitted"
+    if !isDml then
+      for node in py.iter(ast.find_all(writes)) do
+        return "query() cannot change data (a DELETE, INSERT or UPDATE inside a SELECT); use mutate()"
+    ""
+
+  //[ The sqlglot expression classes with these names, as a tuple for
+    ! isinstance/find_all (names an older sqlglot lacks are skipped).
+  //]
+  private def typesOf(expMod: py.Dynamic, names: List[String]): py.Dynamic =
+    val b   = py.module("builtins")
+    val out = py.list()
+    for n in names do
+      if b.hasattr(expMod, n).asBool then out.append(b.getattr(expMod, n))
+    b.tuple(out)
 
   private def allowedByAll(rules: List[ScopeRule], r: TableRef): Bool =
     !rules.isEmpty && rules.forall(x => x.allows(r))
