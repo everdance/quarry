@@ -259,7 +259,7 @@ window.AppComponents.ChatPane = {
             <div class="row">
               <div class="bubble stream-bubble">
                 <div class="stream-progress"></div>
-                <span v-html="renderMarkdown(store.streamAgentText) || store.streamAgentText"></span>
+                <span v-html="renderMarkdown(store.streamAgentText)"></span>
                 <div v-if="store.streamStatus" class="stream-step">
                   <span class="dot"></span>{{ store.streamStatus }}
                 </div>

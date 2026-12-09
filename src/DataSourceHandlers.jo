@@ -15,6 +15,7 @@ namespace admin
 import jo.IO.stdout
 import harpe.util.Clock
 import harpe.util.Process
+import harpe.ffi.threading
 import harpe.server.Http.Status
 import harpe.server.Http.Mime
 import harpe.server.request
@@ -37,6 +38,9 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
   private var sourceStatus: Map[String, DsStatus] = Map()
   private var checkedConfig: Map[String, String]  = Map()   // dsId → fingerprint last checked
   private var checking: List[String]             = []      // dsIds with a background check running
+  // Guards `checking` and `sourceStatus`, which request threads, the
+  // heartbeat and background checks all update (read-modify-write).
+  private val stateLock = threading.Lock()
 
   private val HEARTBEAT_SECS   = 10.0
   private val MAX_BACKOFF_SECS = 300.0
@@ -52,7 +56,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     for ds in db.listDatasources() do
       val stored = db.loadStoredSchema(ds.id)
       if !(isWarehouseKind(ds.kind) && stored) then
-        checkedConfig = checkedConfig ++ Map(ds.id ~ connFingerprint(ds))
+        noteChecked(ds)
         match db.refreshSchema(ds.id)
         case Err(msg) =>
           println "  Warning: schema warm-up failed for \{ds.name}: \{msg}"
@@ -69,9 +73,12 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     ! - Status entries for deleted datasources are dropped.
   //]
   def pingAll(): Unit receives stdout =
-    val current = db.listDatasources()
     var kept: Map[String, DsStatus] = Map()
     var keptCfg: Map[String, String] = Map()
+    stateLock.acquire()
+    // Listed under the lock, so a save's checkInBackground can't record a
+    // fingerprint that this older list then drops.
+    val current = db.listDatasources()
     for ds in current do
       // Drop status for deleted sources, and for sources whose settings changed.
       val fp      = connFingerprint(ds)
@@ -83,16 +90,17 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
         case None    => pass
     sourceStatus  = kept
     checkedConfig = keptCfg
+    stateLock.release()
 
     for ds in current do
       if isWarehouseKind(ds.kind) then
         if sourceStatus.getOpt(ds.id) is None then
-          checkedConfig = checkedConfig ++ Map(ds.id ~ connFingerprint(ds))
+          noteChecked(ds)
           val ok ~ err = testConnection(ds.id, false)
           if !ok then
             println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
       else if dueForCheck(ds.id) then
-        checkedConfig = checkedConfig ++ Map(ds.id ~ connFingerprint(ds))
+        noteChecked(ds)
         val ok ~ err = db.ping(ds.id)
         if !ok then
           println("[heartbeat] '\{ds.name}' (\{ds.id}) is unreachable: " + err)
@@ -141,16 +149,21 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     match db.listDatasources().find(d => d.id == dsId)
     case None     => pass
     case Some(ds) =>
-      checkedConfig = checkedConfig ++ Map(dsId ~ connFingerprint(ds))
+      val fp = connFingerprint(ds)
+      stateLock.acquire()
+      checkedConfig = checkedConfig ++ Map(dsId ~ fp)
       sourceStatus  = sourceStatus.remove(dsId)
       checking      = checking + dsId
+      stateLock.release()
       Process.daemon(() => backgroundCheck(ds)).start()
 
   private def backgroundCheck(ds: DataSource): Unit =
     match py.try(testConnection(ds.id, true))
     case Ok(_)  => pass
     case Err(e) => record(ds.id, ds.name, false, e.message)
+    stateLock.acquire()
     checking = checking.select(c => c != ds.id)
+    stateLock.release()
 
   //[ POST /admin/datasources/test — Body: { "id": "dsId" }. Returns { ok, error }. //]
   def handleTestConnection(): Response receives request =
@@ -161,12 +174,21 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     val ok ~ err = testConnection(id, true)
     Response.json(py.dict("ok" ~ ok, "error" ~ err))
 
+  //[ Remember the connection settings a check ran against. //]
+  private def noteChecked(ds: DataSource): Unit =
+    val fp = connFingerprint(ds)
+    stateLock.acquire()
+    checkedConfig = checkedConfig ++ Map(ds.id ~ fp)
+    stateLock.release()
+
   //[ Record a check result; counts consecutive failures for the backoff. //]
   private def record(dsId: String, name: String, ok: Bool, err: String): Unit =
+    stateLock.acquire()
     val prevFailures = sourceStatus.getOpt(dsId).map(s => s.failures).getOrElse(0)
     val failures     = if ok then 0 else prevFailures + 1
     sourceStatus = sourceStatus ++ Map(dsId ~
       new DsStatus(dsId, name, ok, if ok then "" else err, Clock.now(), failures))
+    stateLock.release()
 
   //[ True when a non-warehouse source should be pinged on this tick. //]
   private def dueForCheck(dsId: String): Bool =

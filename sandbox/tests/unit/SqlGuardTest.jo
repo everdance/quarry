@@ -38,6 +38,40 @@ def sqlGuardSuite(): Unit receives thisSuite =
         val err = SqlGuard.check("TRUNCATE TABLE users", false, tables)
         check("blocked", isSome(err))
 
+    suite: "statements that change data or the session", () =>
+      test: "a data-modifying CTE is not a query", () =>
+        val err = SqlGuard.check("WITH d AS (DELETE FROM users RETURNING *) SELECT * FROM d", false, tables)
+        check("blocked", isSome(err))
+        check("says use mutate", unwrap(err).contains("mutate"))
+
+      test: "SELECT INTO is blocked", () =>
+        check("blocked", isSome(SqlGuard.checkIn("SELECT * INTO copy FROM users", false,
+          [ScopeRule.tables("public", ["users", "copy"])], new Namespace("postgres", "", "public"))))
+
+      test: "UNION is a query", () =>
+        check("allowed", isNone(SqlGuard.check("SELECT id FROM users UNION SELECT id FROM orders", false, tables)))
+
+      test: "UNION still checks every table", () =>
+        check("blocked", isSome(SqlGuard.check("SELECT id FROM users UNION SELECT id FROM secrets", false, tables)))
+
+      test: "mutate refuses COPY, SET, PRAGMA, GRANT and MERGE", () =>
+        val ns = new Namespace("postgres", "", "public")
+        val rules = [ScopeRule.tables("public", tables)]
+        for sql in ["COPY users TO PROGRAM 'ls'", "SET search_path = other", "GRANT ALL ON users TO bob",
+                    "MERGE INTO users USING orders ON users.id = orders.id WHEN MATCHED THEN DELETE"] do
+          check(sql, isSome(SqlGuard.checkIn(sql, true, rules, ns)))
+        check("PRAGMA", isSome(SqlGuard.checkIn("PRAGMA writable_schema = 1", true,
+          [ScopeRule.tables("main", tables)], new Namespace("sqlite", "", "main"))))
+
+      test: "mutate refuses ATTACH on SQLite", () =>
+        check("blocked", isSome(SqlGuard.checkIn("ATTACH DATABASE '/tmp/x.db' AS x", true,
+          [ScopeRule.tables("main", tables)], new Namespace("sqlite", "", "main"))))
+
+      test: "INSERT … ON CONFLICT DO UPDATE is a write", () =>
+        check("allowed", isNone(SqlGuard.checkIn(
+          "INSERT INTO users (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 2", true,
+          [ScopeRule.tables("public", tables)], new Namespace("postgres", "", "public"))))
+
     suite: "SELECT via query (isDml=false)", () =>
       test: "allowed table passes", () =>
         val err = SqlGuard.check("SELECT id, name FROM users", false, tables)

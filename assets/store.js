@@ -167,6 +167,7 @@
   }
 
   function doLogout() {
+    detachTurn();
     store.authUser = '';
     store.authRole = '';
     store.authenticated = false;
@@ -212,8 +213,22 @@
     if (entry) entry.datasources = ids;
   }
 
+  // Stop following the current turn (its poll and stream state) when the
+  // view leaves its chat. The turn keeps running on the server; opening
+  // the chat again reconnects to it (loadHistory).
+  function detachTurn() {
+    pollGen++;
+    store.busy = false;
+    store.stopSent = false;
+    store.streamPhase = 'idle';
+    store.streamAgentText = '';
+    store.queuedMessage = '';
+    turnTextBuf = '';
+  }
+
   function openSession(id) {
     history.pushState({}, '', '/c/' + id);
+    detachTurn();
     store.currentSession = id;
     loadHistory(id);
   }
@@ -236,9 +251,13 @@
   }
 
   function newChat() {
+    detachTurn();
     store.currentSession = null;
     store.messages = [];
     store.streamPhase = 'idle';
+    // A pending history load for the old chat returns without touching the
+    // store, so clear its spinner here.
+    store.historyLoading = false;
     history.pushState({}, '', '/');
     clearDataPane();
   }
@@ -261,6 +280,8 @@
     apiFetch('/api/history?session=' + encodeURIComponent(id), { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
+        // Another chat was opened while this one loaded.
+        if (store.currentSession !== id) return;
         store.historyLoading = false;
         store.messages = (data.messages || []).map(normalizeRow);
         store.activeMessageIndex = null;
@@ -274,10 +295,10 @@
           store.streamAgentText = '';
           turnTextBuf = '';
           turnRafPending = false;
-          pollTurn(id, 0);
+          pollTurn(id, 0, pollGen);
         }
       })
-      .catch(function () { store.historyLoading = false; });
+      .catch(function () { if (store.currentSession === id) store.historyLoading = false; });
   }
 
   // ── Turn event streaming (poll-based) ────────────────────────────────────────
@@ -285,6 +306,9 @@
   // Per-turn text buffer for RAF-batched streaming output (reset each turn).
   var turnTextBuf = '';
   var turnRafPending = false;
+  // Bumped when the view leaves a chat: a poll from an older generation
+  // stops instead of writing another chat's events into this one.
+  var pollGen = 0;
 
   function flushTurnText() {
     store.streamAgentText += turnTextBuf;
@@ -353,11 +377,13 @@
   }
 
   // Poll /api/events until the turn ends (active = false) or a terminal event fires.
-  function pollTurn(sessionId, cursor) {
+  function pollTurn(sessionId, cursor, gen) {
+    if (gen !== pollGen) return;
     apiFetch('/api/events?session=' + encodeURIComponent(sessionId) + '&seen=' + cursor, {
       credentials: 'same-origin'
     })
       .then(function (r) {
+        if (gen !== pollGen) return null;
         if (!r.ok) {
           store.streamStatus = 'Server error (' + r.status + ')';
           store.streamPhase = 'error';
@@ -367,14 +393,15 @@
         return r.json();
       })
       .then(function (data) {
-        if (!data) return;
+        if (!data || gen !== pollGen) return;
         (data.events || []).forEach(handleStreamEvent);
         // Continue polling only while turn is active AND no terminal event ended it
         if (data.active && store.busy) {
-          setTimeout(function () { pollTurn(sessionId, data.next || cursor); }, 2000);
+          setTimeout(function () { pollTurn(sessionId, data.next || cursor, gen); }, 2000);
         }
       })
       .catch(function () {
+        if (gen !== pollGen) return;
         store.streamStatus = 'Connection error';
         store.streamPhase = 'error';
         endTurn();
@@ -396,6 +423,7 @@
     turnRafPending = false;
 
     store.messages.push({ role: 'user', text: text, steps: [] });
+    var gen = pollGen;
 
     apiFetch('/api/message', {
       method: 'POST',
@@ -404,8 +432,11 @@
       body: JSON.stringify({ text: text, session: store.currentSession || '' })
     })
       .then(function (r) {
+        if (gen !== pollGen) return null;
         if (!r.ok) {
-          store.streamStatus = 'Server error (' + r.status + ')';
+          store.streamStatus = r.status === 429
+            ? 'Too many requests. Wait a moment and try again.'
+            : 'Server error (' + r.status + ')';
           store.streamPhase = 'error';
           endTurn();
           return null;
@@ -413,7 +444,7 @@
         return r.json();
       })
       .then(function (data) {
-        if (!data) return;
+        if (!data || gen !== pollGen) return;
         if (data.error) {
           store.streamStatus = data.error;
           store.streamPhase = 'error';
@@ -425,9 +456,10 @@
           store.currentSession = data.session;
           history.pushState({}, '', '/c/' + data.session);
         }
-        pollTurn(sid, 0);
+        pollTurn(sid, 0, gen);
       })
       .catch(function () {
+        if (gen !== pollGen) return;
         store.streamStatus = 'Connection error';
         store.streamPhase = 'error';
         endTurn();
@@ -457,11 +489,17 @@
 
   // ── Data pane ─────────────────────────────────────────────────────────────────
 
+  // A whole number-like value: 12, "3.5", "-1e3". Not "2024-01-05" or
+  // "12 apples", which parseFloat would read as 2024 and 12.
+  function isNumber(v) {
+    if (typeof v === 'number') return isFinite(v);
+    if (typeof v !== 'string' || v.trim() === '') return false;
+    return isFinite(Number(v));
+  }
+
   function isNumericCol(rows, idx) {
     if (!rows.length) return false;
-    return rows.every(function (r) {
-      var v = r[idx]; return v != null && v !== '' && !isNaN(parseFloat(v));
-    });
+    return rows.every(function (r) { return isNumber(r[idx]); });
   }
 
   function guessXCol(columns, rows) {
@@ -484,7 +522,7 @@
     dp.directError = '';
 
     if (result.sql) {
-      var isDml = /^\s*(insert|update)\b/i.test(result.sql.trim());
+      var isDml = /^\s*(insert|update|delete)\b/i.test(result.sql.trim());
       dp.sql = result.sql.trim();
       dp.sqlType = isDml ? 'dml' : 'select';
     }
@@ -691,14 +729,18 @@
   }
 
   var dsHeartbeatInterval = null;
+  var networkListeners = false;
 
   function startDsHeartbeat() {
     if (dsHeartbeatInterval) return;
     checkDsStatus();
     dsHeartbeatInterval = setInterval(checkDsStatus, 20000);
-    // Instant offline detection via browser network events
-    window.addEventListener('offline', function () { store.backendOnline = false; });
-    window.addEventListener('online', function () { checkDsStatus(); });
+    // Instant offline detection via browser network events (added once:
+    // a sign-out and sign-in restarts the heartbeat, not the listeners).
+    if (networkListeners) return;
+    networkListeners = true;
+    window.addEventListener('offline', function () { if (store.authenticated) store.backendOnline = false; });
+    window.addEventListener('online', function () { if (dsHeartbeatInterval) checkDsStatus(); });
   }
 
   function stopDsHeartbeat() {
@@ -955,6 +997,7 @@
     selectMessage: selectMessage,
     runDirectQuery: runDirectQuery,
     dsDisplayName: dsDisplayName,
+    isNumber: isNumber,
     apiFileUrl: apiFileUrl,
     uploadFile: uploadFile,
     loadSavedQueries: loadSavedQueries,

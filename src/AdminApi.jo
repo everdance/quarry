@@ -211,6 +211,16 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     if !supportedKinds.contains(kind) then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"unsupported datasource kind\"}")
 
+    // The id is the agent's key (dbs["id"]) and names grants and stored
+    // metadata. "__"-prefixed ids are reserved: "__uploads__" is each
+    // session's uploads, and a source with that id would shadow them.
+    // Checked for new sources only, so an older one can still be edited.
+    val isNew = db.listDatasources().find(d => d.id == id) is None
+    if isNew && py.module("re").fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,63}", id).isNone then
+      return Response.json(py.dict("error" ~
+        "The id may use letters, digits, _ and -, starting with a letter or digit (at most 64)."),
+        Status.BadRequest)
+
     val hostRaw  = body.get("host", "").asString
     val port     = body.get("port", 0).asInt
     val username = body.get("username", "").asString

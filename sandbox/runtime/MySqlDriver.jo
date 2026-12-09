@@ -18,7 +18,7 @@ class MySqlDriver(host: String, port: Int, user: String, password: String, datab
   view Driver
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
-    val conn = connect()
+    val conn = connect(!isDml)
     val cur  = conn.cursor()
     cur.execute(sql)
 
@@ -43,14 +43,17 @@ class MySqlDriver(host: String, port: Int, user: String, password: String, datab
 
   // ── private ─────────────────────────────────────────────────────────────────
 
-  private def connect(): py.Dynamic =
+  // readOnly: query() runs its statements in read-only transactions, so the
+  // database itself refuses a write the guard missed.
+  private def connect(readOnly: Bool): py.Dynamic =
     val mysql = py.module("mysql.connector")
     val p     = if port != 0 then port else 3306
     match py.try(mysql.connect(host=host, user=user, password=password, database=database, port=p))
     case Err(e)   => abort("MySqlDriver: cannot connect: " + e.message)
     case Ok(conn) =>
+      val cur = conn.cursor()
+      if readOnly then cur.execute("SET SESSION TRANSACTION READ ONLY")
       if timeoutSecs > 0 then
-        val cur = conn.cursor()
         cur.execute("SET SESSION MAX_EXECUTION_TIME = " + (timeoutSecs * 1000).toString)
       conn
 

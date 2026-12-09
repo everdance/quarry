@@ -20,7 +20,7 @@ class ClickhouseDriver(host: String, port: Int, user: String, password: String, 
   view Driver
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
-    val client = openClient()
+    val client = openClient(!isDml)
 
     if isDml then
       match py.try(client.command(sql))
@@ -50,14 +50,34 @@ class ClickhouseDriver(host: String, port: Int, user: String, password: String, 
 
   // ── private ─────────────────────────────────────────────────────────────────
 
-  private def openClient(): py.Dynamic =
+  // readOnly: query() clients run with readonly=2, so ClickHouse refuses a
+  // write the guard missed. 2 (not 1) still lets the client send settings
+  // such as max_execution_time. A user whose profile is already readonly=1
+  // may not change the setting; only that refusal (which names "readonly")
+  // retries without it — such a user can't write anyway. Any other failure
+  // (auth, network) is reported, never answered with a writable client.
+  private def openClient(readOnly: Bool): py.Dynamic =
+    if readOnly then
+      match py.try(tryClient(true))
+      case Ok(c)  => c
+      case Err(e) =>
+        if !e.message.toLower.contains("readonly") then
+          abort("ClickhouseDriver: cannot connect: " + e.message)
+        clientOrAbort()
+    else clientOrAbort()
+
+  private def clientOrAbort(): py.Dynamic =
+    match py.try(tryClient(false))
+    case Err(e) => abort("ClickhouseDriver: cannot connect: " + e.message)
+    case Ok(c)  => c
+
+  private def tryClient(readOnly: Bool): py.Dynamic =
     val ch       = py.module("clickhouse_connect")
     val p        = if port != 0 then port else 8123
     val settings = py.dict()
     if timeoutSecs > 0 then settings.set("max_execution_time", timeoutSecs)
-    match py.try(ch.get_client(host=host, port=p, username=user, password=password,
-                                database=database, settings=settings))
-    case Err(e) => abort("ClickhouseDriver: cannot connect: " + e.message)
-    case Ok(c)  => c
+    if readOnly then settings.set("readonly", 2)
+    ch.get_client(host=host, port=p, username=user, password=password,
+                  database=database, settings=settings)
 
 end

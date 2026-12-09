@@ -62,6 +62,16 @@ def rateLimiterSuite(): Unit receives thisSuite =
       val a2 ~ _ = rl.check(2)
       check("user 2 unaffected", a2)
 
+    test: "string keys (login names) and peek", () =>
+      val rl = new RateLimiter(2, 60.0)
+      check("fresh key not exhausted", !rl.peek("alice"))
+      val _ ~ _ = rl.checkKey("alice")
+      val _ ~ _ = rl.checkKey("alice")
+      check("exhausted after two", rl.peek("alice"))
+      check("other key independent", !rl.peek("bob"))
+      val again ~ _ = rl.checkKey("alice")
+      check("blocked", !again)
+
     test: "zero maxRequests blocks every request", () =>
       val rl = new RateLimiter(0, 60.0)
       val allowed ~ retryAfter = rl.check(1)

@@ -45,6 +45,27 @@ def deployConfigSuite(): Unit receives thisSuite =
       checkEquals("logs", logs, "/data/logs")
       checkEquals("admin", admin, "sqlite:////data/admin.db")
 
+    test: "a session belongs to the user who made it", () =>
+      val tmp = py.module("tempfile").mkdtemp().asString
+      val old = setEnv("QUARRY_DATA_DIR", tmp)
+      with appHome = tmp in
+        // An upload's session: only its data folder, claimed by user 1.
+        Session.claim("20260101T000000-aaaa", 1)
+        check("claimer owns it", Session.ownedBy("20260101T000000-aaaa", 1))
+        check("another user doesn't", !Session.ownedBy("20260101T000000-aaaa", 2))
+        Session.claim("20260101T000000-aaaa", 2)
+        check("a second claim doesn't take it over", !Session.ownedBy("20260101T000000-aaaa", 2))
+        // A chat's session: a transcript in the user's folder.
+        val tr = Session.sessionPath("20260101T000000-bbbb", 2)
+        File.ensureDir(py.module("os").path.dirname(tr).asString)
+        File.write(tr, "")
+        check("transcript owner owns it", Session.ownedBy("20260101T000000-bbbb", 2))
+        check("others don't", !Session.ownedBy("20260101T000000-bbbb", 1))
+        check("unknown id", !Session.ownedBy("20260101T000000-cccc", 1))
+        check("traversal", !Session.ownedBy("../20260101T000000-aaaa", 1))
+      restoreEnv("QUARRY_DATA_DIR", old)
+      py.module("shutil").rmtree(tmp)
+
     test: "QUARRY_* variables override config.yml", () =>
       val home = tempDir()
       File.write(home + "/config.yml",

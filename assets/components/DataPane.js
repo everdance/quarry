@@ -86,11 +86,13 @@ window.AppComponents.DataPane = {
     function confirmSave() {
       var name = saveName.value.trim();
       if (!name || !dp.sql || !dp.datasource) return;
-      AppStore.saveQuery(name, dp.datasource, dp.sql).then(function () {
+      AppStore.saveQuery(name, dp.datasource, dp.sql).then(function (data) {
+        // Only flash "Saved!" for a real save; on an error the input stays.
+        if (!data || !data.id) return;
         saveMode.value = false;
         saveFlash.value = true;
         setTimeout(function () { saveFlash.value = false; }, 1800);
-      });
+      }).catch(function () {});
     }
 
     function runQuery() {
@@ -105,9 +107,11 @@ window.AppComponents.DataPane = {
       var dir = dp.sortDir === 'asc' ? 1 : -1;
       return dp.rows.slice().sort(function (a, b) {
         var av = a[ci], bv = b[ci];
-        var an = parseFloat(av), bn = parseFloat(bv);
-        if (!isNaN(an) && !isNaN(bn)) return (an - bn) * dir;
-        return String(av == null ? '' : av).localeCompare(String(bv == null ? '' : bv)) * dir;
+        // Numbers compare as numbers; anything else (dates included: ISO
+        // text sorts correctly) as text. parseFloat would read "2024-01-05"
+        // as 2024 and tie every date in a year.
+        if (AppStore.isNumber(av) && AppStore.isNumber(bv)) return (Number(av) - Number(bv)) * dir;
+        return String(av == null ? '' : av).localeCompare(String(bv == null ? '' : bv), undefined, { numeric: true }) * dir;
       });
     });
 
@@ -132,7 +136,8 @@ window.AppComponents.DataPane = {
     function copyMarkdown() {
       if (!dp.columns.length) return;
       var rows = sortedRows.value;
-      function escapeCell(v) { return String(v == null ? '' : v).replace(/\|/g, '\\|'); }
+      // A newline would end the table row: cells stay on one line.
+      function escapeCell(v) { return String(v == null ? '' : v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' '); }
       var header = '| ' + dp.columns.map(escapeCell).join(' | ') + ' |';
       var sep    = '| ' + dp.columns.map(function () { return '---'; }).join(' | ') + ' |';
       var body   = rows.map(function (row) {
@@ -190,7 +195,7 @@ window.AppComponents.DataPane = {
       var lines = [];
       function escapeCell(v) {
         var s = v == null ? '' : String(v);
-        return (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0)
+        return /[",\r\n]/.test(s)
           ? '"' + s.replace(/"/g, '""') + '"'
           : s;
       }
@@ -204,7 +209,8 @@ window.AppComponents.DataPane = {
       a.href = url;
       a.download = 'query.csv';
       a.click();
-      URL.revokeObjectURL(url);
+      // Revoking at once can cancel the download in some browsers.
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
     }
 
     return {

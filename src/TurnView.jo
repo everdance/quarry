@@ -9,6 +9,7 @@ namespace admin
 import jo.regex.Regex
 
 import harpe.ffi.os
+import harpe.util.File
 import harpe.transcript.Journal
 import harpe.logging.Value
 import harpe.Model.*
@@ -80,11 +81,14 @@ section TurnView
     match dataDir
     case None      => None
     case Some(dir) =>
-      val path = os.path.join(dir, resultRef)
-      if !os.path.isfile(path) then None
+      // resultRef comes from the program's output, which the model writes:
+      // only a file directly in the session's folder is read.
+      val name = os.path.basename(resultRef)
+      val path = os.path.join(dir, name)
+      if name != resultRef || !name.endsWith(".json") || !os.path.isfile(path) then None
       else
         val json = py.module("json")
-        match py.try(json.loads(py.module("builtins").open(path).read()))
+        match py.try(json.loads(File.read(path)))
         case Err(_) => None
         case Ok(v)  => Some(v)
 

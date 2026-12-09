@@ -14,7 +14,7 @@ class SqliteDriver(path: String, timeoutSecs: Int)
   view Driver
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
-    val conn = connect()
+    val conn = connect(!isDml)
     val cur  = conn.execute(sql)
 
     if isDml then
@@ -38,7 +38,12 @@ class SqliteDriver(path: String, timeoutSecs: Int)
 
   // ── private ────────────────────────────────────────────────────────────────
 
-  private def connect(): py.Dynamic =
-    py.module("sqlite3").connect(path)
+  // readOnly: query() opens the file read-only, so SQLite itself refuses a
+  // write the guard missed.
+  private def connect(readOnly: Bool): py.Dynamic =
+    if readOnly then
+      val target = "file:" + py.module("urllib.parse").quote(path).asString + "?mode=ro"
+      py.module("sqlite3").connect(target, uri = true)
+    else py.module("sqlite3").connect(path)
 
 end
