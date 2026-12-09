@@ -64,6 +64,9 @@ def auditLogSuite(): Unit receives thisSuite =
       checkEquals("insert", AuditLog.opType("INSERT INTO t VALUES (1)"), "dml")
       checkEquals("update", AuditLog.opType("  update t set a = 1"), "dml")
       checkEquals("cte delete", AuditLog.opType("WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d"), "dml")
+      checkEquals("line comment", AuditLog.opType("-- select rows to fix\nUPDATE t SET a = 1"), "dml")
+      checkEquals("block comment", AuditLog.opType("/* select */ DELETE FROM t"), "dml")
+      checkEquals("commented select", AuditLog.opType("-- daily count\nSELECT count(*) FROM t"), "select")
 
     test: "startup adds the column to an older audit table", () =>
       val ret: py.Dynamic = py.module("tempfile").mkstemp(suffix = ".db")

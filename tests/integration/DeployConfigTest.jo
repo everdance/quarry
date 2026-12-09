@@ -53,6 +53,8 @@ def deployConfigSuite(): Unit receives thisSuite =
         Session.claim("20260101T000000-aaaa", 1)
         check("claimer owns it", Session.ownedBy("20260101T000000-aaaa", 1))
         check("another user doesn't", !Session.ownedBy("20260101T000000-aaaa", 2))
+        Session.claim("20260101T000000-aaaa", 2)
+        check("a second claim doesn't take it over", !Session.ownedBy("20260101T000000-aaaa", 2))
         // A chat's session: a transcript in the user's folder.
         val tr = Session.sessionPath("20260101T000000-bbbb", 2)
         File.ensureDir(py.module("os").path.dirname(tr).asString)

@@ -53,12 +53,17 @@ class ClickhouseDriver(host: String, port: Int, user: String, password: String, 
   // readOnly: query() clients run with readonly=2, so ClickHouse refuses a
   // write the guard missed. 2 (not 1) still lets the client send settings
   // such as max_execution_time. A user whose profile is already readonly=1
-  // may not change it, so on failure the client is retried without it.
+  // may not change the setting; only that refusal (which names "readonly")
+  // retries without it — such a user can't write anyway. Any other failure
+  // (auth, network) is reported, never answered with a writable client.
   private def openClient(readOnly: Bool): py.Dynamic =
     if readOnly then
       match py.try(tryClient(true))
       case Ok(c)  => c
-      case Err(_) => clientOrAbort()
+      case Err(e) =>
+        if !e.message.toLower.contains("readonly") then
+          abort("ClickhouseDriver: cannot connect: " + e.message)
+        clientOrAbort()
     else clientOrAbort()
 
   private def clientOrAbort(): py.Dynamic =

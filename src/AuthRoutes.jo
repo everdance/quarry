@@ -19,9 +19,12 @@ import harpe.server.Response
 
 class AuthRoutes(auth: Auth, version: String)
 
-  // Failed sign-ins per username: 10 a minute, then 429 until the window
-  // moves. Slows password guessing without locking the account out.
-  private val loginFailures = new RateLimiter(10, 60.0)
+  // Sign-in attempts per username: 10 a minute, then 429 until the window
+  // moves. Each attempt is counted before the password is checked, so
+  // parallel guesses can't slip past the limit. The cost: someone flooding
+  // a username also blocks its real owner for that minute (the server sees
+  // no trustworthy client address to key on instead).
+  private val loginAttempts = new RateLimiter(10, 60.0)
 
   def handleAuth(): Response receives request =
     val token = request.cookie("token").getOrElse("")
@@ -43,11 +46,11 @@ class AuthRoutes(auth: Auth, version: String)
     if username == "" || password == "" then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"username and password required\"}")
     val key = username.toLower
-    if loginFailures.peek(key) then
+    val allowed ~ _ = loginAttempts.checkKey(key)
+    if !allowed then
       return Response.complete(Status.TooManyRequests, Mime.Json,
-        "{\"error\":\"Too many failed sign-ins. Wait a minute and try again.\"}")
+        "{\"error\":\"Too many sign-in attempts. Wait a minute and try again.\"}")
     val token = auth.login(username, password) rescue None =>
-      val _ = loginFailures.checkKey(key)
       return Response.complete(Status.Unauthorized, Mime.Json, "{\"error\":\"invalid credentials\"}")
     val user = auth.verify(token) rescue None =>
       return Response.complete(Status.ServerError, Mime.Json, "{\"error\":\"auth error\"}")

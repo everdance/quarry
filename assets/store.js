@@ -255,6 +255,9 @@
     store.currentSession = null;
     store.messages = [];
     store.streamPhase = 'idle';
+    // A pending history load for the old chat returns without touching the
+    // store, so clear its spinner here.
+    store.historyLoading = false;
     history.pushState({}, '', '/');
     clearDataPane();
   }

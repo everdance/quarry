@@ -85,29 +85,37 @@ class Session(
     val _ = Process.daemon(() => runTurn(request, prompt)).start()
     true
 
+  //[ Run one turn on the daemon thread. Any exception — from the agent, the
+    ! transcript, the audit log — still ends the turn: otherwise the session
+    ! stays Active (and locked) for good and every later message is "busy".
+  //]
   def runTurn(request: Value, prompt: String): Unit =
-    transcript.request(request)
-    val startTime = Clock.now()
-    lastActive = startTime
-
     this.lock.acquire()
     state = Active(request)
+    lastActive = Clock.now()
+
+    match py.try(turnBody(request, prompt))
+    case Ok(_)  => pass
+    case Err(e) =>
+      val detail = "Internal error: " + e.message
+      py.module("sys").stderr.write("[session " + id + "] turn failed: " + e.message + "\n")
+      broadcast(py.dict("type" ~ "failed", "detail" ~ detail))
+      // Close the request in the transcript so history doesn't show an
+      // unanswered message.
+      val _ = py.try(transcript.response(Journal.payload("reply" ~ detail)))
+
+    state = Idle
+    stop.clear()
+    lastActive = Clock.now()
+    this.lock.release()
+
+  private def turnBody(request: Value, prompt: String): Unit =
+    transcript.request(request)
+    val startTime = Clock.now()
 
     val emit: Sink = obj => this.broadcast(obj)
     val channel = new WebInteract(emit, this.stop)
-
-    // An exception out of the agent loop must still end the turn: otherwise
-    // the session stays Active (and locked) for good.
-    val asked = py.try(askAgent(prompt, channel))
-    val turn = match asked
-      case Ok(t)  => t
-      case Err(e) =>
-        broadcast(py.dict("type" ~ "failed", "detail" ~ ("Internal error: " + e.message)))
-        state = Idle
-        stop.clear()
-        lastActive = Clock.now()
-        this.lock.release()
-        return
+    val turn = askAgent(prompt, channel)
 
     val durationMs = ((Clock.now() - startTime) * 1000.0).toInt
     val response = Journal.payload("reply" ~ Session.reply(turn))
@@ -128,10 +136,6 @@ class Session(
     case TurnResult.Failed(detail) =>
       broadcast(py.dict("type" ~ "failed", "detail" ~ detail))
 
-    state = Idle
-    stop.clear()
-    lastActive = Clock.now()
-    this.lock.release()
     transcript.response(response)
 
   private def askAgent(prompt: String, channel: WebInteract): TurnData =
@@ -178,11 +182,14 @@ section Session
     ! this is how the upload's user, and only they, can then use it.
   //]
   def claim(id: String, userId: Int): Unit receives appHome =
-    File.write(os.path.join(dataDir(id), ".owner"), userId.toString)
+    val f = os.path.join(dataDir(id), ".owner")
+    // Never re-assign: a colliding new id must not take over another
+    // user's data folder (ownedBy then refuses the newcomer instead).
+    if !File.exists(f) then File.write(f, userId.toString)
 
   //[ True if the stored session belongs to userId: it has a transcript in
     ! their folder, or its data folder was claimed by them. Session ids are
-    ! guessable (a timestamp and 4 hex digits), so every handler that takes
+    ! guessable (a timestamp and 8 hex digits), so every handler that takes
     ! one checks ownership before using it.
   //]
   def ownedBy(id: String, userId: Int): Bool receives appHome =

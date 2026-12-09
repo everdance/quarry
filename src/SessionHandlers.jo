@@ -131,7 +131,6 @@ class SessionHandlers(
     val schemaBlock =
       if isFirstTurn then buildSchemaBlock(dsListing, session.id)
       else schemaUpdateBlock(dsListing, session.id)
-    File.write(seenSchemaPath(session.id), dsListing)
 
     val uploadsNote =
       if !isFirstTurn then
@@ -147,6 +146,9 @@ class SessionHandlers(
 
     if !session.startTurn(turnReq, fullPrompt) then
       return Response.json(py.dict("error" ~ "session is busy"))
+    // Only once the turn is accepted: a refused message never delivered
+    // this listing, so the next one must still carry the change.
+    File.write(seenSchemaPath(session.id), dsListing)
     Response.json(py.dict("session" ~ session.id))
 
   //[ Return events since cursor `seen`. Never blocks — returns immediately.
@@ -419,7 +421,7 @@ class SessionHandlers(
     sections
 
   private def createSession(user: UserAuth): Session receives appHome =
-    val id      = time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
+    val id      = time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(4)
     val context = new WindowedContext:
       baseSystem = File.read(os.path.join(home, "AGENT.md"))
       initial    = []

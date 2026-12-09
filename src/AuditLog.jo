@@ -80,7 +80,9 @@ section AuditLog
     ! SQL is often multi-line ("SELECT\n  name") or starts with WITH.
   //]
   def opType(sql: String): String =
-    val first = py.module("re").search("^\\W*(\\w+)", sql)
+    // Skip leading whitespace, parens and comments: a word inside a comment
+    // ("-- select rows\nUPDATE …") must not count as the statement's verb.
+    val first = py.module("re").search("^(?:\\s|\\(|--[^\\n]*(?:\\n|$)|/\\*[\\s\\S]*?\\*/)*(\\w+)", sql)
     val word  = if first.isNone then "" else first.group(1).asString.toLower
     if word == "select" then return "select"
     match py.try(DB.isReadQuery(sql))

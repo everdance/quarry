@@ -105,7 +105,7 @@ section UploadHandler
           "rowCount" ~ rowCount
 
   private def mintSessionId(): String =
-    time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(2)
+    time.strftime("%Y%m%dT%H%M%S") + "-" + secrets.token_hex(4)
 
   //[ Return the table names in an existing uploads.db, or [] if the file doesn't exist. //]
   def uploadedTables(dbPath: String): List[String] =
