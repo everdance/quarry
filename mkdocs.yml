@@ -13,6 +13,7 @@ nav:
   - Getting started: getting-started.md
   - Configuration: configuration.md
   - Data sources: data-sources.md
+  - Uploads and changing data: uploads-and-writes.md
   - Users and access: users-and-access.md
   - Security and privacy: security.md
   - Architecture: architecture.md

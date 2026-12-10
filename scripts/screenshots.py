@@ -8,6 +8,14 @@ Settings (environment):
     QUARRY_SHOT_PASSWORD
     QUARRY_SHOT_TABLE_Q    the question for the table shots (default below)
     QUARRY_SHOT_CHART_Q    the question for the chart shots and the GIF
+    QUARRY_SHOT_WRITE=1    also take chat-upload and chat-write (see below)
+
+chat-upload and chat-write CHANGE DATA, so they run only with
+QUARRY_SHOT_WRITE=1, on a throwaway instance set up as in
+docs/contributing.md: the Demo source plus a SQLite source named Warehouse
+made from scripts/fixtures/warehouse.sql. They upload
+scripts/fixtures/supplier_prices_2027.xlsx, update the Demo prices from it
+and copy the Demo products into Warehouse.
 
 Everything the login can see may end up in the images, which are published
 with the docs. Point it at an instance with public data only (the sample
@@ -48,6 +56,16 @@ CHART_Q = os.environ.get(
     "Chart the number of orders per year in the Snowflake TPC-H sample.")
 FINDER_SEARCH = os.environ.get("QUARRY_SHOT_SEARCH", "customer")
 
+WRITE = os.environ.get("QUARRY_SHOT_WRITE", "") == "1"
+UPLOAD_FILE = ROOT / "scripts" / "fixtures" / "supplier_prices_2027.xlsx"
+UPLOAD_Q = ("What's our margin on each product if we bought at the supplier prices "
+            "in the uploaded file? Compare with the current Demo prices.")
+WRITE_QS = [
+    "Set each Demo product's price to its list_price_2027 from the uploaded file.",
+    "Copy every Demo product into the Warehouse products table, with the category "
+    "name instead of its id.",
+]
+
 VIEWPORT = {"width": 1440, "height": 900}
 ANSWER_TIMEOUT_MS = 300_000
 
@@ -59,7 +77,7 @@ REDACT_CSS = """
 """
 
 SHOTS = ["home", "finder-table", "chat-table", "chat-chart", "direct-sql",
-         "datasources", "users", "audit"]
+         "chat-upload", "chat-write", "datasources", "users", "audit"]
 
 
 def log(msg: str) -> None:
@@ -182,6 +200,9 @@ def take_screenshots(only: set[str]) -> None:
             else:
                 log("no chart for the chart question: chat-chart skipped")
 
+        if WRITE and (not only or only & {"chat-upload", "chat-write"}):
+            write_shots(page, only)
+
         if is_admin:
             new_chat(page)                                # a quiet background
             page.evaluate("() => { AppStore.store.dataPane.visible = false; }")
@@ -202,6 +223,29 @@ def take_screenshots(only: set[str]) -> None:
 
         delete_chats(page)
         browser.close()
+
+
+def write_shots(page: Page, only: set[str]) -> None:
+    """Upload an Excel file and ask about it (chat-upload), then update a
+    source from it and copy rows to another source (chat-write)."""
+    new_chat(page)
+    page.set_input_files('input[type="file"]', str(UPLOAD_FILE))
+    try:
+        page.wait_for_selector(".upload-done", timeout=60_000)
+    except Exception:
+        log("the upload failed: chat-upload and chat-write skipped")
+        return
+    log("asking: " + UPLOAD_Q)
+    if not ask(page, UPLOAD_Q):
+        log("no result for the upload question: chat-upload and chat-write skipped")
+        return
+    shot(page, "chat-upload", only)
+    for q in WRITE_QS:
+        log("asking: " + q)
+        if not ask(page, q):
+            log("no result: chat-write skipped")
+            return
+    shot(page, "chat-write", only)
 
 
 def audit_shot(page: Page, only: set[str]) -> None:

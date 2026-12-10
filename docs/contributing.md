@@ -104,6 +104,15 @@ QUARRY_SHOT_USER=… QUARRY_SHOT_PASSWORD=… make screenshots
 - **Everything that login can see may end up in published images.** Use an instance with public data only, such as the Snowflake, Databricks and ClickHouse samples. Hosts and account IDs are blurred; names, tables and results aren't.
 - **It asks its questions live,** so look at the images before committing them. It deletes the chats it creates.
 - `--only NAME …` retakes some shots, `--no-gif` skips the GIF, and `--gif-only` takes only the GIF.
+- **`chat-upload` and `chat-write` change data,** so they're taken only with `QUARRY_SHOT_WRITE=1`. Run them on a throwaway instance (`QUARRY_DATA_DIR` set to an empty folder) that has the Demo source and a SQLite source with id `warehouse`, made from the fixture:
+
+    ```bash
+    sqlite3 /tmp/warehouse.db < scripts/fixtures/warehouse.sql   # then add it in Data Sources
+    QUARRY_SHOT_WRITE=1 QUARRY_SHOT_SEARCH=product QUARRY_SHOT_USER=admin QUARRY_SHOT_PASSWORD=… \
+      python scripts/screenshots.py --only chat-upload chat-write --no-gif
+    ```
+
+    They upload `scripts/fixtures/supplier_prices_2027.xlsx`, update the Demo prices from it, and copy the Demo products into Warehouse.
 
 ## Plans
 
