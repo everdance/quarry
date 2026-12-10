@@ -23,12 +23,25 @@ The process isn't an OS-level sandbox, such as a container or seccomp; the bound
 Every statement from the agent goes through these checks, inside the trusted runtime, before it reaches the database:
 
 1. It must parse ([sqlglot](https://github.com/tobymao/sqlglot), in the source's own dialect).
-2. DDL is always refused: `CREATE`, `DROP`, `ALTER`, `TRUNCATE`.
-3. The statement must match the operation: `SELECT` for `query`, `INSERT`/`UPDATE`/`DELETE` for `mutate`.
+2. The statement must match the operation. `query` takes only a read: a `SELECT`, a `UNION` or other set query, or a `WITH … SELECT`. `mutate` takes only `INSERT`, `UPDATE` or `DELETE`.
+3. Statements that change the schema or the session are refused anywhere in the statement, for both operations. These include `CREATE`, `DROP`, `ALTER`, `TRUNCATE`, `MERGE`, `COPY`, `SET`, `USE`, `PRAGMA`, `ATTACH`, `GRANT`, transaction control and `SELECT … INTO`. A `query` that changes data inside a CTE, such as `WITH d AS (DELETE … RETURNING *) SELECT …`, is refused too.
 4. Every table it touches is found, including in subqueries, CTEs and `UNION`s. Each is resolved to its full name and must be inside what the user may access: the source's scope, narrowed by their grant.
 5. Quarry's own tables (`_sa_…`) are refused.
 
-Direct SQL from the query editor goes through the same checks and is limited to `SELECT`.
+Direct SQL from the query editor goes through the same checks and is limited to reads.
+
+For SQLite, PostgreSQL, MySQL and ClickHouse, `query` also runs on a **read-only connection**, so the database itself refuses a write the checks missed:
+
+| Kind | How |
+|---|---|
+| SQLite | The file is opened read-only (`mode=ro`) |
+| PostgreSQL | Every transaction is read-only (psycopg2's `readonly` session mode) |
+| MySQL | `SET SESSION TRANSACTION READ ONLY` |
+| ClickHouse | The `readonly = 2` setting |
+
+Snowflake, BigQuery and Databricks have no such session switch, so for them the account's privileges are the only limit below the checks.
+
+**What the checks can't see:** a function that writes, such as a stored procedure called from inside a `SELECT`, parses as a read. On a read-only connection the database still refuses the write. On the other kinds, only the account's privileges stop it.
 
 ![The query editor, open on the agent's SQL](assets/screenshots/direct-sql.png)
 
@@ -59,6 +72,8 @@ If query results must not leave your network, use a provider and model you're al
 
 - Passwords are stored as bcrypt hashes.
 - Signing in sets an `HttpOnly` cookie that lasts 24 hours. Changing or resetting a password signs out the user's other sessions.
+- Sign-in attempts are limited to 10 a minute per username. Past that, the server answers "too many attempts" until the minute is up, even for the right password.
+- Each chat belongs to the user who started it. Its messages, results, files and uploads are refused to everyone else, admins included.
 - Messages, direct queries and uploads are rate-limited per user (20 a minute).
 - Admins can read an [audit log](users-and-access.md#audit-log) of every SQL statement run against a data source.
 
@@ -66,5 +81,7 @@ If query results must not leave your network, use a provider and model you're al
 
 - **Serve it over HTTPS.** Quarry itself speaks plain HTTP. Beyond your own machine, put it behind a reverse proxy that terminates TLS, such as Caddy, nginx or a cloud load balancer.
 - **Protect `admin.db`.** Data source passwords, tokens and service-account keys are stored in it in plain text. In Docker it's in the `/data` volume. Restrict access to the volume and to its backups.
-- **Use least-privilege database accounts,** read-only where you don't need writes.
+- **Use least-privilege database accounts,** read-only where you don't need writes. For Snowflake, BigQuery and Databricks this is the only database-side limit.
+
+Found a security problem? See [SECURITY.md](https://github.com/everdance/quarry/blob/main/SECURITY.md) for how to report it privately.
 - **Choose `ADMIN_PASSWORD` like any admin password.** Natively, the server listens on `127.0.0.1` by default; the Docker image listens on all interfaces.
