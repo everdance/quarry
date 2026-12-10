@@ -2,6 +2,7 @@
 # Preview locally:  pip install mkdocs-material && mkdocs serve
 site_name: Quarry
 site_description: Chat with your databases, through an agent that can only touch the tables you allow.
+site_url: https://everdance.github.io/quarry/
 repo_url: https://github.com/everdance/quarry
 repo_name: everdance/quarry
 edit_uri: edit/main/docs/

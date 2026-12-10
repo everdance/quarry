@@ -40,6 +40,8 @@ docker run -d -p 8765:8765 -v quarry-data:/data --env-file .env ghcr.io/everdanc
 
 ## Documentation
 
+Read it on the docs site, **<https://everdance.github.io/quarry/>**, or in [`docs/`](docs/):
+
 - [Getting started](docs/getting-started.md): Docker, native install, first steps
 - [Configuration](docs/configuration.md): the LLM, settings, where state lives
 - [Data sources](docs/data-sources.md): each kind's fields, scope syntax, the permissions to grant
