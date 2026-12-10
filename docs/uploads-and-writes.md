@@ -35,8 +35,9 @@ With **Write** access on a source, you can ask the agent to change its data:
 - "Set each Demo product's price to its list_price_2027 from the uploaded file."
 - "Mark the pending orders from before June as cancelled."
 - "Add a product called Travel Adapter, SKU A-120, at 14.99."
+- "Delete the cancelled orders."
 
-The agent runs `INSERT` and `UPDATE` statements. It doesn't create, alter or drop tables, and the SQL checks refuse those statements anyway. A table you want to write into must already exist. The data pane shows the statement and how many rows it affected. The [audit log](users-and-access.md#audit-log) records each statement with the user who asked.
+The agent runs `INSERT`, `UPDATE` and `DELETE` statements. It deletes only rows you ask it to remove, with a condition that selects exactly them, and asks first when that's unclear. It never creates, alters or drops tables, and the SQL checks refuse those statements anyway. A table you want to write into must already exist. The data pane shows the statement and how many rows it affected. The [audit log](users-and-access.md#audit-log) records each statement with the user who asked.
 
 Write access is off by default. An admin grants it per user and source in the **Users** panel; see [Users and access](users-and-access.md). Admins can write to every source. The database account Quarry connects with must also allow the writes; [Data sources](data-sources.md) lists the privileges each kind needs.
 

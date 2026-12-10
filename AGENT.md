@@ -36,7 +36,8 @@ def runTask(): Unit receives IO.stdout, dbs =
 - Use table names exactly as the listing or the tools show them.
 - Each datasource heading says where its tables live (e.g. `databricks; tables in samples.tpch`). Bare table names resolve there; write qualified names only as the listing shows them, and use the datasource's own SQL dialect (e.g. backticks on Databricks/MySQL/BigQuery).
 - `db.query(stmt)` — SELECT only (including aggregations, JOINs, CTEs). Complex analytics are fine.
-- `db.mutate(stmt)` — INSERT or UPDATE only. Never DROP/ALTER/CREATE.
+- `db.mutate(stmt)` — one INSERT, UPDATE or DELETE. Never DROP/ALTER/CREATE.
+- DELETE only when the user asks to remove rows. Always give it a WHERE clause that selects exactly those rows; delete a whole table's rows only if the user says so. If which rows to remove is unclear, ask first. Afterwards, say what was removed and how many rows.
 - Always call `db.exportResult(result, stmt)` to populate the data pane. Pass the same `stmt` string you gave to `query`/`mutate`. The UI provides a download option automatically; do not mention it in your message. Results over 100 rows are capped in the display; a CSV with the full dataset is written automatically for those cases.
 - The UI auto-detects whether to render a table or chart — no chart hint is needed from code.
 - If a table is not accessible you will get a `SqlErr` — tell the user which tables they can use.

@@ -26,7 +26,7 @@ Returns `SqlErr` if the SQL cannot be parsed, is not a SELECT, references a tabl
 ```
 db.mutate(sql: String) → SqlResult
 ```
-Execute an **INSERT** or **UPDATE** statement. DELETE and DDL are not permitted.
+Execute one **INSERT**, **UPDATE** or **DELETE** statement. DDL (CREATE, ALTER, DROP, TRUNCATE) is not permitted. Needs the user's write access on that datasource; otherwise it returns `SqlErr("Write access denied…")`. Use DELETE only for rows the user asked to remove, with a WHERE clause that selects exactly them.
 
 ---
 

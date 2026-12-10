@@ -8,7 +8,7 @@ Chat with your databases. Ask a question in plain English: Quarry's agent finds 
 
 - **Seven kinds of database:** SQLite, PostgreSQL, MySQL, ClickHouse, Snowflake, Databricks and BigQuery. One chat can query several at once.
 - **Your own files:** drop a CSV or Excel file into a chat and ask about it on its own or together with your databases.
-- **Changes, not just answers:** with write access, have the agent update rows, apply values from an uploaded file, or copy data from one source into another, even across kinds of database.
+- **Changes, not just answers:** with write access, have the agent add, update or delete rows, apply values from an uploaded file, or copy data from one source into another, even across kinds of database.
 - **Built for warehouses:** a scope per source (`sales, analytics.*, !staging_*`), a cached catalog, and tools the agent uses to search thousands of tables instead of reading them all.
 - **A sandbox that's checked by a compiler:** the agent's programs compile against a single database interface, so they can't import, open files or reach the network. Every statement is then parsed and checked against the user's access before it runs.
 - **Per-user access:** Full, Limited (patterns) or None per source, with a separate write permission, and an audit log of every statement.

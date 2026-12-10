@@ -122,6 +122,27 @@ def runTask(): Unit receives IO.stdout, dbs =
   case SqlErr(msg)    => println "Error: " + msg
 ```
 
+## Delete cancelled orders (write permission required)
+
+Only when the user asked to remove these rows. The WHERE clause selects exactly them.
+
+```Jo
+namespace sandbox.guest
+import sandbox.api.*
+
+def runTask(): Unit receives IO.stdout, dbs =
+  val db   = dbs["mydb"]
+  val stmt = """
+    DELETE FROM orders
+    WHERE status = 'cancelled'
+  """
+  val result = db.mutate(stmt)
+  db.exportResult(result, stmt)
+  match result
+  case SqlOk(_, _, n) => println "Deleted " + n.toString + " row(s)"
+  case SqlErr(msg)    => println "Error: " + msg
+```
+
 ## Revenue by category (aggregation — UI auto-renders as chart)
 
 ```Jo
