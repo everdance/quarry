@@ -7,6 +7,10 @@
 # Databricks connector (sandbox/tests/integration/fakes/databricks_fake.py).
 fakesnow>=0.14
 
+# Writes the .xlsx files the upload tests read (Quarry itself reads Excel
+# with python-calamine).
+openpyxl>=3.1
+
 # Screenshots for the docs (scripts/screenshots.py, make screenshots); after
 # installing, run once: python -m playwright install chromium
 playwright>=1.48

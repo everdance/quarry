@@ -36,7 +36,9 @@ section UploadHandler
     val sqlite3 = py.module("sqlite3")
     val lower   = filename.toLower()
     val raw =
-      if lower.endsWith(".xlsx") || lower.endsWith(".xls") then pandas.read_excel(savedPath)
+      // calamine reads both .xlsx and the old binary .xls (pandas has
+      // deprecated its xlrd reader for .xls).
+      if lower.endsWith(".xlsx") || lower.endsWith(".xls") then pandas.read_excel(savedPath, engine = "calamine")
       else pandas.read_csv(savedPath)
     // Header cells can be numbers or dates (a column per year: 2025, 2026),
     // which pandas keeps as int or datetime labels. Column names are text
