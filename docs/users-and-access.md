@@ -26,7 +26,7 @@ For each user and data source, an admin picks one of:
 | **Limited** | Only tables matching the grant's patterns, within the source's scope |
 | **None** | Nothing: the source doesn't appear for them at all |
 
-A separate **Write** checkbox lets the agent run `INSERT`, `UPDATE` and `DELETE` for that user on the tables they can see. Without it, they can only read.
+A separate **Write** checkbox lets the agent change data for that user on the tables they can see: add, update and delete rows, or copy them in from another source. Without it, they can only read. See [Uploads and changing data](uploads-and-writes.md).
 
 **A user with no grant on a source can read all of it and write none of it.** To keep a source from a user, set it to **None**.
 

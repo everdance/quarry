@@ -222,6 +222,10 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
         Status.BadRequest)
 
     val hostRaw  = body.get("host", "").asString
+    // A SQLite source without its file path has no DSN, and the sandbox
+    // can't build its driver, which fails every program in every chat.
+    if kind == "sqlite" && hostRaw.trim == "" then
+      return Response.json(py.dict("error" ~ "A SQLite source needs its file path."), Status.BadRequest)
     val port     = body.get("port", 0).asInt
     val username = body.get("username", "").asString
     // The edit form never prefills secrets: blank means "keep the stored one".

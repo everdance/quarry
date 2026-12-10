@@ -6,7 +6,9 @@ Chat with your databases. Ask a question in plain English: Quarry's agent finds 
 
 ## Features
 
-- **Seven kinds of database:** SQLite, PostgreSQL, MySQL, ClickHouse, Snowflake, Databricks and BigQuery. One chat can query several at once, plus CSV and Excel files you drop in.
+- **Seven kinds of database:** SQLite, PostgreSQL, MySQL, ClickHouse, Snowflake, Databricks and BigQuery. One chat can query several at once.
+- **Your own files:** drop a CSV or Excel file into a chat and ask about it on its own or together with your databases.
+- **Changes, not just answers:** with write access, have the agent add, update or delete rows, apply values from an uploaded file, or copy data from one source into another, even across kinds of database.
 - **Built for warehouses:** a scope per source (`sales, analytics.*, !staging_*`), a cached catalog, and tools the agent uses to search thousands of tables instead of reading them all.
 - **A sandbox that's checked by a compiler:** the agent's programs compile against a single database interface, so they can't import, open files or reach the network. Every statement is then parsed and checked against the user's access before it runs.
 - **Per-user access:** Full, Limited (patterns) or None per source, with a separate write permission, and an audit log of every statement.
@@ -18,6 +20,8 @@ Chat with your databases. Ask a question in plain English: Quarry's agent finds 
 | ![The table finder: sources, schemas and table counts](docs/assets/screenshots/home.png) | ![A question answered with a table of the top customers](docs/assets/screenshots/chat-table.png) |
 | **Charts from any result** | **Any table's columns and first rows** |
 | ![Orders per year as a bar chart](docs/assets/screenshots/chat-chart.png) | ![A Databricks table's columns, with its first rows previewed](docs/assets/screenshots/finder-table.png) |
+| **Questions about an uploaded spreadsheet** | **Updates and copies between sources** |
+| ![Margins from an uploaded Excel price list, compared with prices in the Demo database](docs/assets/screenshots/chat-upload.png) | ![Updating prices from the uploaded file, then copying the products into a second database](docs/assets/screenshots/chat-write.png) |
 
 ## Quick start
 
@@ -39,6 +43,7 @@ docker run -d -p 8765:8765 -v quarry-data:/data --env-file .env ghcr.io/everdanc
 - [Getting started](docs/getting-started.md): Docker, native install, first steps
 - [Configuration](docs/configuration.md): the LLM, settings, where state lives
 - [Data sources](docs/data-sources.md): each kind's fields, scope syntax, the permissions to grant
+- [Uploads and changing data](docs/uploads-and-writes.md): CSV and Excel files, updates, copying between sources
 - [Users and access](docs/users-and-access.md): roles, grants, the audit log
 - [Security and privacy](docs/security.md): the sandbox, the SQL checks, what the LLM provider sees
 - [Architecture](docs/architecture.md): how a question becomes an answer

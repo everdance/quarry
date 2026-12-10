@@ -56,6 +56,7 @@ Natively, state lives in `data/` and `logs/` inside the checkout. A variable you
 3. **Add your own database.** As `admin`, open **Data Sources** from the database icon in the sidebar footer. See [Data sources](data-sources.md) for each kind's fields and the permissions its account needs.
 4. **Add users.** Open the **Users** panel. A new user can read every data source but write to none until you say otherwise. See [Users and access](users-and-access.md).
 5. **Upload a file.** Drop a CSV or Excel file on the chat, or paste one. It becomes a table you can query with the rest, for that chat only.
+6. **Change data.** With write access, ask the agent to update rows, or to copy rows from one source into another. See [Uploads and changing data](uploads-and-writes.md).
 
 ## Checking it's up
 
