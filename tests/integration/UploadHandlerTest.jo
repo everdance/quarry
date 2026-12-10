@@ -31,6 +31,26 @@ def uploadHandlerSuite(): Unit receives thisSuite =
       cleanup(csvPath)
       cleanup(dbPath)
 
+    test: "parse keeps numeric Excel headers as text column names", () =>
+      // A header row like `product | 2025 | 2026`: Excel stores the years as
+      // numbers, which pandas keeps as int column labels.
+      val pd      = py.module("pandas")
+      val xlsx    = tmpFilePath() + ".xlsx"
+      val frame   = pd.DataFrame(py.list(py.list("Widget", 10, 12)),
+                                 columns = py.list("product", 2025, 2026))
+      val _ = frame.to_excel(xlsx, index = false)
+      val dbPath  = tmpFilePath()
+      val cols ~ rowCount = UploadHandler.parse(xlsx, "sales.xlsx", "sales", dbPath)
+      checkEquals("columns", cols, ["product", "2025", "2026"])
+      checkEquals("rows", rowCount, 1)
+      val conn = py.module("sqlite3").connect(dbPath)
+      val got  = conn.execute("SELECT \"2025\", \"2026\" FROM sales").fetchone()
+      conn.close()
+      checkEquals("2025 value", got[0].asInt, 10)
+      checkEquals("2026 value", got[1].asInt, 12)
+      cleanup(xlsx)
+      cleanup(dbPath)
+
     test: "uploadedTables returns table names after parse", () =>
       val csvPath = writeTmpCsv("x,y\n1,2\n")
       val dbPath  = tmpFilePath()

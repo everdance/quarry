@@ -35,9 +35,13 @@ section UploadHandler
     val pandas  = py.module("pandas")
     val sqlite3 = py.module("sqlite3")
     val lower   = filename.toLower()
-    val df =
+    val raw =
       if lower.endsWith(".xlsx") || lower.endsWith(".xls") then pandas.read_excel(savedPath)
       else pandas.read_csv(savedPath)
+    // Header cells can be numbers or dates (a column per year: 2025, 2026),
+    // which pandas keeps as int or datetime labels. Column names are text
+    // from here on: in SQLite and in the list returned to the client.
+    val df = raw.rename(columns = py.module("builtins").str)
 
     val rowCount = py.module("builtins").len(df).asInt
     val conn     = sqlite3.connect(dbPath)
