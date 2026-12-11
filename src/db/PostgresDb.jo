@@ -11,12 +11,16 @@ namespace admin.db
 
 import admin.DataSource
 
-class PostgresAdapter(ds: DataSource)
+//[ readOnly: every transaction is read-only, so the database itself refuses
+  ! a write the guard missed (the server only reads; DB.connect).
+//]
+class PostgresAdapter(ds: DataSource, readOnly: Bool = false)
   private val port   = if ds.port != 0 then ds.port else 5432
   private val defaultSchema = if ds.schema != "" then ds.schema else "public"
   private val conn   =
     val c = py.module("psycopg2").connect(host=ds.host, user=ds.user, password=ds.password,
                                           dbname=ds.database, port=port)
+    if readOnly then c.set_session(readonly = true)
     val cur = c.cursor()
     // Bare names must resolve where the access check assumes (defaultNamespace).
     cur.execute("SET search_path TO \"" + defaultSchema.replace("\"", "\"\"") + "\"")

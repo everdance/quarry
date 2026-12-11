@@ -308,6 +308,8 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     // Settings may point elsewhere now: drop the old metadata. Connecting and
     // loading the schema happen in the background (onSaved), so saving never
     // waits on the source; the status endpoint reports it as checking.
+    // Pooled connections were opened with the old settings.
+    db.dropPool(id)
     db.evictSchema(id)
     onSaved(id)
     Response.json(py.dict("ok" ~ true, "id" ~ id))
@@ -328,6 +330,7 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
     val _ = conn.execute("DELETE FROM _sa_user_access WHERE ds_id = ?", py.list(id))
     conn.commit()
     conn.close()
+    db.dropPool(id)
     db.evictSchema(id)
     val newList = DatasourceRepo.loadAll(this.dsn, appHome)
     db.setDatasources(newList)

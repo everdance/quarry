@@ -25,12 +25,12 @@ Every statement from the agent goes through these checks, inside the trusted run
 1. It must parse ([sqlglot](https://github.com/tobymao/sqlglot), in the source's own dialect).
 2. The statement must match the operation. `query` takes only a read: a `SELECT`, a `UNION` or other set query, or a `WITH … SELECT`. `mutate` takes only `INSERT`, `UPDATE` or `DELETE`.
 3. Statements that change the schema or the session are refused anywhere in the statement, for both operations. These include `CREATE`, `DROP`, `ALTER`, `TRUNCATE`, `MERGE`, `COPY`, `SET`, `USE`, `PRAGMA`, `ATTACH`, `GRANT`, transaction control and `SELECT … INTO`. A `query` that changes data inside a CTE, such as `WITH d AS (DELETE … RETURNING *) SELECT …`, is refused too.
-4. Every table it touches is found, including in subqueries, CTEs and `UNION`s. Each is resolved to its full name and must be inside what the user may access: the source's scope, narrowed by their grant.
+4. Every table it touches is found, including in subqueries, CTEs and `UNION`s. Each is resolved to its full name and must be inside what the user may access: the source's scope, narrowed by their grant. A name counts as a CTE only where that CTE is in scope, and the target of an `INSERT`, `UPDATE` or `DELETE` is always a table.
 5. Quarry's own tables (`_sa_…`) are refused.
 
 Direct SQL from the query editor goes through the same checks and is limited to reads.
 
-For SQLite, PostgreSQL, MySQL and ClickHouse, `query` also runs on a **read-only connection**, so the database itself refuses a write the checks missed:
+For SQLite, PostgreSQL, MySQL and ClickHouse, `query` and the query editor also run on a **read-only connection**, so the database itself refuses a write the checks missed. So do the server's own reads (schema loads, the table finder):
 
 | Kind | How |
 |---|---|

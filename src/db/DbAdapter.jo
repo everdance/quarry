@@ -97,26 +97,64 @@ def parseSql(sql: String, dialect: String): py.Dynamic =
   else sqlglot.parse_one(sql, read = dialect)
 
 //[ Every table a parsed statement references (subqueries, CTE bodies,
-  ! UNIONs), resolved against ns and deduplicated. Unqualified names of the
-  ! statement's own CTEs are skipped: they are not tables.
+  ! UNIONs), resolved against ns and deduplicated. A name that refers to a
+  ! CTE in scope where it is used is skipped: it is not a table.
 //]
 def referencedTables(ast: py.Dynamic, ns: SqlNamespace): List[SqlTableRef] =
   val exp = py.module("sqlglot.expressions")
-  var ctes: List[String] = []
-  for cte in py.iter(ast.find_all(exp.CTE)) do
-    ctes = ctes + cte.alias.asString.toLower
   var seen: List[String] = []
   var refs: List[SqlTableRef] = []
   for t in py.iter(ast.find_all(exp.Table)) do
     val name    = t.name.asString
     val schema  = t.db.asString
     val catalog = t.catalog.asString
-    if name != "" && !(schema == "" && catalog == "" && ctes.contains(name.toLower)) then
+    if name != "" && !isCteRef(t) then
       val full = ns.resolve(new SqlTableRef(catalog, schema, name))
       if !seen.contains(full.qualified.toLower) then
         seen = seen + full.qualified.toLower
         refs = refs + full
   refs
+
+//[ Does table node t name a CTE visible where it is used? Only an
+  ! unqualified name can. Walking up from t: a WITH on an enclosing query
+  ! makes its CTEs visible; inside a CTE's own body only the CTEs before it
+  ! are (all of them under RECURSIVE). The target of an INSERT, UPDATE or
+  ! DELETE is always a table. A CTE in some other subquery hides nothing:
+  ! `SELECT * FROM secret WHERE 1 IN (WITH secret AS (…) …)` reads the real
+  ! secret. Mirrors sandbox.guard.SqlGuard.isCteRef.
+//]
+def isCteRef(t: py.Dynamic): Bool =
+  if t.db.asString != "" || t.catalog.asString != "" then return false
+  val b      = py.module("builtins")
+  val exp    = py.module("sqlglot.expressions")
+  val op     = py.module("operator")
+  val name   = t.name.asString.toLower
+  val dmlList = py.list()
+  dmlList.append(exp.Insert)
+  dmlList.append(exp.Update)
+  dmlList.append(exp.Delete)
+  val dml    = b.tuple(dmlList)
+  var child  = t
+  var node   = t.parent
+  while !node.isNone do
+    if b.isinstance(node, exp.With).asBool then
+      val recursive = b.bool(node.args.get("recursive")).asBool
+      var visible = true
+      for cte in py.iter(node.expressions) do
+        if !recursive && op.is_(cte, child).asBool then visible = false
+        if visible && cte.alias.asString.toLower == name then return true
+    else if b.isinstance(node, dml).asBool && op.is_(node.args.get("this"), child).asBool then
+      return false
+    else
+      // sqlglot 30 calls the arg with_; older versions with.
+      val w0 = node.args.get("with_")
+      val w  = if w0.isNone then node.args.get("with") else w0
+      if !w.isNone && !op.is_(w, child).asBool then
+        for cte in py.iter(w.expressions) do
+          if cte.alias.asString.toLower == name then return true
+    child = node
+    node  = node.parent
+  false
 
 //[ Qualified tables sql references, sorted; [] when it does not parse. //]
 def tablesIn(sql: String, ns: SqlNamespace): List[String] =
@@ -526,11 +564,13 @@ end
   ! Err("pool exhausted"). On success it performs a liveness ping (SELECT 1);
   ! if the connection is stale it is discarded and a fresh one is opened.
   ! release() returns a connection to the idle list and unblocks a waiter.
+  ! shutdown() retires the pool (its source was edited or deleted).
 //]
 class ConnPool(ds: DataSource)
   private val sem  = py.module("threading").Semaphore(ds.poolSize)
   private val lock = threading.Lock()
   private var idle: List[DbAdapter] = []
+  private var closed = false
 
   def acquire(): Result[DbAdapter, String] =
     val acquired = sem.acquire(py.dynamic(true), py.dynamic(5.0)).asBool
@@ -544,7 +584,7 @@ class ConnPool(ds: DataSource)
     lock.release()
 
     val db = match candidate
-      case None => DB.connect(ds) rescue Err(msg) =>
+      case None => DB.connect(ds, true) rescue Err(msg) =>
           sem.release()
           return Err(msg)
       case Some(conn) =>
@@ -553,7 +593,7 @@ class ConnPool(ds: DataSource)
         if alive then conn
         else
           conn.close()
-          DB.connect(ds) rescue Err(msg) =>
+          DB.connect(ds, true) rescue Err(msg) =>
             sem.release()
             return Err(msg)
 
@@ -561,9 +601,22 @@ class ConnPool(ds: DataSource)
 
   def release(db: DbAdapter): Unit =
     lock.acquire()
-    idle = idle + db
+    val keep = !closed
+    if keep then idle = idle + db
     lock.release()
     sem.release()
+    if !keep then
+      val _ = py.try(db.close())
+
+  //[ Close the idle connections; one still in use closes when released. //]
+  def shutdown(): Unit =
+    lock.acquire()
+    closed = true
+    val toClose = idle
+    idle = []
+    lock.release()
+    for c in toClose do
+      val _ = py.try(c.close())
 end
 
 //[ Per-process connection pool manager. Snowflake and Databricks with
@@ -605,7 +658,7 @@ class DbPool(initialDatasources: List[DataSource], metaDsn: String)
     if (ds.kind == "snowflake" || ds.kind == "databricks") && ds.poolSize > 0 then
       pool(ds).acquire()
     else
-      DB.connect(ds)
+      DB.connect(ds, true)
 
   //[ Ping a datasource by ID. Opens a connection and calls ping() on it. //]
   def ping(dsId: String): Bool ~ String =
@@ -741,6 +794,18 @@ class DbPool(initialDatasources: List[DataSource], metaDsn: String)
   def schemas(): List[DsSchema] =
     schemaCache.getAll(activeDatasources)
 
+  //[ Retire a datasource's connection pool (edited or deleted source): the
+    ! next open() builds one from its current settings.
+  //]
+  def dropPool(dsId: String): Unit =
+    poolLock.acquire()
+    val old = poolRegistry.getOpt(dsId)
+    poolRegistry = poolRegistry.remove(dsId)
+    poolLock.release()
+    match old
+    case Some(p) => p.shutdown()
+    case None    => pass
+
   //[ Forget a datasource's schema, cached and stored (deleted or edited source). //]
   def evictSchema(dsId: String): Unit =
     schemaCache.evict(dsId)
@@ -783,19 +848,24 @@ section DB
       case Err(e) => abort("DB.open: cannot connect to " + dsn + ": " + e.message)
       case Ok(conn) => conn
 
-  //[ Open a raw (unpooled) connection. Each adapter constructs its own connection. //]
-  def connect(ds: DataSource): Result[DbAdapter, String] =
+  //[ Open a raw (unpooled) connection. Each adapter constructs its own connection.
+    ! readOnly: SQLite, PostgreSQL, MySQL and ClickHouse connect read-only, so
+    ! the database refuses a write the guard missed. The server (DbPool) always
+    ! asks for it; tests leave it off to set up tables with exec().
+    ! Snowflake, Databricks and BigQuery have no read-only connection.
+  //]
+  def connect(ds: DataSource, readOnly: Bool = false): Result[DbAdapter, String] =
     match ds.kind
     case "sqlite" =>
-      match py.try(new SqliteAdapter(ds))
+      match py.try(new SqliteAdapter(ds, readOnly))
       case Err(e) => Err(e.message)
       case Ok(a)  => Ok(a)
     case "postgres" =>
-      match py.try(new PostgresAdapter(ds))
+      match py.try(new PostgresAdapter(ds, readOnly))
       case Err(e) => Err("Cannot connect to PostgreSQL: " + e.message)
       case Ok(a)  => Ok(a)
     case "mysql" =>
-      match py.try(new MysqlAdapter(ds))
+      match py.try(new MysqlAdapter(ds, readOnly))
       case Err(e) => Err("Cannot connect to MySQL: " + e.message)
       case Ok(a)  => Ok(a)
     case "bigquery" =>
@@ -807,7 +877,7 @@ section DB
       case Err(e) => Err("Cannot connect to Snowflake: " + e.message)
       case Ok(a)  => Ok(a)
     case "clickhouse" =>
-      match py.try(new ClickhouseAdapter(ds))
+      match py.try(new ClickhouseAdapter(ds, readOnly))
       case Err(e) => Err("Cannot connect to ClickHouse: " + e.message)
       case Ok(a)  => Ok(a)
     case "databricks" =>

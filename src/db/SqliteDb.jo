@@ -11,10 +11,16 @@ namespace admin.db
 
 import admin.DataSource
 
-class SqliteAdapter(ds: DataSource)
+//[ readOnly: open the file read-only, so SQLite itself refuses a write the
+  ! guard missed (the server only reads; DB.connect).
+//]
+class SqliteAdapter(ds: DataSource, readOnly: Bool = false)
   private val conn: SqliteConn =
     val path = ds.dsn.split("///")[1]
-    py.module("sqlite3").connect(path, autocommit=true).cast[SqliteConn]
+    if readOnly then
+      val target = "file:" + py.module("urllib.parse").quote(path).asString + "?mode=ro"
+      py.module("sqlite3").connect(target, uri = true, autocommit = true).cast[SqliteConn]
+    else py.module("sqlite3").connect(path, autocommit = true).cast[SqliteConn]
 
   view DbAdapter
 

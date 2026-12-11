@@ -208,20 +208,55 @@ section SqlGuard
     else sqlglot.parse_one(sql, read = dialect)
 
   //[ Every Table node in the AST (subqueries, CTE bodies, UNIONs, DML targets)
-    ! as written. Unqualified names that refer to a CTE of the statement are
-    ! skipped: they are not tables.
+    ! as written. A name that refers to a CTE in scope where it is used is
+    ! skipped: it is not a table.
   //]
   private def referencedTables(ast: py.Dynamic, expMod: py.Dynamic): List[TableRef] =
-    var ctes: List[String] = []
-    for cte in py.iter(ast.find_all(expMod.CTE)) do
-      ctes = ctes + cte.alias.asString.toLower
     var result: List[TableRef] = []
     for t in py.iter(ast.find_all(expMod.Table)) do
       val name    = t.name.asString
       val schema  = t.db.asString
       val catalog = t.catalog.asString
-      val isCte   = schema == "" && catalog == "" && ctes.contains(name.toLower)
-      if name != "" && !isCte then result = result + new TableRef(catalog, schema, name)
+      if name != "" && !isCteRef(t, expMod) then result = result + new TableRef(catalog, schema, name)
     result
+
+  //[ Does table node t name a CTE visible where it is used? Only an
+    ! unqualified name can. Walking up from t: a WITH on an enclosing query
+    ! makes its CTEs visible; inside a CTE's own body only the CTEs before it
+    ! are (all of them under RECURSIVE). The target of an INSERT, UPDATE or
+    ! DELETE is always a table. A CTE in some other subquery hides nothing:
+    ! `SELECT * FROM secret WHERE 1 IN (WITH secret AS (…) …)` reads the
+    ! real secret. Mirrors admin.db.isCteRef.
+  //]
+  private def isCteRef(t: py.Dynamic, expMod: py.Dynamic): Bool =
+    if t.db.asString != "" || t.catalog.asString != "" then return false
+    val b    = py.module("builtins")
+    val op   = py.module("operator")
+    val name = t.name.asString.toLower
+    val dml  = typesOf(expMod, ["Insert", "Update", "Delete"])
+    var child = t
+    var node  = t.parent
+    while !node.isNone do
+      if b.isinstance(node, expMod.With).asBool then
+        val recursive = b.bool(node.args.get("recursive")).asBool
+        var visible = true
+        for cte in py.iter(node.expressions) do
+          if !recursive && op.is_(cte, child).asBool then visible = false
+          if visible && cte.alias.asString.toLower == name then return true
+      else if b.isinstance(node, dml).asBool && op.is_(node.args.get("this"), child).asBool then
+        return false
+      else
+        val w = withOf(node)
+        if !w.isNone && !op.is_(w, child).asBool then
+          for cte in py.iter(w.expressions) do
+            if cte.alias.asString.toLower == name then return true
+      child = node
+      node  = node.parent
+    false
+
+  // The WITH clause of a query node, or None (sqlglot 30 calls the arg with_).
+  private def withOf(node: py.Dynamic): py.Dynamic =
+    val w = node.args.get("with_")
+    if w.isNone then node.args.get("with") else w
 
 end
