@@ -14,10 +14,10 @@ bcrypt>=4.0
 # yaml
 pyyaml>=6.0.3
 
-# CSV / Excel parsing for user data uploads
-pandas>=2.0
-openpyxl>=3.1
-xlrd>=2.0
+# CSV / Excel parsing for user data uploads. calamine reads .xlsx and .xls
+# (pandas' engine="calamine", added in pandas 2.2).
+pandas>=2.2
+python-calamine>=0.2
 
 # PostgreSQL driver (optional — only needed for postgres data sources)
 psycopg2-binary>=2.9

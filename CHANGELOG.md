@@ -5,7 +5,8 @@ The release workflow uses the section for a tag's version as that release's note
 ## Unreleased
 
 ### Fixed
-- `.xls` uploads work: the Excel reader for the old format (`xlrd`) was missing, so they failed with a parse error. `.xlsx` was unaffected.
+- Excel uploads whose header row has numbers or dates in it (such as a column per year) no longer fail with "expected Python str, got int". Those column names are kept as text.
+- `.xls` uploads work: they failed with a parse error because no reader for the old format was installed. Excel files, `.xls` and `.xlsx`, are now read with calamine (`python-calamine`), which replaces `openpyxl`; pandas 2.2 or later is required.
 - Saving a SQLite data source without its file path is refused. Such a source used to break every program in every chat.
 - `provider` in `config.yml` now decides which LLM service is used. With `provider: anthropic` and an `OPENAI_API_KEY` also set, Quarry used to talk to OpenAI.
 - Natively, variables already set in the environment win over `.env` (they used to be overwritten).
