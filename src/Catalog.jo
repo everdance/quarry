@@ -223,7 +223,7 @@ class Catalog(db: DbPool, user: UserAuth, uploadsPath: String)
         id = "__uploads__", name = "Uploaded data", kind = "sqlite", dsn = "sqlite:///" + uploadsPath,
         host = "", port = 0, user = "", password = "", database = "", schema = "", warehouse = "",
         httpPath = "", scope = "", poolSize = 0, queryTimeout = 0)
-      match DB.connect(uds)
+      match DB.connect(uds, true)
       case Err(_)   => pass
       case Ok(conn) =>
         match conn.loadMetadata("", "")

@@ -56,26 +56,32 @@ class BigqueryAdapter(ds: DataSource)
     if py.len(params) > 0 then
       return Err("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
 
-    val job = client.query(sql, job_config=jobCfg)
-    val iter0 = if ds.queryTimeout > 0 then job.result(timeout=ds.queryTimeout) else job.result()
-    match py.try(iter0)
+    // Inside py.try: a bad query, a timeout or a failed page fetch raises,
+    // and comes back as Err rather than a 500.
+    match py.try(fetchAll(sql))
     case Err(e) => Err(e.message)
-    case Ok(iter) =>
-      var cols: List[String] = []
-      for field in py.iter(iter.schema) do
-        cols = cols + field.name.asString
-      val pyRows = py.list()
-      for row in py.iter(iter) do
-        pyRows.append(row)
-      Ok(new QueryResult(cols, pyRows))
+    case Ok(r)  => Ok(r)
+
+  private def fetchAll(sql: String): QueryResult =
+    val iter = runJob(sql)
+    var cols: List[String] = []
+    for field in py.iter(iter.schema) do
+      cols = cols + field.name.asString
+    val pyRows = py.list()
+    for row in py.iter(iter) do
+      pyRows.append(row)
+    new QueryResult(cols, pyRows)
+
+  // Run sql and wait for its rows (up to the source's query timeout).
+  private def runJob(sql: String): py.Dynamic =
+    val job = client.query(sql, job_config=jobCfg)
+    if ds.queryTimeout > 0 then job.result(timeout=ds.queryTimeout) else job.result()
 
   def exec(sql: String, params: py.List): Result[Int, String] =
     if py.len(params) > 0 then
       return Err("BigqueryAdapter: parameterized queries via ? are not supported; inline all values into the SQL string")
 
-    val job = client.query(sql, job_config=jobCfg)
-    val execResult0 = if ds.queryTimeout > 0 then job.result(timeout=ds.queryTimeout) else job.result()
-    match py.try(execResult0)
+    match py.try(runJob(sql))
     case Err(e)    => Err(e.message)
     case Ok(result) =>
       match py.try(result.num_dml_affected_rows.asInt)

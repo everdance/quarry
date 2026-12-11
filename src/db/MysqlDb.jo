@@ -11,14 +11,18 @@ namespace admin.db
 
 import admin.DataSource
 
-class MysqlAdapter(ds: DataSource)
+//[ readOnly: the session's transactions are read-only, so the database
+  ! itself refuses a write the guard missed (the server only reads; DB.connect).
+//]
+class MysqlAdapter(ds: DataSource, readOnly: Bool = false)
   private val defaultDatabase = ds.database
   private val conn     =
     val port = if ds.port != 0 then ds.port else 3306
     val c = py.module("mysql.connector").connect(host=ds.host, user=ds.user, password=ds.password,
                                                  database=ds.database, port=port)
+    val cur = c.cursor()
+    if readOnly then cur.execute("SET SESSION TRANSACTION READ ONLY")
     if ds.queryTimeout > 0 then
-      val cur = c.cursor()
       cur.execute("SET SESSION max_execution_time = " + (ds.queryTimeout * 1000).toString)
     c
 

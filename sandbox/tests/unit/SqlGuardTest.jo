@@ -171,6 +171,31 @@ def sqlGuardSuite(): Unit receives thisSuite =
           "WITH s AS (SELECT * FROM secrets) SELECT * FROM s", false, tables)
         check("blocked", isSome(err))
 
+      test: "a CTE in a subquery does not hide a table outside it", () =>
+        check("where", isSome(SqlGuard.check(
+          "SELECT * FROM secrets WHERE 1 IN (WITH secrets AS (SELECT 1) SELECT * FROM secrets)", false, tables)))
+        check("select list", isSome(SqlGuard.check(
+          "SELECT (WITH secrets AS (SELECT 1) SELECT 1), x FROM secrets", false, tables)))
+
+      test: "a CTE's own body names the real table", () =>
+        check("blocked", isSome(SqlGuard.check(
+          "WITH secrets AS (SELECT * FROM secrets) SELECT * FROM secrets", false, tables)))
+
+      test: "earlier CTEs and recursive ones are CTEs", () =>
+        check("earlier", isNone(SqlGuard.check(
+          "WITH a AS (SELECT * FROM users), b AS (SELECT * FROM a) SELECT * FROM b", false, tables)))
+        check("recursive", isNone(SqlGuard.check(
+          "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r",
+          false, tables)))
+
+      test: "the target of a write is a table, whatever the CTEs are called", () =>
+        check("delete", isSome(SqlGuard.check("WITH secrets AS (SELECT 1) DELETE FROM secrets", true, tables)))
+        check("update", isSome(SqlGuard.check("WITH secrets AS (SELECT 1) UPDATE secrets SET a = 1", true, tables)))
+        check("insert", isSome(SqlGuard.check(
+          "WITH secrets AS (SELECT 1) INSERT INTO secrets (a) SELECT * FROM secrets", true, tables)))
+        check("cte source", isNone(SqlGuard.check(
+          "WITH x AS (SELECT id FROM users) INSERT INTO orders (id) SELECT id FROM x", true, tables)))
+
     suite: "qualified names (Databricks, samples.tpch)", () =>
       val ns  = new Namespace("databricks", "samples", "tpch")
       val dbx = new ScopeRule([new TableRef("samples", "tpch", "customer"), new TableRef("samples", "tpch", "orders")], [])

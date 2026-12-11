@@ -4,7 +4,13 @@ The release workflow uses the section for a tag's version as that release's note
 
 ## Unreleased
 
+### Security
+- A CTE no longer hides a real table from the SQL checks. Any unqualified name that matched a CTE anywhere in the statement was skipped, so `SELECT * FROM secret WHERE 1 IN (WITH secret AS (SELECT 1) SELECT * FROM secret)` read a table outside the user's access, and `WITH t AS (SELECT 1) DELETE FROM t` deleted from the real `t`. A name now counts as a CTE only where that CTE is in scope, and a write's target is always a table. This affected the agent's programs and the query editor.
+- The query editor and the server's own reads use read-only connections on SQLite, PostgreSQL, MySQL and ClickHouse, as the agent's `query` already did. A write the checks miss, such as a function that writes called from a `SELECT`, is refused by the database.
+
 ### Fixed
+- Editing a pooled Snowflake or Databricks source takes effect at once. Its connection pool used to keep the old settings (credentials, warehouse, scope) until a restart; deleting a source now closes its pool too.
+- A BigQuery error in the query editor is shown as the query's error; the request used to fail.
 - Excel uploads whose header row has numbers or dates in it (such as a column per year) no longer fail with "expected Python str, got int". Those column names are kept as text.
 - `.xls` uploads work: they failed with a parse error because no reader for the old format was installed. Excel files, `.xls` and `.xlsx`, are now read with calamine (`python-calamine`), which replaces `openpyxl`; pandas 2.2 or later is required.
 - Saving a SQLite data source without its file path is refused. Such a source used to break every program in every chat.

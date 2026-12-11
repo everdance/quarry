@@ -99,6 +99,16 @@ def tableNamesSuite(): Unit receives thisSuite =
         val pgRule = new AccessRule([new ScopeRule([new SqlTableRef("", "public", "*")], [])], false)
         check("SELECT INTO", DB.validateQuery("SELECT * INTO copy FROM t", pgRule, pg) is Some(_))
 
+      test: "a CTE in a subquery does not hide a table outside it", () =>
+        val pg = new SqlNamespace("postgres", "", "public")
+        val pgRule = new AccessRule([new ScopeRule([new SqlTableRef("", "public", "orders")], [])], false)
+        check("nested", DB.validateQuery(
+          "SELECT * FROM secrets WHERE 1 IN (WITH secrets AS (SELECT 1) SELECT * FROM secrets)", pgRule, pg) is Some(_))
+        check("own body", DB.validateQuery(
+          "WITH secrets AS (SELECT * FROM secrets) SELECT * FROM secrets", pgRule, pg) is Some(_))
+        check("a real CTE", DB.validateQuery(
+          "WITH secrets AS (SELECT * FROM orders) SELECT * FROM secrets", pgRule, pg) is None)
+
       test: "UNION and parenthesized queries pass", () =>
         check("union", DB.validateQuery("SELECT 1 FROM customer UNION SELECT 2 FROM orders", tables, dbx) is None)
         check("union blocked table", DB.validateQuery(

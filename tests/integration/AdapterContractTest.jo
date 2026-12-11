@@ -116,6 +116,19 @@ private def contract(f: Fixture): Unit receives thisSuite =
       val resolved = namespaceOf(f.ds).resolve(new SqlTableRef("", "", p + "_r")).qualified
       checkEquals("guard", resolved.toLower, (dflt + p + "_r").toLower)
 
+    if ["sqlite", "postgres", "mysql", "clickhouse"].contains(f.ds.kind) then
+      test: "a read-only connection (the server's) reads but refuses writes", () =>
+        val ro = DB.connect(f.ds, true) rescue Err(msg) => abort(msg)
+        val r  = ro.query("SELECT COUNT(*) FROM " + dflt + p + "_r", py.list())
+        val w  = ro.exec("INSERT INTO " + dflt + p + "_r VALUES (99)", py.list())
+        ro.close()
+        check("reads", r is Ok(_))
+        check("refuses the write", w is Err(_))
+        val a = open(f)
+        val n = a.query("SELECT COUNT(*) FROM " + dflt + p + "_r", py.list()) rescue Err(msg) => abort(msg)
+        a.close()
+        checkEquals("nothing written", py.module("builtins").int(n.rows[0][0]).asInt, 1)
+
     test: "cleanup drops what the tests created", () =>
       val a = open(f)
       run(a, "DROP TABLE IF EXISTS " + dflt + p + "_t")
