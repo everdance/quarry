@@ -27,6 +27,7 @@ Every statement from the agent goes through these checks, inside the trusted run
 3. Statements that change the schema or the session are refused anywhere in the statement, for both operations. These include `CREATE`, `DROP`, `ALTER`, `TRUNCATE`, `MERGE`, `COPY`, `SET`, `USE`, `PRAGMA`, `ATTACH`, `GRANT`, transaction control and `SELECT … INTO`. A `query` that changes data inside a CTE, such as `WITH d AS (DELETE … RETURNING *) SELECT …`, is refused too.
 4. Every table it touches is found, including in subqueries, CTEs and `UNION`s. Each is resolved to its full name and must be inside what the user may access: the source's scope, narrowed by their grant. A name counts as a CTE only where that CTE is in scope, and the target of an `INSERT`, `UPDATE` or `DELETE` is always a table.
 5. Quarry's own tables (`_sa_…`) are refused.
+6. Functions that read data without naming a table are refused, because step 4 only sees tables by name. That covers table functions other than a few that make rows from values (`generate_series`, `unnest`, `json_each`, Snowflake's `FLATTEN`, ClickHouse's `numbers`, …), and functions that take a table name or SQL text (`query_to_xml`, `table_to_xml`, `ts_stat`), change session settings (`set_config`), or reach files and other servers (`remote`, `merge`, `url`, `dblink`, `read_files`, `pg_read_file`, …).
 
 Direct SQL from the query editor goes through the same checks and is limited to reads.
 

@@ -187,7 +187,65 @@ section SqlGuard
     if !isDml then
       for node in py.iter(ast.find_all(writes)) do
         return "query() cannot change data (a DELETE, INSERT or UPDATE inside a SELECT); use mutate()"
+    functionError(ast, expMod)
+
+  //[ Why a function the statement calls isn't allowed, or "". The access
+    ! check sees tables by name, so anything that reads data without naming
+    ! a table would get past it:
+    !   - table functions (FROM remote(…), merge(…), url(…), dblink(…),
+    !     read_files(…)): only a few that make rows from values are allowed;
+    !   - functions that read a table by name or run SQL text
+    !     (query_to_xml, table_to_xml, ts_stat, …), change session settings
+    !     (set_config), or read files or other servers.
+    ! Mirrors admin.db.functionError.
+  //]
+  private def functionError(ast: py.Dynamic, expMod: py.Dynamic): String =
+    val b = py.module("builtins")
+    for t in py.iter(ast.find_all(expMod.Table)) do
+      if t.name.asString == "" then
+        val src  = t.args.get("this")
+        val name = if b.isinstance(src, expMod.Func).asBool then funcName(src, expMod) else ""
+        if !allowedTableFunctions.contains(name) then
+          return "Table functions are not permitted" + (if name != "" then " (" + name + ")" else "") +
+                 ": read tables by name. Allowed: " + allowedTableFunctions.join(", ")
+    for f in py.iter(ast.find_all(expMod.Func)) do
+      val name = funcName(f, expMod)
+      val byPrefix = name.startsWith("system$") || name.startsWith("dblink") || name.startsWith("lo_")
+      if deniedFunctions.contains(name) || byPrefix then
+        return "The function " + name + " is not permitted: it reads tables by name, runs SQL text, " +
+               "reads files or other servers, or changes session settings"
     ""
+
+  private def funcName(f: py.Dynamic, expMod: py.Dynamic): String =
+    val raw = if py.module("builtins").isinstance(f, expMod.Anonymous).asBool then f.name else f.sql_name()
+    raw.asString.toLower
+
+  //[ Table functions that only make rows from their arguments. //]
+  private def allowedTableFunctions: List[String] = [
+    "generate_series", "exploding_generate_series", "unnest", "explode", "posexplode", "inline",
+    "flatten", "split_to_table", "generator", "range", "numbers", "numbers_mt", "zeros",
+    "json_each", "json_tree", "json_each_text", "jsonb_each", "jsonb_each_text",
+    "json_array_elements", "json_array_elements_text", "jsonb_array_elements", "jsonb_array_elements_text",
+    "json_to_recordset", "jsonb_to_recordset", "regexp_split_to_table", "string_to_table"]
+
+  //[ Functions that read a table by name, run SQL text, change the session,
+    ! or reach files and other servers (PostgreSQL, MySQL, SQLite, ClickHouse,
+    ! BigQuery, Databricks; Snowflake's SYSTEM$, dblink* and lo_* by prefix).
+  //]
+  private def deniedFunctions: List[String] = [
+    "query_to_xml", "query_to_xml_and_xmlschema", "query_to_xmlschema",
+    "table_to_xml", "table_to_xml_and_xmlschema", "table_to_xmlschema",
+    "cursor_to_xml", "cursor_to_xmlschema", "schema_to_xml", "schema_to_xml_and_xmlschema",
+    "schema_to_xmlschema", "database_to_xml", "database_to_xml_and_xmlschema", "database_to_xmlschema",
+    "ts_stat", "ts_rewrite", "set_config", "pg_read_file", "pg_read_binary_file", "pg_ls_dir",
+    "pg_stat_file", "pg_file_write", "pg_logdir_ls", "pg_reload_conf", "pg_terminate_backend",
+    "pg_cancel_backend", "pg_rotate_logfile", "pg_switch_wal",
+    "load_file", "sys_exec", "sys_eval", "load_extension", "readfile", "writefile", "fts3_tokenizer",
+    "remote", "remotesecure", "cluster", "clusterallreplicas", "url", "file", "s3", "s3cluster",
+    "hdfs", "mysql", "postgresql", "jdbc", "odbc", "sqlite", "mongodb", "redis", "merge",
+    "executable", "input", "azureblobstorage", "gcs", "iceberg", "deltalake", "hudi",
+    "external_query", "result_scan", "read_files", "read_kafka", "table_changes", "cloud_files",
+    "http_request", "ai_query", "read_statestore"]
 
   //[ The sqlglot expression classes with these names, as a tuple for
     ! isinstance/find_all (names an older sqlglot lacks are skipped).

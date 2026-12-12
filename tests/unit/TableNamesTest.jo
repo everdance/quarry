@@ -89,6 +89,17 @@ def tableNamesSuite(): Unit receives thisSuite =
       test: "internal tables are blocked", () =>
         check("blocked", DB.validateQuery("SELECT * FROM _sa_users", tables, dbx) is Some(_))
 
+      test: "functions that read data without naming a table are refused", () =>
+        val pg   = new SqlNamespace("postgres", "", "public")
+        val only = new AccessRule([new ScopeRule([new SqlTableRef("", "public", "items")], [])], false)
+        check("query_to_xml", DB.validateQuery("SELECT query_to_xml('select * from salaries', true, true, '')", only, pg) is Some(_))
+        check("table_to_xml", DB.validateQuery("SELECT table_to_xml('salaries', true, false, '')", only, pg) is Some(_))
+        val ch = new SqlNamespace("clickhouse", "", "default")
+        val chOnly = new AccessRule([new ScopeRule([new SqlTableRef("", "default", "items")], [])], false)
+        check("remote", DB.validateQuery("SELECT * FROM remote('h', hr.salaries)", chOnly, ch) is Some(_))
+        check("numbers ok", DB.validateQuery("SELECT * FROM numbers(3)", chOnly, ch) is None)
+        check("count ok", DB.validateQuery("SELECT count(*) FROM items", only, pg) is None)
+
       test: "DML is still refused first", () =>
         check("dml", DB.validateQuery("DELETE FROM customer", tables, dbx).getOrElse("").contains("SELECT"))
 
