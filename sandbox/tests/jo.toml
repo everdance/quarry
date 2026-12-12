@@ -1,12 +1,19 @@
 jo = "0.14"
 
-# api and runtime are re-declared here so sandbox-integration can depend on them
+# api, sql and runtime are re-declared here so sandbox-integration can depend on them
 # without coupling the test project to the parent's pre-built SAST.
 
 [module.api]
 kind = "lib"
 platform = "python"
 src = ["../API.jo"]
+depth = 1
+
+[module.sql]
+kind = "lib"
+platform = "python"
+enable-ffi = true
+src = ["../../sql/"]
 depth = 1
 
 [module.runtime]
@@ -16,7 +23,7 @@ enable-ffi = true
 src = ["../runtime/"]
 depth = 2
 
-modules = ["api"]
+modules = ["api", "sql"]
 packages = [
   { name = "harpe", version = "0.14" },
 ]
@@ -27,8 +34,9 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["../runtime/SqlGuard.jo", "unit/"]
+src = ["unit/"]
 
+modules = ["sql"]
 packages = [
   { name = "jtest-python", version = "0.2" },
 ]

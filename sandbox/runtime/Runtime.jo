@@ -44,10 +44,7 @@ import harpe.logging.*
 import harpe.ffi.os
 import sandbox.api
 import sandbox.api.*
-import sandbox.guard.SqlGuard
-import sandbox.guard.TableRef
-import sandbox.guard.Namespace
-import sandbox.guard.ScopeRule
+import sql.*
 
 def main(): Unit receives stdout =
   Logging.withLogger: auditLogger(), () => run()
@@ -56,8 +53,7 @@ private def run(): Unit receives stdout =
   val dsJson = os.getenv("HARPE_DATASOURCES", "")
   if dsJson == "" then abort "sandbox: HARPE_DATASOURCES was not set by the driver"
 
-  val json = py.module("json")
-  val dsArr = match py.try(json.loads(dsJson))
+  val specs = match py.try(SourceSpec.listFromJson(dsJson))
     case Err(e) => abort("sandbox: failed to parse HARPE_DATASOURCES: " + e.message)
     case Ok(v)  => v
 
@@ -72,56 +68,24 @@ private def run(): Unit receives stdout =
     case Err(_) => 50
 
   var capsMap: Map[String, SqlCap] = Map()
-  for item in py.iter(dsArr) do
-    val id       = item["id"].asString
-    val kind     = item["kind"].asString
-    val host     = item["host"].asString
-    val port     = item["port"].asInt
-    val user     = item["user"].asString
-    val password = item["password"].asString
-    val database = item["database"].asString
-    val schema   = item["schema"].asString
-    val warehouse = item["warehouse"].asString
-    val httpPath  = item["http_path"].asString
-    val dsn      = item["dsn"].asString
-    val rules    = scopeRulesOf(item["scope"])
-    val ns = new Namespace(item["dialect"].asString,
-                           item["default_catalog"].asString, item["default_schema"].asString)
-    val canWrite     = item["can_write"].asBool
-    val timeoutSecs  = item["query_timeout"].asInt
+  for s in specs do
+    val ns = s.ns
+    val timeoutSecs = s.queryTimeout
     val driver: Driver =
-      match kind
-      case "sqlite"     => new SqliteDriver(dsn.split("///")[1], timeoutSecs)
-      case "postgres"   => new PostgresDriver(host, port, user, password, database, ns.schema, timeoutSecs)
-      case "mysql"      => new MySqlDriver(host, port, user, password, database, timeoutSecs)
+      match s.kind
+      case "sqlite"     => new SqliteDriver(s.dsn.split("///")[1])
+      case "postgres"   => new PostgresDriver(s.host, s.port, s.user, s.password, s.database, ns.schema, timeoutSecs)
+      case "mysql"      => new MySqlDriver(s.host, s.port, s.user, s.password, s.database, timeoutSecs)
       // Warehouses: the default comes from the scope (ns), not database/schema.
-      case "bigquery"   => new BigqueryDriver(host, ns.catalog, ns.schema, password, timeoutSecs)
-      case "snowflake"  => new SnowflakeDriver(host, user, password, ns.catalog, warehouse, ns.schema, timeoutSecs)
-      case "clickhouse" => new ClickhouseDriver(host, port, user, password, database, timeoutSecs)
-      case "databricks" => new DatabricksDriver(host, httpPath, password, schema, timeoutSecs)
-      case _            => abort("sandbox: unsupported datasource kind '" + kind + "' for datasource '" + id + "'")
-    val cap: SqlCap = new SqlCapImpl(id, driver, rules, ns, canWrite, maxDisplayRows, maxExportRows, llmSampleRows)
-    capsMap = capsMap ++ Map(id ~ cap)
+      case "bigquery"   => new BigqueryDriver(s.host, ns.catalog, ns.schema, s.password, timeoutSecs)
+      case "snowflake"  => new SnowflakeDriver(s.host, s.user, s.password, ns.catalog, s.warehouse, ns.schema, timeoutSecs)
+      case "clickhouse" => new ClickhouseDriver(s.host, s.port, s.user, s.password, s.database, timeoutSecs)
+      case "databricks" => new DatabricksDriver(s.host, s.httpPath, s.password, ns.catalog, ns.schema)
+      case _            => abort("sandbox: unsupported datasource kind '" + s.kind + "' for datasource '" + s.id + "'")
+    val cap: SqlCap = new SqlCapImpl(s.id, driver, s.rules, ns, s.canWrite, maxDisplayRows, maxExportRows, llmSampleRows)
+    capsMap = capsMap ++ Map(s.id ~ cap)
 
   with api.dbs = capsMap in sandbox.api.runTask()
-
-//[ The ScopeRules in a descriptor's "scope" (a list of {"include", "exclude"}).
-  ! A missing or malformed scope gives no rules, which allows nothing.
-//]
-private def scopeRulesOf(scope: py.Dynamic): List[ScopeRule] =
-  match py.try(parseRules(scope))
-  case Ok(rs) => rs
-  case Err(_) => []
-
-private def parseRules(scope: py.Dynamic): List[ScopeRule] =
-  var out: List[ScopeRule] = []
-  for r in py.iter(scope) do out = out + new ScopeRule(triples(r["include"]), triples(r["exclude"]))
-  out
-
-private def triples(arr: py.Dynamic): List[TableRef] =
-  var out: List[TableRef] = []
-  for t in py.iter(arr) do out = out + new TableRef(t[0].asString, t[1].asString, t[2].asString)
-  out
 
 // ── SqlCapImpl ────────────────────────────────────────────────────────────────
 
@@ -381,7 +345,7 @@ section Cap
 
   //[ Construct a SqlCap backed by a SQLite file at dbPath. //]
   def sqlite(id: String, dbPath: String, tables: List[String], canWrite: Bool): SqlCap =
-    make(id, new SqliteDriver(dbPath, 0), tables, new Namespace("sqlite", "", "main"), canWrite)
+    make(id, new SqliteDriver(dbPath), tables, new Namespace("sqlite", "", "main"), canWrite)
 
   //[ Construct a SqlCap backed by a PostgreSQL connection. //]
   def postgres(id: String, host: String, port: Int, user: String, password: String, database: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
@@ -411,11 +375,9 @@ section Cap
     ! schema is "catalog.schema" or "schema".
   //]
   def databricks(id: String, host: String, httpPath: String, token: String, schema: String, tables: List[String], canWrite: Bool): SqlCap =
-    val parts = schema.split(".")
-    val ns =
-      if parts.size > 1 then new Namespace("databricks", parts[0], parts[1])
-      else new Namespace("databricks", "", schema)
-    make(id, new DatabricksDriver(host, httpPath, token, schema, 0), tables, ns, canWrite)
+    val catalog ~ s = splitCatalogSchema(schema)
+    make(id, new DatabricksDriver(host, httpPath, token, catalog, s), tables,
+         new Namespace("databricks", catalog, s), canWrite)
 
   private def make(id: String, driver: Driver, tables: List[String], ns: Namespace, canWrite: Bool): SqlCap =
     new SqlCapImpl(id, driver, [ScopeRule.tables(ns.schema, tables)], ns, canWrite, 200, 0, 50)

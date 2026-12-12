@@ -29,7 +29,7 @@ import jtest.check
 import jtest.checkEquals
 import admin.*
 import admin.db.*
-import sandbox.guard.*
+import sql.*
 import harpe.ffi.os
 
 //[ One kind under test.

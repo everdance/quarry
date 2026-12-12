@@ -19,7 +19,7 @@ import jtest.checkEquals
 import admin.DataSource
 import admin.datasourceHeading
 import admin.db.*
-import sandbox.guard.*
+import sql.*
 
 def tableNamesSuite(): Unit receives thisSuite =
   suite: "Table names", () =>

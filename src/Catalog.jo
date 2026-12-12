@@ -20,7 +20,7 @@ namespace admin
 
 import harpe.ffi.os
 import admin.db.*
-import sandbox.guard.*
+import sql.*
 
 //[ One source as discovery sees it: where bare names resolve, what the user
   ! may touch, and the tables known so far. live = read per call (uploads);

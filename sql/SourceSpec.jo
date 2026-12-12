@@ -1,0 +1,78 @@
+//[ SourceSpec.jo
+  !
+  ! What the sandbox is told about one data source the user may access: how
+  ! to connect, which tables the user may touch, where bare names resolve,
+  ! and whether writes are allowed. The server writes the list into the
+  ! guest's HARPE_DATASOURCES (SessionHandlers.guestEnv) and the sandbox
+  ! runtime reads it back (Runtime.run), both through this class, so the two
+  ! sides can't disagree about a key.
+//]
+
+namespace sql
+
+//[ One data source as the sandbox runtime sees it.
+  ! rules:  every one must allow a table (the source's scope, and for a
+  !         limited grant the user's patterns); none allow nothing.
+  ! ns:     where bare names resolve, and the SQL dialect.
+//]
+class SourceSpec(id: String, kind: String, dsn: String, host: String, port: Int, user: String,
+                 password: String, database: String, schema: String, warehouse: String,
+                 httpPath: String, rules: List[ScopeRule], ns: Namespace, canWrite: Bool,
+                 queryTimeout: Int)
+  def toJson: py.Dict =
+    val scope = py.list()
+    for r in rules do scope.append(r.toJson)
+    py.dict:
+      "id"              ~ id
+      "kind"            ~ kind
+      "dsn"             ~ dsn
+      "host"            ~ host
+      "port"            ~ port
+      "user"            ~ user
+      "password"        ~ password
+      "database"        ~ database
+      "schema"          ~ schema
+      "warehouse"       ~ warehouse
+      "http_path"       ~ httpPath
+      "scope"           ~ scope
+      "dialect"         ~ ns.dialect
+      "default_catalog" ~ ns.catalog
+      "default_schema"  ~ ns.schema
+      "can_write"       ~ canWrite
+      "query_timeout"   ~ queryTimeout
+end
+
+section SourceSpec
+  //[ The list as JSON text, for HARPE_DATASOURCES. //]
+  def listToJson(specs: List[SourceSpec]): String =
+    val arr = py.list()
+    for s in specs do arr.append(s.toJson)
+    py.module("json").dumps(arr).asString
+
+  //[ The list from listToJson's text. Raises when the text isn't JSON or an
+    ! entry lacks a key; a scope that isn't valid gives no rules, which
+    ! allows nothing.
+  //]
+  def listFromJson(text: String): List[SourceSpec] =
+    var out: List[SourceSpec] = []
+    for item in py.iter(py.module("json").loads(text)) do out = out + fromJson(item)
+    out
+
+  def fromJson(item: py.Dynamic): SourceSpec =
+    new SourceSpec(item["id"].asString, item["kind"].asString, item["dsn"].asString,
+      item["host"].asString, item["port"].asInt, item["user"].asString, item["password"].asString,
+      item["database"].asString, item["schema"].asString, item["warehouse"].asString,
+      item["http_path"].asString, rulesOf(item["scope"]),
+      new Namespace(item["dialect"].asString, item["default_catalog"].asString, item["default_schema"].asString),
+      item["can_write"].asBool, item["query_timeout"].asInt)
+
+  private def rulesOf(scope: py.Dynamic): List[ScopeRule] =
+    match py.try(parseRules(scope))
+    case Ok(rs) => rs
+    case Err(_) => []
+
+  private def parseRules(scope: py.Dynamic): List[ScopeRule] =
+    var out: List[ScopeRule] = []
+    for r in py.iter(scope) do out = out + ScopeRule.fromJson(r)
+    out
+end

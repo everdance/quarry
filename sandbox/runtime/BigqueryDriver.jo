@@ -21,16 +21,14 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sql.*
 
 class BigqueryDriver(project: String, defaultProject: String, dataset: String, keyJson: String, timeoutSecs: Int)
   view Driver
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
-    val bq        = py.module("google.cloud.bigquery")
-    val client    = openClient()
-    val jobConfig = bq.QueryJobConfig()
-    if dataset != "" then jobConfig.default_dataset = defaultProject + "." + dataset
-    if timeoutSecs > 0 then jobConfig.job_timeout_ms = timeoutSecs * 1000
+    val client    = Connect.bigquery(project, keyJson)
+    val jobConfig = Connect.bigqueryJobConfig(defaultProject, dataset, timeoutSecs)
     val iter      = client.query(sql, job_config=jobConfig).result()
 
     if isDml then
@@ -51,15 +49,5 @@ class BigqueryDriver(project: String, defaultProject: String, dataset: String, k
         rows = rows + cells
       client.close()
       SqlOk(cols, rows, rows.size)
-
-  // ── private ─────────────────────────────────────────────────────────────────
-
-  private def openClient(): py.Dynamic =
-    val bq = py.module("google.cloud.bigquery")
-    if keyJson.trim == "" then bq.Client(project=project)
-    else
-      val info  = py.module("json").loads(keyJson)
-      val creds = py.module("google.oauth2.service_account").Credentials.from_service_account_info(info)
-      bq.Client(project=project, credentials=creds)
 
 end

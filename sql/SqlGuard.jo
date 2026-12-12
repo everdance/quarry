@@ -1,6 +1,8 @@
 //[ SqlGuard.jo
   !
-  ! SQL validation logic extracted from Runtime for testability.
+  ! The SQL checks, in their own module (sql) so the sandbox runtime and
+  ! the server share one copy: the sandbox checks every statement the agent's
+  ! program runs, the server checks direct queries and discovery-tool lookups.
   !
   ! Enforces these checks on every SQL string before execution:
   !   1. Parse with sqlglot in the datasource's dialect — reject malformed SQL
@@ -16,13 +18,9 @@
   ! Names compare case-insensitively at every level. A reference that names a
   ! level explicitly must match it: `other_catalog.tpch.customer` is not
   ! `customer` even when `customer` is allowed. CTE names are not tables.
-  !
-  ! The server checks direct queries and discovery-tool lookups with the same
-  ! code: jo.toml compiles this file into the server's modules too, so there
-  ! is one copy of every rule here.
 //]
 
-namespace sandbox.guard
+namespace sql
 
 //[ A table name with the levels its kind of database has (see the name model
   ! in MILESTONES.md, Milestone 5). Empty parts mean "the connection's default".
@@ -100,6 +98,16 @@ class ScopeRule(include: List[TableRef], exclude: List[TableRef])
     ! database's namespaces must be listed.) //]
   def needsListing: Bool = include.exists(p => hasWildcard(p.catalog) || hasWildcard(p.schema))
 
+  //[ As the sandbox receives it (SourceSpec):
+    ! {"include": [[catalog, schema, table], …], "exclude": […]}.
+  //]
+  def toJson: py.Dict =
+    val inc = py.list()
+    for r in include do inc.append(py.list(r.catalog, r.schema, r.name))
+    val exc = py.list()
+    for r in exclude do exc.append(py.list(r.catalog, r.schema, r.name))
+    py.dict("include" ~ inc, "exclude" ~ exc)
+
   //[ A wildcard table (BigQuery's dataset.events_*) reads every table it
     ! matches, which a name-by-name check can't see: it's allowed only when
     ! its whole namespace (or that exact wildcard) is covered and nothing in
@@ -119,6 +127,15 @@ section ScopeRule
   //[ Exactly these tables of one schema, any catalog (tests). //]
   def tables(schema: String, names: List[String]): ScopeRule =
     new ScopeRule(names.map(t => new TableRef("", schema, t)), [])
+
+  //[ A rule from its toJson form. Raises when it isn't one. //]
+  def fromJson(j: py.Dynamic): ScopeRule =
+    new ScopeRule(triples(j["include"]), triples(j["exclude"]))
+
+  private def triples(arr: py.Dynamic): List[TableRef] =
+    var out: List[TableRef] = []
+    for t in py.iter(arr) do out = out + new TableRef(t[0].asString, t[1].asString, t[2].asString)
+    out
 end
 
 def hasWildcard(p: String): Bool = p.contains("*") || p.contains("?")

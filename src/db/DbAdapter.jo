@@ -20,7 +20,7 @@ import harpe.ffi.os
 import harpe.ffi.threading
 import harpe.util.File
 import admin.DataSource
-import sandbox.guard.*
+import sql.*
 
 //[ Cloud warehouses that bill while running and auto-suspend when idle.
   ! - The heartbeat never queries these: a SELECT 1 every 10 s opens a new
@@ -62,17 +62,9 @@ def defaultNamespace(ds: DataSource): String ~ String =
   case "databricks" => splitCatalogSchema(ds.schema)
   case _            => "" ~ ""
 
-//[ A stored default ("catalog.schema" or "schema") as catalog ~ schema;
-  ! catalog is "" when absent.
-//]
-def splitCatalogSchema(raw: String): String ~ String =
-  val parts = raw.split(".")
-  if parts.size > 1 then parts[0].trim ~ parts[1].trim
-  else "" ~ raw.trim
-
 // Table names (TableRef), where bare names resolve (Namespace), scopes
 // (ScopeRule) and the SQL checks (SqlGuard) are the sandbox's own, in
-// sandbox/runtime/SqlGuard.jo: jo.toml compiles that file into the server.
+// sql/SqlGuard.jo, the sql module the sandbox uses too.
 
 //[ Where a source's unqualified names resolve, and its SQL dialect. //]
 def namespaceOf(ds: DataSource): Namespace =
@@ -210,7 +202,7 @@ def scopeDefault(scope: String, kind: String): String =
 def scopeOf(schema: String, scope: String): String =
   if scope.trim != "" then scope.trim else schema.trim
 
-// A source's scope is a sandbox.guard.ScopeRule: glob triples to include and
+// A source's scope is a sql.ScopeRule: glob triples to include and
 // exclude, with every level filled (the default catalog fills patterns that
 // leave it out; "" = unknown, matches any; a namespace pattern has table
 // "*"). The same rule is sent to the sandbox (see guestEnv).

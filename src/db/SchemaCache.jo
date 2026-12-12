@@ -16,7 +16,7 @@ namespace admin.db
 
 import harpe.ffi.threading
 import admin.DataSource
-import sandbox.guard.*
+import sql.*
 
 private class CachedEntry(
   name:    String,

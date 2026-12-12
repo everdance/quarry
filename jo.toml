@@ -4,7 +4,8 @@ jo = "0.14"
 kind = "app"
 platform = "python"
 enable-ffi = true
-src = ["src/", "sandbox/runtime/SqlGuard.jo"]
+src = ["src/"]
+modules = ["sql"]
 depth = 2
 
 packages = [{ name = "harpe", version = "0.14" }]
@@ -18,7 +19,8 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["src/", "sandbox/runtime/SqlGuard.jo", "tests/integration/"]
+src = ["src/", "tests/integration/"]
+modules = ["sql"]
 
 packages = [
   { name = "harpe", version = "0.14" },
@@ -34,7 +36,8 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["src/", "sandbox/runtime/SqlGuard.jo", "tests/unit/"]
+src = ["src/", "tests/unit/"]
+modules = ["sql"]
 
 packages = [
   { name = "harpe", version = "0.14" },
@@ -44,6 +47,16 @@ packages = [
 links = [
   { from = "jo.main", to = "tests.unit.main" },
 ]
+
+# sql: the SQL checks, connecting to each database, and the source settings
+# handed to the sandbox. Shared with the sandbox runtime: sandbox/jo.toml
+# declares the same module.
+[module.sql]
+kind = "lib"
+platform = "python"
+enable-ffi = true
+src = ["sql/"]
+depth = 1
 
 [commands]
 start = "jo build --spec sandbox/jo.toml guest && jo run"

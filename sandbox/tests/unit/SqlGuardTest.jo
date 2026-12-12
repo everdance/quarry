@@ -11,10 +11,10 @@ import jtest.suite
 import jtest.test
 import jtest.check
 import jtest.checkEquals
-import sandbox.guard.SqlGuard
-import sandbox.guard.TableRef
-import sandbox.guard.Namespace
-import sandbox.guard.ScopeRule
+import sql.SqlGuard
+import sql.TableRef
+import sql.Namespace
+import sql.ScopeRule
 
 def sqlGuardSuite(): Unit receives thisSuite =
   val tables = ["users", "orders", "products"]

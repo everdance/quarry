@@ -15,6 +15,7 @@ import jtest.Runner
 import jtest.suite
 import jtest.thisSuite
 import sandbox.tests.unit.SqlGuardTest
+import sandbox.tests.unit.SourceSpecTest
 
 def main(): Unit receives stdout, args =
   val root = Testing.define("sandbox", () => suites())
@@ -23,3 +24,4 @@ def main(): Unit receives stdout, args =
 private def suites(): Unit receives thisSuite =
   suite: "unit", () =>
     SqlGuardTest.sqlGuardSuite()
+    SourceSpecTest.sourceSpecSuite()

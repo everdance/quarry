@@ -19,7 +19,7 @@ flowchart LR
 3. **The LLM can look things up.** Discovery tools (`listNamespaces`, `listTables`, `searchTables`, `describeTables`) answer from the schema cache, filtered by the user's access. The server runs them; they don't touch the sandbox.
 4. **The LLM writes a program,** a Jo `runTask` that uses `dbs["<source id>"].query(…)`, and calls the `runCode` tool with it.
 5. **The server compiles it** against the sandbox interface (`sandbox/API.jo`). A program using anything else doesn't compile, and the compiler error goes back to the LLM to fix.
-6. **The sandbox process runs it** with the user's access passed in. For each statement, the trusted runtime (`sandbox/runtime/`) parses it, checks it (`SqlGuard`), runs it through the source's driver, and prints the result as a JSON line.
+6. **The sandbox process runs it** with the user's access passed in. For each statement, the trusted runtime (`sandbox/runtime/`) parses and checks it (`sql/`), runs it through the source's driver, and prints the result as a JSON line.
 7. **The server collects the output.** Results go to the data pane and the audit log. The agent sees them too, capped and summarized when they're long. The LLM may run more programs before it answers.
 
 ## Components
@@ -33,7 +33,8 @@ flowchart LR
 | Catalog | `src/Catalog.jo`, `src/db/MetadataStore.jo` | Schema metadata, cached in `admin.db`; search and describe |
 | Server-side adapters | `src/db/` | One per kind of database: schema loading, connection tests, direct SQL |
 | Sandbox interface | `sandbox/API.jo` | `SqlCap`, the only thing a generated program can use |
-| Sandbox runtime | `sandbox/runtime/` | The guard (`SqlGuard.jo`) and the drivers that run checked SQL |
+| Shared SQL code | `sql/` | The SQL checks, connecting to each database (read-only where it can), and the source settings the server hands the sandbox. Used by both |
+| Sandbox runtime | `sandbox/runtime/` | Runs each statement through the checks, then through the source's driver |
 | Agent instructions | `AGENT.md`, `skills/` | What the LLM is told, and the notes it can read |
 
 The server is written in Jo and compiled to Python, built on the Harpe framework, which provides the agent loop, the tools, `runCode` and the web server pieces. Database drivers are the usual Python ones.

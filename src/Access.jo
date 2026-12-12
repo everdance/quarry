@@ -15,7 +15,7 @@
 namespace admin
 
 import admin.db.*
-import sandbox.guard.*
+import sql.*
 
 section Access
 
