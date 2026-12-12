@@ -62,7 +62,3 @@ Natively, state lives in `data/` and `logs/` inside the checkout. A variable you
 5. **Upload a file.** Drop a CSV or Excel file on the chat, or paste one. It becomes a table you can query with the rest, for that chat only.
 
 6. **Change data.** With write access, ask the agent to update rows, or to copy rows from one source into another. See [Uploads and changing data](uploads-and-writes.md).
-
-## Checking it's up
-
-`GET /healthz` answers `{"ok": true, "version": "…"}` once the server is listening. The Docker image uses it as its health check. It doesn't check your data sources: their status shows in the **Data Sources** panel and the help panel.
