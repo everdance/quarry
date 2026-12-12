@@ -8,11 +8,13 @@ The first run creates the `admin` account and needs a password. Set `ADMIN_PASSW
 **`Error: set OPENAI_API_KEY, OPENROUTER_API_KEY, or ANTHROPIC_API_KEY …`**
 No LLM key reached the server. Set the key for your provider in `.env`.
 
-**`Config: config.yml not found`** Restore it with `git checkout config.yml`.
+**`Note: config.yml is no longer read`** Quarry used to read `config.yml`; it's now configured by environment variables only. Move what you changed there into `.env` (`provider` → `QUARRY_PROVIDER`, `model` → `QUARRY_MODEL`, `server.port` → `QUARRY_PORT`; see [Configuration](configuration.md)), then delete the file.
+
+**`Config: … is not a number` or `Config: unknown QUARRY_PROVIDER`** A variable in `.env` or the environment has a value Quarry can't use; the message names it.
 
 **I can't sign in as `admin`.** `ADMIN_PASSWORD` is only read on the first run. Later, the password is whatever it was last changed to in the app. Another admin can set a new one from the **Users** panel. If there's no other admin, the only way back in is to start over. That deletes all users, data sources and grants: stop Quarry, then run `make reset` (or remove `data/admin.db`), or remove the `quarry-data` volume in Docker. Start it again with the password you want.
 
-**The port is in use.** Set `QUARRY_PORT`, or `server.port` in `config.yml`. With Docker, change the left side of the port mapping instead (`"9000:8765"`).
+**The port is in use.** Set `QUARRY_PORT` in `.env`. With Docker, change the left side of the port mapping instead (`"9000:8765"`).
 
 **`jo: command not found`, or Java errors (native).** Run `make doctor`: it says what's missing and how to install it. Jo needs Java 17 or later, and its installer puts `jo` in `~/.local/bin`, which must be on your `PATH`.
 

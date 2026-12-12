@@ -20,7 +20,7 @@ if command -v python3 >/dev/null 2>&1; then
   else
     miss python "$pyv (3.12 or later needed)" "install Python 3.12+, then recreate .venv with it"
   fi
-  if python3 -c 'import yaml, sqlglot, waitress, bcrypt, pandas' >/dev/null 2>&1; then
+  if python3 -c 'import sqlglot, waitress, bcrypt, pandas' >/dev/null 2>&1; then
     ok packages "requirements.txt installed"
   else
     miss packages "requirements.txt not installed for $(command -v python3)" \

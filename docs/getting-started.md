@@ -1,12 +1,12 @@
 # Getting started
 
-You need an API key for an LLM provider: OpenAI, Anthropic or OpenRouter. Quarry is set up for OpenAI by default. To use another provider, see [Configuration](configuration.md#the-llm).
+You need an API key for an LLM provider: OpenAI, Anthropic or OpenRouter. Quarry uses the provider whose key you set; to pick a model or choose between providers, see [Configuration](configuration.md#the-llm).
 
 ## With Docker
 
 ```bash
 git clone https://github.com/everdance/quarry.git && cd quarry
-cp .env.example .env      # set OPENAI_API_KEY and ADMIN_PASSWORD
+cp .env.example .env      # set your LLM key and ADMIN_PASSWORD
 docker compose up -d
 ```
 
@@ -39,7 +39,7 @@ For working on Quarry, or running it without Docker. You need:
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env      # set OPENAI_API_KEY and ADMIN_PASSWORD
+cp .env.example .env      # set your LLM key and ADMIN_PASSWORD
 make dev                  # checks the toolchain, downloads the browser libraries, starts the server
 ```
 

@@ -3,7 +3,7 @@
   ! The settings a container relies on (M6.1):
   !   - Paths: state under <app>/data and <app>/logs, or all of it under
   !     QUARRY_DATA_DIR
-  !   - Config: QUARRY_* variables override config.yml
+  !   - Config: settings from QUARRY_* variables, the provider from its key
   !   - Bootstrap.registerDemo: a first run gets a Demo source, once
   !   - Version.read: the VERSION file (M6.2)
   !   - BigQuery: the source's service-account key, checked and used
@@ -66,26 +66,36 @@ def deployConfigSuite(): Unit receives thisSuite =
       restoreEnv("QUARRY_DATA_DIR", old)
       py.module("shutil").rmtree(tmp)
 
-    test: "QUARRY_* variables override config.yml", () =>
-      val home = tempDir()
-      File.write(home + "/config.yml",
-        "server:\n  host: 127.0.0.1\n  port: 8765\nmodel: m1\nprovider: openai\napi_key: k1\n" +
-        // an older config.yml's admin section is ignored
-        "admin:\n  username: admin\n  password: p1\n")
-      val plain = Config.load(home)
-      val names = ["QUARRY_HOST", "QUARRY_PORT", "QUARRY_API_KEY", "QUARRY_MODEL"]
-      val olds  = [setEnv("QUARRY_HOST", "0.0.0.0"), setEnv("QUARRY_PORT", "9000"),
-                   setEnv("QUARRY_API_KEY", "k2"), setEnv("QUARRY_MODEL", "m2")]
-      val c = Config.load(home)
+    test: "settings come from the environment, with defaults", () =>
+      val names = ["QUARRY_HOST", "QUARRY_PORT", "QUARRY_MODEL", "QUARRY_PROVIDER",
+                   "QUARRY_MAX_DISPLAY_ROWS", "QUARRY_MAX_EXPORT_ROWS", "QUARRY_LLM_SAMPLE_ROWS",
+                   "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"]
+      val olds  = names.map(n => setEnv(n, ""))
+      val plain = Config.load()
+      val _ = [setEnv("QUARRY_HOST", "0.0.0.0"), setEnv("QUARRY_PORT", "9000"),
+               setEnv("QUARRY_MODEL", "m2"), setEnv("QUARRY_PROVIDER", "Anthropic"),
+               setEnv("QUARRY_MAX_DISPLAY_ROWS", "500"), setEnv("QUARRY_MAX_EXPORT_ROWS", "10000"),
+               setEnv("QUARRY_LLM_SAMPLE_ROWS", "20")]
+      val c = Config.load()
       for n ~ o in names.zip(olds) do restoreEnv(n, o)
-      removeTree(home)
-      checkEquals("plain host", plain.host, "127.0.0.1")
-      checkEquals("plain port", plain.port, 8765)
+      checkEquals("default host", plain.host, "127.0.0.1")
+      checkEquals("default port", plain.port, 8765)
+      checkEquals("default model", plain.model, "")
+      checkEquals("no key, no provider", plain.provider, "")
+      checkEquals("default limits", [plain.maxDisplayRows, plain.maxExportRows, plain.llmSampleRows], [200, 0, 50])
       checkEquals("host", c.host, "0.0.0.0")
       checkEquals("port", c.port, 9000)
-      checkEquals("key", c.apiKey, "k2")
       checkEquals("model", c.model, "m2")
-      checkEquals("provider kept", c.provider, "openai")
+      checkEquals("provider, any case", c.provider, "anthropic")
+      checkEquals("limits", [c.maxDisplayRows, c.maxExportRows, c.llmSampleRows], [500, 10000, 20])
+
+    test: "without QUARRY_PROVIDER, the provider is the one whose key is set", () =>
+      val names = ["QUARRY_PROVIDER", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY"]
+      val olds  = [setEnv("QUARRY_PROVIDER", ""), setEnv("OPENAI_API_KEY", ""),
+                   setEnv("ANTHROPIC_API_KEY", "sk-ant"), setEnv("OPENROUTER_API_KEY", "")]
+      val p = Config.resolveProvider()
+      for n ~ o in names.zip(olds) do restoreEnv(n, o)
+      checkEquals("anthropic", p, "anthropic")
 
     test: "a first run gets a Demo source, once", () =>
       val dir = tempDir()
@@ -126,10 +136,10 @@ def deployConfigSuite(): Unit receives thisSuite =
 
     test: "the configured provider's key is the only one left", () =>
       val names = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "MODEL"]
-      val olds  = [setEnv("OPENAI_API_KEY", "sk-openai"), setEnv("ANTHROPIC_API_KEY", ""),
+      val olds  = [setEnv("OPENAI_API_KEY", "sk-openai"), setEnv("ANTHROPIC_API_KEY", "sk-ant"),
                    setEnv("OPENROUTER_API_KEY", "or-key"), setEnv("MODEL", "")]
       Config.applyModel(new AppConfig(host = "h", port = 1, model = "claude-x", provider = "anthropic",
-        apiKey = "sk-ant", maxDisplayRows = 200, maxExportRows = 0, llmSampleRows = 50))
+        maxDisplayRows = 200, maxExportRows = 0, llmSampleRows = 50))
       val os = py.module("os")
       val openai = os.getenv("OPENAI_API_KEY", "").asString
       val ant    = os.getenv("ANTHROPIC_API_KEY", "").asString

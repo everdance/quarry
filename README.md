@@ -26,7 +26,7 @@ Chat with your databases. Ask a question in plain English: Quarry's agent finds 
 ## Quick start
 
 ```bash
-cp .env.example .env      # set OPENAI_API_KEY and ADMIN_PASSWORD
+cp .env.example .env      # set your LLM key and ADMIN_PASSWORD
 docker compose up -d
 ```
 

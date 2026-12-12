@@ -29,7 +29,9 @@ private def serve(): Unit receives stdout, appHome =
     println "Error: assets/index.html not found."
     sys.exit(1)
 
-  val config = Config.load(appHome)
+  val config = Config.load()
+  if File.exists(os.path.join(appHome, "config.yml")) then
+    println "Note: config.yml is no longer read. Set its settings as environment variables in .env instead (QUARRY_PROVIDER, QUARRY_MODEL, ...; see docs/configuration.md), then delete it."
 
   // Model.default() reads MODEL and picks the provider by which key is set.
   Config.applyModel(config)
