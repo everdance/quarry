@@ -2,7 +2,7 @@
 
 ## Setup
 
-Follow [Getting started → Natively](getting-started.md#natively). For the tests, install the development requirements instead of the plain ones:
+Follow [Getting started → Natively](getting-started.md#natively), but install the development requirements, which the tests need:
 
 ```bash
 pip install -r requirements-dev.txt   # requirements.txt + fakesnow
@@ -14,23 +14,23 @@ pip install -r requirements-dev.txt   # requirements.txt + fakesnow
 jo build agent                              # the server
 jo build --spec sandbox/jo.toml runtime     # the sandbox runtime
 jo build --spec sandbox/jo.toml guest       # the guest template runCode compiles against
-jo run agent                                # start the server
+jo start                                    # build the guest template and start the server
 ```
 
 ### Browser libraries
 
-Vue, Chart.js and markdown-it are not committed. Their versions are pinned at the top of the `Makefile`. To upgrade one, change its `*_VERSION` there: the next `make vendor` or `make dev` downloads it, and so does the Docker build.
+Vue, Chart.js and markdown-it aren't committed; their versions are pinned at the top of the `Makefile`. To upgrade one, change its `*_VERSION` there. The next `make vendor` or `make dev` downloads it, and so does the Docker build.
 
 ## Tests
 
 | Command | Covers | Needs |
 |---|---|---|
-| `jo exec unit` | Server logic: config, names, rate limiter, uploads | Nothing |
+| `jo exec unit` | Server logic: names, rate limiter, uploads | Nothing |
 | `jo exec test-sandbox` | The SQL guard and the sandbox's scope rules | Nothing |
-| `jo exec test-integration` | Adapters, catalog, access, auth, bootstrap, deployment settings | SQLite always; other databases when configured |
+| `jo exec test-integration` | Adapters, catalog, access, auth, bootstrap, configuration | SQLite always; other databases when configured |
 | `jo exec test-sandbox-integration` | The sandbox drivers against real databases | Same |
 
-Integration tests run against SQLite, plus **fakesnow** for Snowflake and a DuckDB-backed fake for Databricks. Real databases are skipped unless their variables are set. Each skipped suite prints `skipped — set _DA_TEST_…`.
+Integration tests run against SQLite, plus **fakesnow** for Snowflake and a DuckDB-backed fake for Databricks. Real databases are skipped unless their variables are set, and each skipped suite prints `skipped — set _DA_TEST_…`.
 
 | Database | Variables |
 |---|---|
@@ -71,7 +71,7 @@ docs/                this documentation
 
 ## Adding a kind of database
 
-A new kind touches both sides of the sandbox:
+A new kind of database touches both sides of the sandbox:
 
 1. **Server adapter** (`src/db/<Kind>Db.jo`): implement `DbAdapter` (connect, query, schema loading, namespaces, ping). Then add the kind to `supportedKinds`, `DB.connect` and the name model in `src/db/DbAdapter.jo`: how many levels its names have, and its default namespace.
 2. **Sandbox driver** (`sandbox/runtime/<Kind>Driver.jo`): implement `Driver` and wire it into `Runtime.jo`.
@@ -81,7 +81,7 @@ A new kind touches both sides of the sandbox:
 
 ## Documentation
 
-The docs are Markdown in `docs/`: GitHub renders them, and `.github/workflows/docs.yml` builds them into the GitHub Pages site with MkDocs Material. A PR that touches them gets a strict build, so a broken link or anchor fails. To preview:
+The docs are Markdown in `docs/`: GitHub renders them, and `.github/workflows/docs.yml` builds them into the GitHub Pages site with MkDocs Material. A PR that touches them gets a strict build, which fails on a broken link or anchor. To preview:
 
 ```bash
 pip install "mkdocs-material==9.8.*"
@@ -100,7 +100,7 @@ python -m playwright install chromium     # once; ffmpeg is needed for the GIF
 QUARRY_SHOT_USER=… QUARRY_SHOT_PASSWORD=… make screenshots
 ```
 
-- **The login must be an admin,** for the Data Sources, Users and audit log panels. Use an account made for screenshots: the audit log shot is filtered to it, and skipped if any other user's queries would show. `QUARRY_URL` points it elsewhere than `http://127.0.0.1:8765`.
+- **The login must be an admin,** for the Data Sources, Users and audit log panels. Use an account made for screenshots: the audit log shot is filtered to it, and skipped if any other user's queries would show. Set `QUARRY_URL` for an instance other than `http://127.0.0.1:8765`.
 - **Everything that login can see may end up in published images.** Use an instance with public data only, such as the Snowflake, Databricks and ClickHouse samples. Hosts and account IDs are blurred; names, tables and results aren't.
 - **It asks its questions live,** so look at the images before committing them. It deletes the chats it creates.
 - `--only NAME …` retakes some shots, `--no-gif` skips the GIF, and `--gif-only` takes only the GIF.

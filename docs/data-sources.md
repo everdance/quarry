@@ -2,13 +2,13 @@
 
 Admins add, edit, test and remove data sources in the **Data Sources** panel, opened from the database icon in the sidebar footer. Changes apply immediately, without a restart. Credentials are stored in `admin.db`. The edit form never shows a stored password, token or key: leave the field blank to keep it.
 
-Supported kinds: SQLite, PostgreSQL, MySQL, ClickHouse, Snowflake, Databricks and BigQuery.
+Supported data sources: SQLite, PostgreSQL, MySQL, ClickHouse, Snowflake, Databricks and BigQuery.
 
 ![The Data Sources panel: each source's kind, name and connection status](assets/screenshots/datasources.png)
 
 ## Scope: which tables a source covers
 
-Every kind except SQLite has a scope field (named **Schemas**, **Datasets** or **Other databases**, depending on the kind). It's a comma-separated list of patterns:
+Every data source except SQLite has a scope field (named **Schemas**, **Datasets** or **Other databases**, depending on the database). It's a comma-separated list of patterns:
 
 | Pattern | Means |
 |---|---|
@@ -17,15 +17,29 @@ Every kind except SQLite has a scope field (named **Schemas**, **Datasets** or *
 | `sales.orders` | One table |
 | `!sales.salaries`, `!tmp_*` | Excluded, even if another entry covers it |
 
-Names have as many levels as the kind of database does: `schema` on PostgreSQL, `database.schema` on Snowflake, `catalog.schema` on Databricks, `dataset` or `project.dataset` on BigQuery. A table is named one level further down (`sales.orders`, `SALES.PUBLIC.ORDERS`).
+Names have as many levels as the database has: `schema` on PostgreSQL, `database.schema` on Snowflake, `catalog.schema` on Databricks, `dataset` or `project.dataset` on BigQuery. A table is named one level further down (`sales.orders`, `SALES.PUBLIC.ORDERS`).
 
 **The first entry is the default.** Its tables keep bare names (`orders`), and the agent writes them that way. Tables elsewhere are qualified (`analytics.events`).
 
 The scope is the outer limit for everyone, admins included. [User grants](users-and-access.md) can narrow it per user, never widen it.
 
-## Per kind
+## Status and testing
 
-### SQLite
+Each source shows its status in the panel: connected, checking, or the connection error. **Test** reconnects and reloads the source's schema. The help panel hides sources that aren't connected.
+
+## Query timeouts
+
+**Query timeout (seconds)** stops any query that runs longer, whether the agent or the query editor ran it (0 = no limit). PostgreSQL, MySQL, ClickHouse, Snowflake and BigQuery enforce it. On Databricks, set a statement timeout on the SQL warehouse instead (**Edit → Advanced options**). SQLite has no timeout.
+
+## Browsing a source
+
+Everyone can browse what they have access to in the help panel: search tables and columns, open a table to see its columns, and preview its first rows in the data pane. In a schema or a table, **↻** resyncs that schema from the database, picking up tables added, dropped or changed since the last scan (see [Schema metadata](configuration.md#schema-metadata)).
+
+![A Databricks table's columns, with its first rows previewed](assets/screenshots/finder-table.png)
+
+The sections below give each database's fields and the privileges its account needs.
+
+## SQLite
 
 | Field | |
 |---|---|
@@ -33,7 +47,7 @@ The scope is the outer limit for everyone, admins included. [User grants](users-
 
 In Docker, mount the file and give the path inside the container, e.g. `-v ./shop.db:/sources/shop.db:ro` and then `/sources/shop.db`. Mount it read-only unless the agent should write to it.
 
-### PostgreSQL
+## PostgreSQL
 
 | Field | |
 |---|---|
@@ -44,29 +58,29 @@ In Docker, mount the file and give the path inside the container, e.g. `-v ./sho
 
 The account needs `CONNECT` on the database, `USAGE` on each schema and `SELECT` on the tables. For write access, it also needs `INSERT`, `UPDATE` and `DELETE`.
 
-### MySQL
+## MySQL
 
 | Field | |
 |---|---|
 | Host, Port | Port defaults to 3306. Use `127.0.0.1` rather than `localhost`, or the driver tries a Unix socket |
 | Username, Password | |
 | Database | The default database: its tables keep bare names |
-| Other databases | Optional, more databases (`staging_*`). Their tables are named `database.table` |
+| Other databases | Optional: more databases, such as `staging_*`. Their tables are named `database.table` |
 
 The account needs `SELECT` on those databases, plus `INSERT`, `UPDATE` and `DELETE` for writes.
 
-### ClickHouse
+## ClickHouse
 
 | Field | |
 |---|---|
-| Host, Port | 8123 for HTTP. 8443 or 443 switch to HTTPS (ClickHouse Cloud) |
+| Host, Port | 8123 for HTTP; 8443 or 443 for HTTPS (ClickHouse Cloud uses 8443) |
 | Username, Password | |
 | Database | The default database |
 | Other databases | Optional, as for MySQL |
 
-The account needs `SELECT` on those databases. ClickHouse has no transactions, and the agent's `INSERT`s are applied as they run.
+The account needs `SELECT` on those databases. ClickHouse has no transactions, so each of the agent's `INSERT`s takes effect as it runs.
 
-### Snowflake
+## Snowflake
 
 | Field | |
 |---|---|
@@ -76,7 +90,7 @@ The account needs `SELECT` on those databases. ClickHouse has no transactions, a
 | Warehouse | The warehouse queries run on |
 | Schemas | `DATABASE.SCHEMA` entries, e.g. `SALES.PUBLIC, SALES.STAGING_*`. Several databases are allowed. The first entry is the default |
 
-There's no Database field. Each scope entry names its database.
+There's no Database field: each scope entry names its database.
 
 There's no Role field either: Quarry uses the user's **default role**. That role needs `USAGE` on the warehouse, the databases and the schemas, and `SELECT` on the tables. To choose the role:
 
@@ -86,7 +100,7 @@ ALTER USER quarry_user SET DEFAULT_ROLE = analyst;
 
 By default, Snowflake accepts a **PAT** only from a user under a network policy. Create a network rule and policy that allow the address Quarry connects from, and attach the policy to the user.
 
-### Databricks
+## Databricks
 
 | Field | |
 |---|---|
@@ -99,28 +113,14 @@ The token's user needs **Can use** on the warehouse and, in Unity Catalog, `USE 
 
 A stopped warehouse starts on the first query, which can take a minute or two.
 
-### BigQuery
+## BigQuery
 
 | Field | |
 |---|---|
-| Project ID | The billing project: query jobs run, and are billed, here |
-| Service account key (JSON) | The whole key file, pasted. Checked when you save |
+| Project ID | The billing project, where query jobs run and are billed |
+| Service account key (JSON) | Paste the whole key file. It's checked when you save |
 | Datasets | `dataset` (in the billing project) or `project.dataset` entries. The first entry is the default |
 
-The service account needs **BigQuery Job User** on the billing project and **BigQuery Data Viewer** on the datasets. Use **Data Editor** for writes.
+The service account needs **BigQuery Job User** on the billing project and **BigQuery Data Viewer** on the datasets; for writes, **BigQuery Data Editor** instead of Data Viewer.
 
-Each source has its own key, so different sources can use different accounts. A source without a key uses Application Default Credentials: on a laptop, `gcloud auth application-default login`; on Google Cloud, the instance's service account. `GOOGLE_APPLICATION_CREDENTIALS` isn't used. Agent queries run in a sandbox that doesn't see the server's environment, so give the key in the form.
-
-## Browsing a source
-
-Everyone can browse what they have access to in the help panel: search tables and columns, open a table to see its columns, and preview its first rows in the data pane. The **↻** button in a schema or a table resyncs that schema from the database, for tables added, dropped or changed since the last scan (see [Schema metadata](configuration.md#schema-metadata)).
-
-![A Databricks table's columns, with its first rows previewed](assets/screenshots/finder-table.png)
-
-## Status and testing
-
-Each source shows a status in the panel: connected, checking, or the connection error. **Test** connects again and reloads the source's schema. The help panel hides sources that aren't connected.
-
-## Query timeouts
-
-**Query timeout (seconds)** stops any single query that runs longer, for the agent and direct SQL alike (0 = no limit). PostgreSQL, MySQL, ClickHouse, Snowflake and BigQuery enforce it. On Databricks, set a statement timeout on the SQL warehouse instead (**Edit → Advanced options**); SQLite has none.
+Each source has its own key, so different sources can use different accounts. A source without a key uses Application Default Credentials: on a laptop, `gcloud auth application-default login`; on Google Cloud, the instance's service account. `GOOGLE_APPLICATION_CREDENTIALS` isn't used, because the agent's queries run in a sandbox that doesn't see the server's environment. To use a particular key, paste it in the form.

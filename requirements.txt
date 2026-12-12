@@ -11,9 +11,6 @@ sqlglot>=25.0
 # Password hashing
 bcrypt>=4.0
 
-# yaml
-pyyaml>=6.0.3
-
 # CSV / Excel parsing for user data uploads. calamine reads .xlsx and .xls
 # (pandas' engine="calamine", added in pandas 2.2).
 pandas>=2.2

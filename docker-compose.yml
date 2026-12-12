@@ -1,6 +1,6 @@
 # Quarry with a persistent data volume.
 #
-#   cp .env.example .env    # set OPENAI_API_KEY and ADMIN_PASSWORD
+#   cp .env.example .env    # set your LLM key and ADMIN_PASSWORD
 #   docker compose up -d
 #   open http://localhost:8765
 #
@@ -12,14 +12,12 @@ services:
     image: quarry
     ports:
       - "8765:8765"
+    # Settings come from .env (see .env.example); a variable can also be set
+    # under environment:, e.g. QUARRY_PROVIDER or QUARRY_MODEL.
     env_file: .env
     environment:
       # "0" skips the demo data source on first run.
       QUARRY_DEMO: "1"
-      # Other model settings (they override config.yml):
-      # QUARRY_PROVIDER: anthropic
-      # QUARRY_MODEL: <model id>
-      # QUARRY_API_KEY: <key>   # instead of the provider's own variable
     volumes:
       - quarry-data:/data
     restart: unless-stopped

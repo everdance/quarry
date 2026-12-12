@@ -1,7 +1,7 @@
 # Example Programs
 
 All programs receive `dbs: Map[String, SqlCap]` — a map of datasource ID → capability.
-Replace `"mydb"` with the actual datasource ID from your `config.yml`.
+Replace `"mydb"` with the actual datasource ID (shown in the Data Sources panel).
 
 ## Query with data pane output
 

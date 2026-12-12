@@ -5,7 +5,7 @@
 | Page | Read it to |
 |---|---|
 | [Getting started](getting-started.md) | Run Quarry with Docker or natively and ask a first question |
-| [Configuration](configuration.md) | Choose the LLM, the listen address and result limits; know where state lives |
+| [Configuration](configuration.md) | Set the LLM, the listen address and result limits; find where state lives |
 | [Data sources](data-sources.md) | Connect each kind of database: fields, scope syntax, permissions to grant |
 | [Uploads and changing data](uploads-and-writes.md) | Query CSV and Excel files, update rows, and copy data between sources |
 | [Users and access](users-and-access.md) | Add users and decide which tables each one can read or write |

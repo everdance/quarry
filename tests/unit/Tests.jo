@@ -14,7 +14,6 @@ import jtest.Testing
 import jtest.Runner
 import jtest.suite
 import jtest.thisSuite
-import tests.unit.ConfigInterpTest
 import tests.unit.DsHeartbeatTest
 import tests.unit.RateLimiterTest
 import tests.unit.SchemaMetaTest
@@ -28,7 +27,6 @@ def main(): Unit receives stdout, args =
 
 private def suites(): Unit receives thisSuite =
   suite: "unit", () =>
-    ConfigInterpTest.configInterpSuite()
     DsHeartbeatTest.dsHeartbeatSuite()
     DsHeartbeatTest.databricksSchemaSuite()
     RateLimiterTest.rateLimiterSuite()

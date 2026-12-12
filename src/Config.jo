@@ -1,18 +1,15 @@
 //[ Config.jo
   !
-  ! Loads all application configuration from config.yml.
-  ! Only credential fields (passwords, API keys, tokens) use ${ENV_VAR}
-  ! placeholders resolved from .env at startup. All other fields — hosts,
-  ! ports, database names, schemas — are plain values in config.yml.
-  !
-  ! Environment variables override it (for containers):
-  !   QUARRY_HOST, QUARRY_PORT             server.host, server.port
-  !   QUARRY_MODEL, QUARRY_PROVIDER        model, provider
-  !   QUARRY_API_KEY                       api_key
-  ! State locations: QUARRY_DATA_DIR (Paths.jo). Demo source: QUARRY_DEMO=0 skips it.
-  ! The first run's admin account is not configured here: it is `admin`, with
-  ! the password from ADMIN_PASSWORD (Main, Bootstrap). An `admin:` section
-  ! left in an older config.yml is ignored.
+  ! Settings come from environment variables only; natively, .env fills in
+  ! those not already set (loadDotenv). See docs/configuration.md.
+  !   QUARRY_HOST, QUARRY_PORT                       where to listen
+  !   QUARRY_PROVIDER, QUARRY_MODEL                  the LLM
+  !   OPENAI_API_KEY, ANTHROPIC_API_KEY,
+  !   OPENROUTER_API_KEY                             the provider's key
+  !   QUARRY_MAX_DISPLAY_ROWS, QUARRY_MAX_EXPORT_ROWS,
+  !   QUARRY_LLM_SAMPLE_ROWS                         result limits
+  ! State locations: QUARRY_DATA_DIR (Paths.jo). Demo source: QUARRY_DEMO=0
+  ! skips it. The first run's `admin` password: ADMIN_PASSWORD (Main, Bootstrap).
 //]
 
 namespace admin
@@ -46,94 +43,75 @@ class DataSource(
   poolSize:     Int,    // 0 = no pooling; only used for snowflake and databricks
   queryTimeout: Int)     // 0 = no timeout; seconds applied at the driver level
 
-//[ Full application configuration loaded from config.yml. //]
+//[ The application's settings, read from the environment (Config.load). //]
 class AppConfig(
   host:            String,
   port:            Int,
-  model:           String,
-  provider:        String,
-  apiKey:          String,
+  model:           String,  // "" = the provider's default model
+  provider:        String,  // "" = no provider key is set
   maxDisplayRows:  Int,     // max rows shown in the UI table (default: 200)
   maxExportRows:   Int,     // max rows written to CSV export; 0 = unlimited
   llmSampleRows:   Int)     // max rows sent to LLM when result is truncated (default: 50)
 
 section Config
-  //[ Load configuration from config.yml in appHome.
-    ! Aborts with a clear message if the file is missing or malformed.
+  //[ Read the settings from the environment. Aborts with a clear message on
+    ! a value that isn't valid (a port that isn't a number, an unknown provider).
   //]
-  def load(appHome: String): AppConfig =
-    val path = os.path.join(appHome, "config.yml")
-    if !os.path.isfile(path) then
-      abort("Config: config.yml not found at " + path + ". It ships with the repository: restore it with `git checkout config.yml`, then edit it.")
-    val yaml = py.module("yaml")
-    val cfg = match py.try(yaml.safe_load(File.read(path)))
-      case Err(e) => abort("Config: failed to parse config.yml: " + e.message)
-      case Ok(v)  => v
-
-    val host   = match py.try(cfg["server"]["host"])
-      case Ok(v) => v.asString
-      case Err(_) => "127.0.0.1"
-    val port   = match py.try(cfg["server"]["port"])
-      case Ok(p) => p.asInt
-      case Err(_) => 8765
-
-    val model    = cfg.get("model", "").asString
-    val provider = cfg.get("provider", "").asString
-    val apiKey   = interp(cfg.get("api_key", "").asString)
-
-    // Datasources are stored in admin.db and managed via the admin API.
-    // See DatasourceRepo.jo and GET /admin/datasources.
-
-    val maxDisplayRows = match py.try(cfg["max_display_rows"])
-      case Ok(v)  => v.asInt
-      case Err(_) => 200
-    val maxExportRows = match py.try(cfg["max_export_rows"])
-      case Ok(v)  => v.asInt
-      case Err(_) => 0
-    val llmSampleRows = match py.try(cfg["llm_sample_rows"])
-      case Ok(v)  => v.asInt
-      case Err(_) => 50
-
-    // QUARRY_* variables override config.yml, so a container needs no
-    // config file of its own (M6.1).
-    val portEnv = os.getenv("QUARRY_PORT", "").trim
-    val portVal =
-      if portEnv == "" then port
-      else match py.try(py.module("builtins").int(portEnv))
-        case Ok(p)  => p.asInt
-        case Err(_) => abort("Config: QUARRY_PORT is not a number: " + portEnv)
+  def load(): AppConfig =
     new AppConfig(
-      host           = envOr("QUARRY_HOST", host),
-      port           = portVal,
-      model          = envOr("QUARRY_MODEL", model),
-      provider       = envOr("QUARRY_PROVIDER", provider),
-      apiKey         = envOr("QUARRY_API_KEY", apiKey),
-      maxDisplayRows = maxDisplayRows,
-      maxExportRows  = maxExportRows,
-      llmSampleRows  = llmSampleRows)
+      host           = envOr("QUARRY_HOST", "127.0.0.1"),
+      port           = intEnv("QUARRY_PORT", 8765),
+      model          = envOr("QUARRY_MODEL", ""),
+      provider       = resolveProvider(),
+      maxDisplayRows = intEnv("QUARRY_MAX_DISPLAY_ROWS", 200),
+      maxExportRows  = intEnv("QUARRY_MAX_EXPORT_ROWS", 0),
+      llmSampleRows  = intEnv("QUARRY_LLM_SAMPLE_ROWS", 50))
 
-  //[ The environment variable holding each provider's key. //]
-  def providerKeys: Map[String, String] = Map(
+  //[ The environment variable holding each provider's key, in the order a
+    ! provider is picked when QUARRY_PROVIDER is unset.
+  //]
+  def providerKeys: List[String ~ String] = [
     "openai"     ~ "OPENAI_API_KEY",
     "anthropic"  ~ "ANTHROPIC_API_KEY",
-    "openrouter" ~ "OPENROUTER_API_KEY")
+    "openrouter" ~ "OPENROUTER_API_KEY"]
 
-  //[ Point Harpe's Model.default() at the configured provider and model.
-    ! Model.default() picks the provider by which key variable is set
-    ! (OpenAI's first), so the other providers' keys are removed: otherwise
-    ! `provider: anthropic` would still talk to OpenAI whenever
-    ! OPENAI_API_KEY is also set. No provider configured: left as it is.
+  //[ QUARRY_PROVIDER if set (it must be a known one, and its key must be
+    ! set), else the first provider whose key is set, else "".
+  //]
+  def resolveProvider(): String =
+    val named = envOr("QUARRY_PROVIDER", "").toLower
+    if named != "" then
+      match providerKeys.find(p => p.fst == named)
+      case None =>
+        abort("Config: unknown QUARRY_PROVIDER '" + named + "'. Expected: openai, anthropic or openrouter")
+      case Some(_ ~ keyVar) =>
+        if envOr(keyVar, "") == "" then
+          abort("Config: QUARRY_PROVIDER is " + named + ", but " + keyVar + " is not set. Set it in .env")
+      return named
+    for name ~ keyVar in providerKeys do
+      if envOr(keyVar, "") != "" then return name
+    ""
+
+  //[ Point Harpe's Model.default() at the chosen provider and model.
+    ! Model.default() picks the provider by which key variable is set, so the
+    ! other providers' keys are removed: otherwise QUARRY_PROVIDER=anthropic
+    ! would still talk to OpenAI whenever OPENAI_API_KEY is also set.
+    ! No provider: left as it is (Model.default() says which keys to set).
   //]
   def applyModel(config: AppConfig): Unit =
     if config.model != "" then os.environ.set("MODEL", config.model)
     if config.provider == "" then return
-    val keyVar = match providerKeys.getOpt(config.provider)
-      case Some(v) => v
-      case None    => abort("Config: unknown provider '" + config.provider + "'. Expected: anthropic, openai, or openrouter")
-    if config.apiKey != "" then os.environ.set(keyVar, config.apiKey)
-    for _ ~ other in providerKeys do
-      if other != keyVar then
-        val _ = py.module("os").environ.pop(other, "")
+    for name ~ keyVar in providerKeys do
+      if name != config.provider then
+        val _ = py.module("os").environ.pop(keyVar, "")
+
+  //[ An integer environment variable, or dflt when it is unset or blank. //]
+  def intEnv(name: String, dflt: Int): Int =
+    val v = envOr(name, "")
+    if v == "" then return dflt
+    match py.try(py.module("builtins").int(v))
+    case Ok(n)  => n.asInt
+    case Err(_) => abort("Config: " + name + " is not a number: " + v)
 
   //[ Load KEY=VALUE lines from a .env file into the environment, without
     ! replacing variables that are already set: the environment wins, as with
@@ -158,19 +136,4 @@ section Config
   def envOr(name: String, dflt: String): String =
     val v = os.getenv(name, "").trim
     if v != "" then v else dflt
-
-  //[ Substitute ${VAR} placeholders in a credential string with values from
-    ! the process environment. Only called on user, password, token, api_key,
-    ! and admin password fields. Aborts if VAR is not set.
-  //]
-  def interp(s: String): String =
-    val re      = py.module("re")
-    val matches = re.findall(py.dynamic("\\$\\{[^}]+\\}"), py.dynamic(s))
-    var result  = s
-    for m in py.iter(matches) do
-      val token   = m.asString                          // e.g. "${FOO}"
-      val varName = token.split("${")[1].split("}")[0]  // e.g. "FOO"
-      val envVal  = os.getenv(varName, "")
-      result = result.replace(token, envVal)
-    result
 end

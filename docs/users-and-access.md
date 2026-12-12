@@ -11,8 +11,8 @@ The first run creates one admin, named `admin`, with the password from `ADMIN_PA
 
 ### Passwords
 
-- **Your own:** click your name in the sidebar footer. It asks for your current password, and signs out your other sessions.
-- **Someone else's (admins):** the key button on their row in the **Users** panel sets a new password. They're signed out everywhere and sign in again with it.
+- **Your own:** click your name in the sidebar footer. You'll need your current password, and your other sessions are signed out.
+- **Someone else's (admins):** the key button on their row in the **Users** panel sets a new password. They're signed out everywhere and sign in again with the new one.
 
 ![The Users panel](assets/screenshots/users.png)
 
@@ -32,7 +32,7 @@ A separate **Write** checkbox lets the agent change data for that user on the ta
 
 ### Limited patterns
 
-The same syntax as a source's scope, e.g. `sales, public.orders, !public.salaries`:
+**Limited** takes the same patterns as a source's scope, e.g. `sales, public.orders, !public.salaries`:
 
 - `sales`: every table in the schema;
 - `public.orders`: one table;
@@ -43,7 +43,7 @@ The patterns can only narrow the source's scope. A pattern outside it matches no
 
 ### When changes apply
 
-A user's next request uses the new access: their next message, query, or open of the help panel. Nothing needs a restart or a new sign-in.
+New access applies from the user's next request: their next message or query, or the next time they open the help panel. No restart or new sign-in is needed.
 
 ## Where access is enforced
 
@@ -58,6 +58,6 @@ The same rule decides access everywhere a user can reach data:
 
 ## Audit log
 
-Admins can open the audit log from the document icon in the sidebar footer. It records each SQL statement run against a data source, by the agent or from the query editor: who ran it, on which source, which tables it touched, how many rows, and whether it succeeded. Filter by user (name or ID), session, source or outcome; click an entry to see its full SQL, and the error if it failed.
+Admins open the audit log from the document icon in the sidebar footer. It records each SQL statement run against a data source, by the agent or from the query editor: who ran it, on which source, which tables it touched, how many rows, and whether it succeeded. Filter by user (name or ID), session, source or outcome, and click an entry to see its full SQL and, if it failed, the error.
 
 ![The audit log filtered to one user, with an entry expanded to its full SQL](assets/screenshots/audit.png)
