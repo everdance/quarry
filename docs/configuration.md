@@ -8,7 +8,17 @@ Quarry reads its settings from three places:
 | `.env` (or the environment) | Secrets: the LLM key and `ADMIN_PASSWORD` |
 | The app's **Data Sources** and **Users** panels | Data sources, their credentials, users and their access; stored in `admin.db`, effective immediately |
 
-In Docker, `QUARRY_*` environment variables override `config.yml`, so the image needs no config file of its own.
+## In Docker
+
+The image includes the repository's `config.yml`, so you don't need to mount one. Configure it with environment variables instead: set them under `environment:` in `docker-compose.yml`, or in `.env`. A `QUARRY_*` variable takes the place of the matching `config.yml` key (see the **Environment override** column below). The image already sets `QUARRY_HOST=0.0.0.0` and `QUARRY_DATA_DIR=/data`.
+
+```yaml
+environment:
+  QUARRY_PROVIDER: anthropic
+  QUARRY_MODEL: <model id>
+```
+
+Put the key in `.env` under the provider's own variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY`), or in `QUARRY_API_KEY`. The overrides work the same way outside Docker. Keys without an override (the row limits) keep their defaults; to change them in Docker, mount your own file at `/app/config.yml`.
 
 ## `config.yml`
 
