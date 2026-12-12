@@ -83,8 +83,16 @@ class SqlNamespace(dialect: String, catalog: String, schema: String)
   def resolve(r: SqlTableRef): SqlTableRef =
     new SqlTableRef(
       if r.catalog != "" then r.catalog else catalog,
-      if r.schema  != "" then r.schema  else schema,
+      if r.schema  != "" then r.schema  else if inPgCatalog(r) then "pg_catalog" else schema,
       r.name)
+
+  //[ PostgreSQL searches pg_catalog before the search_path, so a bare pg_*
+    ! name (pg_stats, pg_stat_activity, …) is a catalog relation, not one in
+    ! the default schema: pg_stats shows sample values of every table the
+    ! account can read. Mirrors sandbox.guard.Namespace.resolve.
+  //]
+  private def inPgCatalog(r: SqlTableRef): Bool =
+    dialect == "postgres" && r.schema == "" && r.name.toLower.startsWith("pg_")
 end
 
 def namespaceOf(ds: DataSource): SqlNamespace =
@@ -330,6 +338,7 @@ class ScopeRule(include: List[SqlTableRef], exclude: List[SqlTableRef])
   //[ May a fully resolved table be used? //]
   def allows(r: SqlTableRef): Bool =
     if r.schema == "" || r.name == "" then return false
+    if hasWildcard(r.name) then return allowsWildcard(r)
     val inc = include.exists(p => nsMatches(p, r.catalog, r.schema) && globMatch(p.name, r.name))
     inc && !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema) &&
                                 globMatch(p.name, r.name))
@@ -354,6 +363,15 @@ class ScopeRule(include: List[SqlTableRef], exclude: List[SqlTableRef])
   //[ Does some inclusion's namespace part have a wildcard? (Then the
     ! database's namespaces must be listed.) //]
   def needsListing: Bool = include.exists(p => hasWildcard(p.catalog) || hasWildcard(p.schema))
+
+  //[ A wildcard table (BigQuery's dataset.events_*) reads every table it
+    ! matches, which a name-by-name check can't see: it's allowed only when
+    ! its whole namespace (or that exact wildcard) is covered and nothing in
+    ! the namespace is excluded. Mirrors sandbox.guard.ScopeRule.allowsWildcard.
+  //]
+  private def allowsWildcard(r: SqlTableRef): Bool =
+    include.exists(p => nsMatches(p, r.catalog, r.schema) && (p.name == "*" || p.name.toLower == r.name.toLower)) &&
+      !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema))
 
   private def nsMatches(p: SqlTableRef, catalog: String, schema: String): Bool =
     val wild = hasWildcard(p.catalog) || hasWildcard(p.schema)

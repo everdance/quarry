@@ -100,6 +100,13 @@ def tableNamesSuite(): Unit receives thisSuite =
         check("numbers ok", DB.validateQuery("SELECT * FROM numbers(3)", chOnly, ch) is None)
         check("count ok", DB.validateQuery("SELECT count(*) FROM items", only, pg) is None)
 
+      test: "a bare pg_* name on PostgreSQL is pg_catalog", () =>
+        val pg   = new SqlNamespace("postgres", "", "public")
+        val most = new AccessRule([new ScopeRule([new SqlTableRef("", "public", "*")],
+                                                 [new SqlTableRef("", "public", "salaries")])], false)
+        check("pg_stats", DB.validateQuery("SELECT * FROM pg_stats WHERE tablename = 'salaries'", most, pg) is Some(_))
+        check("items", DB.validateQuery("SELECT * FROM items", most, pg) is None)
+
       test: "DML is still refused first", () =>
         check("dml", DB.validateQuery("DELETE FROM customer", tables, dbx).getOrElse("").contains("SELECT"))
 

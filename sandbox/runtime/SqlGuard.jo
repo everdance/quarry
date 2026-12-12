@@ -36,8 +36,15 @@ class Namespace(dialect: String, catalog: String, schema: String)
   def resolve(r: TableRef): TableRef =
     new TableRef(
       if r.catalog != "" then r.catalog else catalog,
-      if r.schema  != "" then r.schema  else schema,
+      if r.schema  != "" then r.schema  else if inPgCatalog(r) then "pg_catalog" else schema,
       r.name)
+
+  //[ PostgreSQL searches pg_catalog before the search_path, so a bare pg_*
+    ! name (pg_stats, pg_stat_activity, …) is a catalog relation, not one in
+    ! the default schema. Mirrors admin.db.SqlNamespace.resolve.
+  //]
+  private def inPgCatalog(r: TableRef): Bool =
+    dialect == "postgres" && r.schema == "" && r.name.toLower.startsWith("pg_")
 
   //[ The shortest name that resolves to r from this namespace. //]
   def shortName(r: TableRef): String =
@@ -61,9 +68,19 @@ class ScopeRule(include: List[TableRef], exclude: List[TableRef])
   //[ May a fully resolved table be used? //]
   def allows(r: TableRef): Bool =
     if r.schema == "" || r.name == "" then return false
+    if hasWildcard(r.name) then return allowsWildcard(r)
     val inc = include.exists(p => nsMatches(p, r) && globMatch(p.name, r.name))
     inc && !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema) &&
                                 globMatch(p.name, r.name))
+
+  //[ A wildcard table (BigQuery's dataset.events_*) reads every table it
+    ! matches, which a name-by-name check can't see: it's allowed only when
+    ! its whole namespace (or that exact wildcard) is covered and nothing in
+    ! the namespace is excluded. Mirrors admin.db.ScopeRule.allowsWildcard.
+  //]
+  private def allowsWildcard(r: TableRef): Bool =
+    include.exists(p => nsMatches(p, r) && (p.name == "*" || p.name.toLower == r.name.toLower)) &&
+      !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema))
 
   private def nsMatches(p: TableRef, r: TableRef): Bool =
     val wild = hasWildcard(p.catalog) || hasWildcard(p.schema)

@@ -239,6 +239,33 @@ def sqlGuardSuite(): Unit receives thisSuite =
         val sqRules ~ sq = only("sqlite", "main")
         check("json_each", isNone(SqlGuard.checkIn("SELECT * FROM items, json_each(items.tags)", false, sqRules, sq)))
 
+    suite: "PostgreSQL's catalog", () =>
+      val ns   = new Namespace("postgres", "", "public")
+      val most = [new ScopeRule([new TableRef("", "public", "*")], [new TableRef("", "public", "salaries")])]
+
+      test: "a bare pg_* name is pg_catalog, outside the scope", () =>
+        check("pg_stats", isSome(SqlGuard.checkIn(
+          "SELECT most_common_vals FROM pg_stats WHERE tablename = 'salaries'", false, most, ns)))
+        check("pg_stat_activity", isSome(SqlGuard.checkIn("SELECT query FROM pg_stat_activity", false, most, ns)))
+        check("other tables pass", isNone(SqlGuard.checkIn("SELECT * FROM items", false, most, ns)))
+        check("a public pg_ table, qualified", isNone(SqlGuard.checkIn("SELECT * FROM public.pg_notes", false, most, ns)))
+
+    suite: "BigQuery wildcard tables", () =>
+      val ns = new Namespace("bigquery", "proj", "ds")
+
+      test: "a wildcard can't reach a table the scope excludes", () =>
+        val excl = [new ScopeRule([new TableRef("proj", "ds", "*")], [new TableRef("proj", "ds", "events_secret")])]
+        check("refused", isSome(SqlGuard.checkIn(
+          "SELECT * FROM ds.events_* WHERE _TABLE_SUFFIX = 'secret'", false, excl, ns)))
+
+      test: "a wildcard needs the whole dataset, or that exact wildcard", () =>
+        val whole = [new ScopeRule([new TableRef("proj", "ds", "*")], [])]
+        check("whole dataset", isNone(SqlGuard.checkIn("SELECT * FROM ds.events_*", false, whole, ns)))
+        val some = [new ScopeRule([new TableRef("proj", "ds", "events_2024")], [])]
+        check("one table isn't enough", isSome(SqlGuard.checkIn("SELECT * FROM ds.events_*", false, some, ns)))
+        val same = [new ScopeRule([new TableRef("proj", "ds", "events_*")], [])]
+        check("the same wildcard", isNone(SqlGuard.checkIn("SELECT * FROM ds.events_*", false, same, ns)))
+
     suite: "qualified names (Databricks, samples.tpch)", () =>
       val ns  = new Namespace("databricks", "samples", "tpch")
       val dbx = new ScopeRule([new TableRef("samples", "tpch", "customer"), new TableRef("samples", "tpch", "orders")], [])
