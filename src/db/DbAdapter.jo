@@ -633,6 +633,8 @@ class DbPool(initialDatasources: List[DataSource], metaDsn: String)
   private var activeDatasources: List[DataSource] = initialDatasources
   private var poolRegistry: Map[String, ConnPool] = Map()
   private val poolLock     = threading.Lock()
+  // Serializes changes to a source's cached and stored tables (store).
+  private val storeLock    = threading.Lock()
   private val schemaCache  = new SchemaCache()
 
   //[ The current active (non-deleted) datasource list. //]
@@ -705,7 +707,12 @@ class DbPool(initialDatasources: List[DataSource], metaDsn: String)
         py.module("builtins").print("  Warning: skipped \{c}.\{s} in \{ds.name}: \{msg}")
       case Ok(es) => entries = entries ++ es
     conn.close()
-    Ok(store(ds, entries))
+    storeLock.acquire()
+    val saved = py.try(store(ds, entries))
+    storeLock.release()
+    match saved
+    case Ok(u)  => Ok(u)
+    case Err(e) => Err(e.message)
 
   //[ Load one namespace the scope covers (a discovery tool asked about a
     ! namespace that isn't loaded yet), and merge it into the cached and
@@ -722,7 +729,14 @@ class DbPool(initialDatasources: List[DataSource], metaDsn: String)
     conn.close()
     val es = loaded rescue Err(msg) => return Err(msg)
     val same = (e: TableEntry) => e.catalog.toLower == catalog.toLower && e.schema.toLower == schema.toLower
-    store(ds, entries(dsId).select(e => !same(e)) ++ es)
+    // Read-modify-write of the source's tables: two schemas loaded at once
+    // (two users, or a resync) must not drop each other's.
+    storeLock.acquire()
+    match py.try(store(ds, entries(dsId).select(e => !same(e)) ++ es))
+    case Ok(_)  => storeLock.release()
+    case Err(e) =>
+      storeLock.release()
+      return Err(e.message)
     Ok(es)
 
   //[ Every cached table of a source, with its namespace. //]

@@ -92,10 +92,12 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit, onUserDeleted: 
       val db   = DB.openSqlite(dsn)
       val args = py.list()
       args.append(userId)
+      // One transaction: grants gone but the user kept would mean full read.
+      val _ = db.execute("BEGIN IMMEDIATE", py.list())
+      val _ = db.execute("DELETE FROM _sa_users WHERE id = ?", args)
       val _ = db.execute("DELETE FROM _sa_user_access WHERE user_id = ?", args)
       val _ = db.execute("DELETE FROM _sa_saved_queries WHERE user_id = ?", args)
-      val _ = db.execute("DELETE FROM _sa_users WHERE id = ?", args)
-      db.commit()
+      val _ = db.execute("COMMIT", py.list())
       db.close()
       // Their tokens would otherwise stay valid in memory until they expire.
       onUserDeleted(userId)
@@ -151,13 +153,15 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit, onUserDeleted: 
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"access must be none, full, or limited\"}")
     if access == "limited" && scope == "" then
       return Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"limited access needs at least one pattern\"}")
+    // One statement either way: a delete-then-insert that failed half way
+    // would leave no grant, which means full read (wider than "none").
     val db = DB.openSqlite(dsn)
-    val _ = db.execute("DELETE FROM _sa_user_access WHERE user_id = ? AND ds_id = ?", py.list(userId, dsId))
     if access != "full" || canWrite then
       val _ = db.execute(
-        "INSERT INTO _sa_user_access (user_id, ds_id, access, scope, can_write) VALUES (?, ?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO _sa_user_access (user_id, ds_id, access, scope, can_write) VALUES (?, ?, ?, ?, ?)",
         py.list(userId, dsId, access, if access == "limited" then scope else "", if canWrite then 1 else 0))
-    db.commit()
+    else
+      val _ = db.execute("DELETE FROM _sa_user_access WHERE user_id = ? AND ds_id = ?", py.list(userId, dsId))
     db.close()
     Response.json(py.dict("ok" ~ true))
 

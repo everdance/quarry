@@ -69,6 +69,21 @@ section MetadataStore
   //[ Replace the stored metadata of one datasource, in one transaction. //]
   def save(dsn: String, dsId: String, entries: List[TableEntry]): Unit =
     val conn = DB.openSqlite(dsn)
+    // The connection autocommits each statement: without an explicit
+    // transaction a reader (or a crash) between the DELETE and the INSERTs
+    // sees the source with no stored tables, and a failure part-way leaves
+    // it half written.
+    val _ = conn.execute("BEGIN IMMEDIATE", py.list())
+    match py.try(replaceRows(conn, dsId, entries))
+    case Ok(_)  =>
+      val _ = conn.execute("COMMIT", py.list())
+      conn.close()
+    case Err(e) =>
+      val _ = py.try(conn.execute("ROLLBACK", py.list()))
+      conn.close()
+      abort("MetadataStore.save: " + e.message)
+
+  private def replaceRows(conn: SqliteConn, dsId: String, entries: List[TableEntry]): Unit =
     val dyn  = py.dynamic(conn)
     deleteRows(conn, dsId)
 
@@ -96,8 +111,6 @@ section MetadataStore
 
     val _ = conn.execute("INSERT INTO _sa_meta_sources (ds_id, fetched_at) VALUES (?, ?)",
                          py.list(dsId, Clock.now()))
-    conn.commit()
-    conn.close()
 
   //[ The stored metadata of one datasource, or None if it was never loaded. //]
   def load(dsn: String, dsId: String): Option[List[TableEntry]] =

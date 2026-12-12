@@ -70,6 +70,16 @@ def metadataStoreSuite(): Unit receives thisSuite =
       checkEquals("replaced", entries.map(e => e.info.name), ["only"])
       cleanup(dsn)
 
+    test: "a save that fails part-way keeps the previous snapshot", () =>
+      val dsn = freshAdminDb()
+      MetadataStore.save(dsn, "pg", sampleEntries())
+      // The same table twice breaks the primary key after the old rows were deleted.
+      val dup = entry("", "public", "twice", ["x"])
+      check("the save fails", py.try(MetadataStore.save(dsn, "pg", [dup, dup])) is Err(_))
+      val entries = MetadataStore.load(dsn, "pg") rescue None => abort("not stored")
+      checkEquals("unchanged", entries.map(e => e.info.name), sampleEntries().map(e => e.info.name))
+      cleanup(dsn)
+
     test: "remove forgets one source only", () =>
       val dsn = freshAdminDb()
       MetadataStore.save(dsn, "a", sampleEntries())
