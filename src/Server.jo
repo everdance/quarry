@@ -77,7 +77,8 @@ class ChatServer(brain: Model, home: String, adminDb: String, config: AppConfig)
   private val db              = new DbPool(DatasourceRepo.loadAll(adminDb, home), adminDb)
   private val dsHandlers      = new DataSourceHandlers(db, adminDb)
   private val catalog         = new CatalogHandlers(db)
-  private val admin           = new AdminApi(adminDb, db, id => dsHandlers.checkInBackground(id))
+  private val admin           = new AdminApi(adminDb, db, id => dsHandlers.checkInBackground(id),
+                                             userId => auth.signOut(userId, ""))
   private val runTool: RunCodeTool =
     // Harpe requires approvalDeadline; Quarry's sandbox never requests an
     // approval (see WebInteract), so it never applies.

@@ -25,7 +25,8 @@ import harpe.server.Response
 import admin.db.*
 
 // onSaved(dsId): called after a datasource is saved, to check it in the background.
-class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
+// onUserDeleted(userId): called after a user is deleted, to end their sessions.
+class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit, onUserDeleted: Int => Unit)
 
   //[ GET /admin/users — every user with their grants:
     ! {id, username, role, access: {dsId: {access, scope, can_write}}}.
@@ -92,9 +93,12 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit)
       val args = py.list()
       args.append(userId)
       val _ = db.execute("DELETE FROM _sa_user_access WHERE user_id = ?", args)
+      val _ = db.execute("DELETE FROM _sa_saved_queries WHERE user_id = ?", args)
       val _ = db.execute("DELETE FROM _sa_users WHERE id = ?", args)
       db.commit()
       db.close()
+      // Their tokens would otherwise stay valid in memory until they expire.
+      onUserDeleted(userId)
       Response.json(py.dict("ok" ~ true))
 
   def setRole(): Response receives request =

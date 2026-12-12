@@ -143,16 +143,19 @@ class Auth(dsn: String)
                          py.list(Auth.hashPassword(password), userId))
       db.commit()
     db.close()
-    if changed then
-      lock.acquire()
-      val stale = py.list()
-      for token in py.iter(registry.keys()) do
-        if token.asString != keepToken && registry.get(token).cast[TokenEntry].userId == userId then
-          stale.append(token)
-      for token in py.iter(stale) do
-        val _ = registry.pop(token)
-      lock.release()
+    if changed then signOut(userId, keepToken)
     changed
+
+  //[ End userId's sessions, all but `keepToken` ("" ends every one). //]
+  def signOut(userId: Int, keepToken: String): Unit =
+    lock.acquire()
+    val stale = py.list()
+    for token in py.iter(registry.keys()) do
+      if token.asString != keepToken && registry.get(token).cast[TokenEntry].userId == userId then
+        stale.append(token)
+    for token in py.iter(stale) do
+      val _ = registry.pop(token)
+    lock.release()
 
   // ── private ──────────────────────────────────────────────────────────────
 

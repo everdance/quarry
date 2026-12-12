@@ -104,6 +104,15 @@ class Session(
       // unanswered message.
       val _ = py.try(transcript.response(Journal.payload("reply" ~ detail)))
 
+    // Every statement the turn's programs ran is audited, however the turn
+    // ended: a write from a turn that was stopped or failed still happened.
+    match Session.existingDataDir(id)
+    case Some(dir) =>
+      match py.try(AuditLog.ingest(auditDsn, userId, id, dir))
+      case Err(e) => py.module("sys").stderr.write("[session " + id + "] audit failed: " + e.message + "\n")
+      case Ok(_)  => pass
+    case None => pass
+
     state = Idle
     stop.clear()
     lastActive = Clock.now()
@@ -124,7 +133,6 @@ class Session(
     match turn.result
     case TurnResult.Success =>
       val rows = TurnView.rows(record, Session.existingDataDir(this.id))
-      AuditLog.logTurn(auditDsn, userId, id, rows)
       broadcast: py.dict:
         "type"       ~ "turnFinish"
         "durationMs" ~ durationMs
@@ -260,8 +268,12 @@ section Session
 
     for line in File.read(path).lines do
       val s = line.trim
-      if s != "" then
-        val d = json.loads(s).cast[py.Dict]
+      // A line that isn't JSON (one still being written, or a crash
+      // mid-write) is skipped: it mustn't break the whole chat list.
+      val parsed: Option[py.Dict] = if s == "" then None else match py.try(json.loads(s))
+        case Ok(v)  => Some(v.cast[py.Dict])
+        case Err(_) => None
+      if parsed is Some(d) then
         if !sawFirst then
           startTime = Clock.fromRfc3339(d.get("time", "").asString)
           sawFirst  = true
