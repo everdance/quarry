@@ -4,7 +4,7 @@ jo = "0.14"
 kind = "app"
 platform = "python"
 enable-ffi = true
-src = ["src/"]
+src = ["src/", "sandbox/runtime/SqlGuard.jo"]
 depth = 2
 
 packages = [{ name = "harpe", version = "0.14" }]
@@ -18,7 +18,7 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["src/", "tests/integration/"]
+src = ["src/", "sandbox/runtime/SqlGuard.jo", "tests/integration/"]
 
 packages = [
   { name = "harpe", version = "0.14" },
@@ -34,7 +34,7 @@ kind = "app"
 platform = "python"
 enable-ffi = true
 depth = 2
-src = ["src/", "tests/unit/"]
+src = ["src/", "sandbox/runtime/SqlGuard.jo", "tests/unit/"]
 
 packages = [
   { name = "harpe", version = "0.14" },

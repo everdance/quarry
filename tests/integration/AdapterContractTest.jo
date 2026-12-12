@@ -29,6 +29,7 @@ import jtest.check
 import jtest.checkEquals
 import admin.*
 import admin.db.*
+import sandbox.guard.*
 import harpe.ffi.os
 
 //[ One kind under test.
@@ -113,7 +114,7 @@ private def contract(f: Fixture): Unit receives thisSuite =
       // 1 row: the default namespace's table, not the second namespace's (2).
       checkEquals("count", py.module("builtins").int(r.rows[0][0]).asInt, 1)
       // …and that is where the guard resolves the bare name.
-      val resolved = namespaceOf(f.ds).resolve(new SqlTableRef("", "", p + "_r")).qualified
+      val resolved = namespaceOf(f.ds).resolve(new TableRef("", "", p + "_r")).qualified
       checkEquals("guard", resolved.toLower, (dflt + p + "_r").toLower)
 
     if ["sqlite", "postgres", "mysql", "clickhouse"].contains(f.ds.kind) then

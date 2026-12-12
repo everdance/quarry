@@ -8,7 +8,7 @@
   ! DbPool.schemas().
   !
   ! Tables are keyed by their shortest name from the source's default
-  ! namespace (see shortName), so a single-schema source looks exactly as it
+  ! namespace (see Namespace.shortName), so a single-schema source looks exactly as it
   ! did before scopes: bare names.
 //]
 
@@ -16,25 +16,26 @@ namespace admin.db
 
 import harpe.ffi.threading
 import admin.DataSource
+import sandbox.guard.*
 
 private class CachedEntry(
   name:    String,
   tables:  List[String],
   columns: Map[String, List[Column]],
   info:    Map[String, TableInfo],
-  refs:    Map[String, SqlTableRef])
+  refs:    Map[String, TableRef])
 
 private class SchemaCache
   private var cache: Map[String, CachedEntry] = Map()
   private val lock = threading.Lock()
 
-  def update(dsId: String, name: String, entries: List[TableEntry], ns: SqlNamespace): Unit =
+  def update(dsId: String, name: String, entries: List[TableEntry], ns: Namespace): Unit =
     var keys: List[String] = []
     var columns: Map[String, List[Column]] = Map()
     var info: Map[String, TableInfo] = Map()
-    var refs: Map[String, SqlTableRef] = Map()
+    var refs: Map[String, TableRef] = Map()
     for e in entries do
-      val key = shortName(ns, e.ref)
+      val key = ns.shortName(e.ref)
       keys    = keys + key
       columns = columns ++ Map(key ~ e.columns)
       info    = info ++ Map(key ~ e.info)

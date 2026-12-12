@@ -389,6 +389,11 @@ def sqlGuardSuite(): Unit receives thisSuite =
             "WITH x AS (SELECT * FROM orders) SELECT * FROM x JOIN customer JOIN tpch.orders", ns),
           ["samples.tpch.customer", "samples.tpch.orders"])
 
+      test: "a table spelled two ways is listed once", () =>
+        val ns = new Namespace("postgres", "", "public")
+        checkEquals("once", SqlGuard.tablesIn("SELECT * FROM Orders JOIN public.orders USING (id)", ns),
+                    ["public.Orders"])
+
       test: "unparseable SQL gives no tables", () =>
         checkEquals("empty", SqlGuard.tablesIn("SELECT FROM WHERE FROM", new Namespace("", "", "")), [])
 

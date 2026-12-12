@@ -19,6 +19,7 @@ import jtest.checkEquals
 import admin.DataSource
 import admin.datasourceHeading
 import admin.db.*
+import sandbox.guard.*
 
 def tableNamesSuite(): Unit receives thisSuite =
   suite: "Table names", () =>
@@ -54,24 +55,24 @@ def tableNamesSuite(): Unit receives thisSuite =
         checkEquals("empty", qualifyScope("", "X"), "")
 
     suite: "tablesIn", () =>
-      val dbx = new SqlNamespace("databricks", "samples", "tpch")
+      val dbx = new Namespace("databricks", "samples", "tpch")
 
       test: "qualifies, dedupes, sorts and skips CTEs", () =>
         checkEquals("tables",
-          tablesIn("WITH x AS (SELECT * FROM orders) SELECT * FROM x JOIN customer JOIN tpch.orders", dbx),
+          SqlGuard.tablesIn("WITH x AS (SELECT * FROM orders) SELECT * FROM x JOIN customer JOIN tpch.orders", dbx),
           ["samples.tpch.customer", "samples.tpch.orders"])
 
       test: "backticks parse in the source's dialect", () =>
-        checkEquals("tables", tablesIn("SELECT * FROM `samples`.`tpch`.`nation`", dbx),
+        checkEquals("tables", SqlGuard.tablesIn("SELECT * FROM `samples`.`tpch`.`nation`", dbx),
           ["samples.tpch.nation"])
 
       test: "unparseable SQL gives nothing", () =>
-        checkEquals("empty", tablesIn("SELECT FROM WHERE", dbx), [])
+        checkEquals("empty", SqlGuard.tablesIn("SELECT FROM WHERE", dbx), [])
 
     suite: "validateQuery", () =>
-      val dbx    = new SqlNamespace("databricks", "samples", "tpch")
-      val tables = new AccessRule([new ScopeRule([new SqlTableRef("samples", "tpch", "*"),
-                                                  new SqlTableRef("samples", "nyctaxi", "*")], [])], false)
+      val dbx    = new Namespace("databricks", "samples", "tpch")
+      val tables = new AccessRule([new ScopeRule([new TableRef("samples", "tpch", "*"),
+                                                  new TableRef("samples", "nyctaxi", "*")], [])], false)
 
       test: "bare and qualified names inside the source pass", () =>
         check("bare", DB.validateQuery("SELECT * FROM customer", tables, dbx) is None)
@@ -90,20 +91,20 @@ def tableNamesSuite(): Unit receives thisSuite =
         check("blocked", DB.validateQuery("SELECT * FROM _sa_users", tables, dbx) is Some(_))
 
       test: "functions that read data without naming a table are refused", () =>
-        val pg   = new SqlNamespace("postgres", "", "public")
-        val only = new AccessRule([new ScopeRule([new SqlTableRef("", "public", "items")], [])], false)
+        val pg   = new Namespace("postgres", "", "public")
+        val only = new AccessRule([new ScopeRule([new TableRef("", "public", "items")], [])], false)
         check("query_to_xml", DB.validateQuery("SELECT query_to_xml('select * from salaries', true, true, '')", only, pg) is Some(_))
         check("table_to_xml", DB.validateQuery("SELECT table_to_xml('salaries', true, false, '')", only, pg) is Some(_))
-        val ch = new SqlNamespace("clickhouse", "", "default")
-        val chOnly = new AccessRule([new ScopeRule([new SqlTableRef("", "default", "items")], [])], false)
+        val ch = new Namespace("clickhouse", "", "default")
+        val chOnly = new AccessRule([new ScopeRule([new TableRef("", "default", "items")], [])], false)
         check("remote", DB.validateQuery("SELECT * FROM remote('h', hr.salaries)", chOnly, ch) is Some(_))
         check("numbers ok", DB.validateQuery("SELECT * FROM numbers(3)", chOnly, ch) is None)
         check("count ok", DB.validateQuery("SELECT count(*) FROM items", only, pg) is None)
 
       test: "a bare pg_* name on PostgreSQL is pg_catalog", () =>
-        val pg   = new SqlNamespace("postgres", "", "public")
-        val most = new AccessRule([new ScopeRule([new SqlTableRef("", "public", "*")],
-                                                 [new SqlTableRef("", "public", "salaries")])], false)
+        val pg   = new Namespace("postgres", "", "public")
+        val most = new AccessRule([new ScopeRule([new TableRef("", "public", "*")],
+                                                 [new TableRef("", "public", "salaries")])], false)
         check("pg_stats", DB.validateQuery("SELECT * FROM pg_stats WHERE tablename = 'salaries'", most, pg) is Some(_))
         check("items", DB.validateQuery("SELECT * FROM items", most, pg) is None)
 
@@ -113,13 +114,13 @@ def tableNamesSuite(): Unit receives thisSuite =
       test: "a SELECT that changes data is refused", () =>
         val cte = DB.validateQuery("WITH d AS (DELETE FROM customer RETURNING *) SELECT * FROM d", tables, dbx)
         check("data-modifying CTE", cte is Some(_))
-        val pg = new SqlNamespace("postgres", "", "public")
-        val pgRule = new AccessRule([new ScopeRule([new SqlTableRef("", "public", "*")], [])], false)
+        val pg = new Namespace("postgres", "", "public")
+        val pgRule = new AccessRule([new ScopeRule([new TableRef("", "public", "*")], [])], false)
         check("SELECT INTO", DB.validateQuery("SELECT * INTO copy FROM t", pgRule, pg) is Some(_))
 
       test: "a CTE in a subquery does not hide a table outside it", () =>
-        val pg = new SqlNamespace("postgres", "", "public")
-        val pgRule = new AccessRule([new ScopeRule([new SqlTableRef("", "public", "orders")], [])], false)
+        val pg = new Namespace("postgres", "", "public")
+        val pgRule = new AccessRule([new ScopeRule([new TableRef("", "public", "orders")], [])], false)
         check("nested", DB.validateQuery(
           "SELECT * FROM secrets WHERE 1 IN (WITH secrets AS (SELECT 1) SELECT * FROM secrets)", pgRule, pg) is Some(_))
         check("own body", DB.validateQuery(
@@ -139,21 +140,21 @@ def tableNamesSuite(): Unit receives thisSuite =
         check("blocked", DB.validateQuery("SELECT * FROM customer", new AccessRule([], false), dbx) is Some(_))
 
       test: "bare names need a default schema", () =>
-        val none = new SqlNamespace("databricks", "", "")
+        val none = new Namespace("databricks", "", "")
         check("bare", DB.validateQuery("SELECT * FROM customer", tables, none).getOrElse("").contains("Qualify"))
         check("full", DB.validateQuery("SELECT * FROM samples.tpch.customer", tables, none) is None)
 
     suite: "shortName", () =>
       test: "shortest name from the default namespace", () =>
-        val ns = new SqlNamespace("databricks", "samples", "tpch")
-        checkEquals("same",    shortName(ns, new SqlTableRef("samples", "tpch", "orders")), "orders")
-        checkEquals("schema",  shortName(ns, new SqlTableRef("samples", "nyctaxi", "trips")), "nyctaxi.trips")
-        checkEquals("catalog", shortName(ns, new SqlTableRef("main", "x", "t")), "main.x.t")
+        val ns = new Namespace("databricks", "samples", "tpch")
+        checkEquals("same",    ns.shortName(new TableRef("samples", "tpch", "orders")), "orders")
+        checkEquals("schema",  ns.shortName(new TableRef("samples", "nyctaxi", "trips")), "nyctaxi.trips")
+        checkEquals("catalog", ns.shortName(new TableRef("main", "x", "t")), "main.x.t")
 
       test: "two-level kinds", () =>
-        val ns = new SqlNamespace("postgres", "app", "public")
-        checkEquals("same",  shortName(ns, new SqlTableRef("app", "public", "orders")), "orders")
-        checkEquals("other", shortName(ns, new SqlTableRef("app", "sales", "orders")), "sales.orders")
+        val ns = new Namespace("postgres", "app", "public")
+        checkEquals("same",  ns.shortName(new TableRef("app", "public", "orders")), "orders")
+        checkEquals("other", ns.shortName(new TableRef("app", "sales", "orders")), "sales.orders")
 
     suite: "scope", () =>
       val dbx    = ds("databricks", "", "", "samples.tpch")
@@ -211,7 +212,7 @@ def tableNamesSuite(): Unit receives thisSuite =
     suite: "scopeRule", () =>
       val dbx = ds("databricks", "", "", "samples.tpch")
       val pg  = ds("postgres", "", "app", "")
-      val t = (c: String, s: String, n: String) => new SqlTableRef(c, s, n)
+      val t = (c: String, s: String, n: String) => new TableRef(c, s, n)
 
       test: "an empty scope covers the default namespace", () =>
         val r = scopeRule(dbx)
@@ -229,7 +230,7 @@ def tableNamesSuite(): Unit receives thisSuite =
         val sf = withScope(ds("snowflake", "acct", "", scopeDefault(scope, "snowflake")), scope)
         val r = scopeRule(sf)
         val ns = namespaceOf(sf)
-        check("default", r.allows(ns.resolve(new SqlTableRef("", "", "ORDERS"))))
+        check("default", r.allows(ns.resolve(new TableRef("", "", "ORDERS"))))
         check("other db", r.allows(t("QUARRY_TEST", "PUBLIC", "T1")))
         check("wildcard db", r.allows(t("ANALYTICS", "SALES", "DEALS")))
         check("case-insensitive", r.allows(t("analytics", "sales", "deals")))
@@ -273,7 +274,7 @@ def tableNamesSuite(): Unit receives thisSuite =
 
     suite: "grants", () =>
       val dbx = withScope(ds("databricks", "", "", "samples.tpch"), "samples.tpch, samples.*")
-      val t = (c: String, s: String, n: String) => new SqlTableRef(c, s, n)
+      val t = (c: String, s: String, n: String) => new TableRef(c, s, n)
 
       test: "a grant never adds the default namespace", () =>
         val g = grantRule(dbx, "nyctaxi")

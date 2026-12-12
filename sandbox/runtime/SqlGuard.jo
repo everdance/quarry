@@ -16,6 +16,10 @@
   ! Names compare case-insensitively at every level. A reference that names a
   ! level explicitly must match it: `other_catalog.tpch.customer` is not
   ! `customer` even when `customer` is allowed. CTE names are not tables.
+  !
+  ! The server checks direct queries and discovery-tool lookups with the same
+  ! code: jo.toml compiles this file into the server's modules too, so there
+  ! is one copy of every rule here.
 //]
 
 namespace sandbox.guard
@@ -41,7 +45,8 @@ class Namespace(dialect: String, catalog: String, schema: String)
 
   //[ PostgreSQL searches pg_catalog before the search_path, so a bare pg_*
     ! name (pg_stats, pg_stat_activity, …) is a catalog relation, not one in
-    ! the default schema. Mirrors admin.db.SqlNamespace.resolve.
+    ! the default schema: pg_stats shows sample values of every table the
+    ! account can read.
   //]
   private def inPgCatalog(r: TableRef): Bool =
     dialect == "postgres" && r.schema == "" && r.name.toLower.startsWith("pg_")
@@ -57,8 +62,8 @@ end
 //[ Which tables a capability may touch: glob triples (`*`, `?`) to include
   ! and exclude, matched case-insensitively against fully resolved names.
   ! A pattern part of "" (an unknown default catalog) matches anything; a
-  ! namespace pattern has table "*". Built by the server from the source's
-  ! Scope (admin.db.scopeRule, which has the same matching rules).
+  ! namespace pattern has table "*". The server builds it from the source's
+  ! Scope (admin.db.scopeRule) and a user's grant, and checks with it too.
   !
   ! System namespaces (information_schema, pg_catalog, …) are only matched
   ! by an inclusion whose catalog and schema have no wildcard.
@@ -69,23 +74,45 @@ class ScopeRule(include: List[TableRef], exclude: List[TableRef])
   def allows(r: TableRef): Bool =
     if r.schema == "" || r.name == "" then return false
     if hasWildcard(r.name) then return allowsWildcard(r)
-    val inc = include.exists(p => nsMatches(p, r) && globMatch(p.name, r.name))
+    val inc = include.exists(p => nsMatches(p, r.catalog, r.schema) && globMatch(p.name, r.name))
     inc && !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema) &&
                                 globMatch(p.name, r.name))
+
+  //[ Does the rule cover any table of catalog.schema? (Whether the server
+    ! loads it.) //]
+  def allowsNamespace(catalog: String, schema: String): Bool =
+    include.exists(p => nsMatches(p, catalog, schema)) &&
+      !exclude.exists(p => p.name == "*" && globMatch(p.catalog, catalog) && globMatch(p.schema, schema))
+
+  //[ The namespaces inclusions name without wildcards, in order: the server
+    ! loads them as written, with no listing query. //]
+  def exactNamespaces: List[String ~ String] =
+    var out: List[String ~ String] = []
+    var seen: List[String] = []
+    for p in include if !hasWildcard(p.catalog) && !hasWildcard(p.schema) do
+      val k = p.catalog.toLower + "." + p.schema.toLower
+      if !seen.contains(k) then
+        seen = seen + k
+        out = out + (p.catalog ~ p.schema)
+    out
+
+  //[ Does some inclusion's namespace part have a wildcard? (Then the
+    ! database's namespaces must be listed.) //]
+  def needsListing: Bool = include.exists(p => hasWildcard(p.catalog) || hasWildcard(p.schema))
 
   //[ A wildcard table (BigQuery's dataset.events_*) reads every table it
     ! matches, which a name-by-name check can't see: it's allowed only when
     ! its whole namespace (or that exact wildcard) is covered and nothing in
-    ! the namespace is excluded. Mirrors admin.db.ScopeRule.allowsWildcard.
+    ! the namespace is excluded.
   //]
   private def allowsWildcard(r: TableRef): Bool =
-    include.exists(p => nsMatches(p, r) && (p.name == "*" || p.name.toLower == r.name.toLower)) &&
+    include.exists(p => nsMatches(p, r.catalog, r.schema) && (p.name == "*" || p.name.toLower == r.name.toLower)) &&
       !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema))
 
-  private def nsMatches(p: TableRef, r: TableRef): Bool =
+  private def nsMatches(p: TableRef, catalog: String, schema: String): Bool =
     val wild = hasWildcard(p.catalog) || hasWildcard(p.schema)
-    globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema) &&
-      !(wild && isSystemNamespace(r.catalog, r.schema))
+    globMatch(p.catalog, catalog) && globMatch(p.schema, schema) &&
+      !(wild && isSystemNamespace(catalog, schema))
 end
 
 section ScopeRule
@@ -94,12 +121,17 @@ section ScopeRule
     new ScopeRule(names.map(t => new TableRef("", schema, t)), [])
 end
 
-private def hasWildcard(p: String): Bool = p.contains("*") || p.contains("?")
+def hasWildcard(p: String): Bool = p.contains("*") || p.contains("?")
 
-private def globMatch(glob: String, value: String): Bool =
+//[ One glob part against one name part, case-insensitively. A pattern part
+  ! of "" (an unknown default catalog) matches anything.
+//]
+def globMatch(glob: String, value: String): Bool =
   glob == "" || py.module("fnmatch").fnmatchcase(value.toLower, glob.toLower).asBool
 
-private def isSystemNamespace(catalog: String, schema: String): Bool =
+//[ System namespaces: only a pattern whose namespace part has no wildcard
+  ! includes them. //]
+def isSystemNamespace(catalog: String, schema: String): Bool =
   val s = schema.toLower
   val c = catalog.toLower
   s == "information_schema" || s == "pg_catalog" || s.startsWith("pg_toast") ||
@@ -137,22 +169,34 @@ section SqlGuard
             else
               match py.try(referencedTables(ast, expMod))
               case Err(e) => Some("Table reference extraction failed: " + e.message)
-              case Ok(refs) =>
-                val saBlocked = refs.select(r => r.name.toLower.startsWith("_sa_"))
-                if !saBlocked.isEmpty then
-                  Some("Access denied: internal tables are not accessible: [" +
-                       saBlocked.map(r => r.qualified).join(", ") + "]")
-                else
-                  val full = refs.map(r => ns.resolve(r))
-                  val bare = full.select(r => r.schema == "")
-                  val blocked = full.select(r => r.schema != "" && !allowedByAll(rules, r))
-                  if !bare.isEmpty then
-                    Some("Qualify these tables with their schema; this data source has no default schema: [" +
-                         bare.map(r => r.qualified).join(", ") + "]")
-                  else if !blocked.isEmpty then
-                    Some("Access denied: tables outside your access on this data source: [" +
-                         blocked.map(r => r.qualified).join(", ") + "]")
-                  else None
+              case Ok(refs) => accessError(resolveAll(refs, ns), rules)
+
+  //[ The access check on resolved references, shared by the sandbox, the
+    ! server's direct queries and the discovery tools:
+    !   - _sa_* tables are internal and never accessible;
+    !   - a reference with no schema (a bare name on a source without a
+    !     default namespace) must be qualified: the check never guesses where
+    !     the database would resolve it;
+    !   - every other reference must be allowed by every rule (the source's
+    !     scope, and a user's grant); no rules allow nothing.
+  //]
+  def accessError(used: List[TableRef], rules: List[ScopeRule]): Option[String] =
+    val internal = used.select(r => r.name.toLower.startsWith("_sa_"))
+    if !internal.isEmpty then
+      return Some("Access denied: internal tables are not accessible: [" + names(internal) + "]")
+    val bare = used.select(r => r.schema == "")
+    if !bare.isEmpty then
+      return Some("Qualify these tables with their schema; this data source has no default schema: [" +
+                  names(bare) + "]")
+    val blocked = used.select(r => !allowedByAll(rules, r))
+    if blocked.isEmpty then None
+    else Some("Access denied: tables outside your access on this data source: [" + names(blocked) + "]")
+
+  //[ The fully qualified tables a parsed statement references, resolved
+    ! against ns, each once (names compare case-insensitively).
+  //]
+  def resolvedTables(ast: py.Dynamic, ns: Namespace): List[TableRef] =
+    resolveAll(referencedTables(ast, py.module("sqlglot.expressions")), ns)
 
   //[ The fully qualified tables sql references, deduplicated and sorted, for
     ! the audit log. Empty when the SQL does not parse.
@@ -161,32 +205,63 @@ section SqlGuard
     match py.try(parse(sql, ns.dialect))
     case Err(_) => []
     case Ok(ast) =>
-      match py.try(referencedTables(ast, py.module("sqlglot.expressions")))
+      match py.try(resolvedTables(ast, ns))
       case Err(_) => []
-      case Ok(refs) =>
-        var names: List[String] = []
-        for r in refs do
-          val q = ns.resolve(r).qualified
-          if !names.contains(q) then names = names + q
-        names.sortBy(n => n)
+      case Ok(refs) => refs.map(r => r.qualified).sortBy(n => n)
+
+  //[ Parse one statement in a dialect ("" = sqlglot's generic one). //]
+  def parse(sql: String, dialect: String): py.Dynamic =
+    val sqlglot = py.module("sqlglot")
+    if dialect == "" then sqlglot.parse_one(sql)
+    else sqlglot.parse_one(sql, read = dialect)
+
+  //[ Why a statement that is already the right kind still can't run, or ""
+    ! if it can: nothing anywhere inside changes the schema or the session
+    ! (DDL, COPY, SET, PRAGMA, ATTACH, GRANT, transaction control, SELECT
+    ! INTO); for a read (isDml false) nothing changes data, such as
+    ! `WITH d AS (DELETE …) SELECT`; and no function reads data without
+    ! naming a table (functionError). The server's direct queries use the
+    ! read form (admin.db.readOnlyError).
+  //]
+  def changeError(ast: py.Dynamic, isDml: Bool, expMod: py.Dynamic): String =
+    val banned = typesOf(expMod, ["Create", "Drop", "Alter", "TruncateTable", "Command", "Copy",
+      "Pragma", "Set", "Use", "Grant", "Revoke", "Attach", "Detach", "Transaction", "Commit",
+      "Rollback", "Into", "Comment", "Analyze", "Kill", "Install", "LoadData", "Cache", "Uncache",
+      "Refresh", "Merge"])
+    for node in py.iter(ast.find_all(banned)) do
+      if py.module("builtins").isinstance(node, expMod.Into).asBool then
+        return "SELECT INTO is not permitted"
+      return "DDL, session and administrative statements (CREATE, DROP, ALTER, TRUNCATE, COPY, SET, PRAGMA, ATTACH, GRANT, MERGE, …) are not permitted"
+    if !isDml then
+      for node in py.iter(ast.find_all(typesOf(expMod, ["Insert", "Update", "Delete", "Merge"]))) do
+        return "A query can't change data: no DELETE, INSERT or UPDATE inside a SELECT"
+    functionError(ast, expMod)
 
   // ── private ──────────────────────────────────────────────────────────────
+
+  // Each reference resolved against ns, once (case-insensitively).
+  private def resolveAll(refs: List[TableRef], ns: Namespace): List[TableRef] =
+    var seen: List[String] = []
+    var out: List[TableRef] = []
+    for r in refs do
+      val full = ns.resolve(r)
+      val key  = full.qualified.toLower
+      if !seen.contains(key) then
+        seen = seen + key
+        out = out + full
+    out
+
+  private def names(refs: List[TableRef]): String = refs.map(r => r.qualified).join(", ")
 
   //[ Why the statement's kind can't run through this method, or "" if it
     ! can. query(): a SELECT, UNION/INTERSECT/EXCEPT or parenthesized query
     ! that changes nothing anywhere inside: no data-modifying CTE
     ! (`WITH d AS (DELETE …) SELECT`) and no SELECT INTO. mutate(): INSERT,
     ! UPDATE or DELETE. Neither allows DDL, or session, transaction, COPY,
-    ! PRAGMA, ATTACH or GRANT statements anywhere in the tree. Mirrors
-    ! admin.db.statementError (the server's direct queries).
+    ! PRAGMA, ATTACH or GRANT statements anywhere in the tree (changeError).
   //]
   private def statementError(ast: py.Dynamic, isDml: Bool, expMod: py.Dynamic): String =
     val b = py.module("builtins")
-    val banned = typesOf(expMod, ["Create", "Drop", "Alter", "TruncateTable", "Command", "Copy",
-      "Pragma", "Set", "Use", "Grant", "Revoke", "Attach", "Detach", "Transaction", "Commit",
-      "Rollback", "Into", "Comment", "Analyze", "Kill", "Install", "LoadData", "Cache", "Uncache",
-      "Refresh", "Merge"])
-    val writes = typesOf(expMod, ["Insert", "Update", "Delete", "Merge"])
     if b.isinstance(ast, typesOf(expMod, ["Create", "Drop", "Alter", "TruncateTable", "Command"])).asBool then
       return "DDL statements (CREATE, DROP, ALTER, TRUNCATE) are not permitted"
     if isDml then
@@ -197,14 +272,10 @@ section SqlGuard
     else
       if !b.isinstance(ast, expMod.Query).asBool then
         return "Only SELECT statements are permitted via query()"
-    for node in py.iter(ast.find_all(banned)) do
-      if b.isinstance(node, expMod.Into).asBool then
-        return "SELECT INTO is not permitted"
-      return "DDL, session and administrative statements (CREATE, DROP, ALTER, TRUNCATE, COPY, SET, PRAGMA, ATTACH, GRANT, MERGE, …) are not permitted"
-    if !isDml then
-      for node in py.iter(ast.find_all(writes)) do
+      // changeError refuses this too; the agent's message names mutate().
+      for node in py.iter(ast.find_all(typesOf(expMod, ["Insert", "Update", "Delete", "Merge"]))) do
         return "query() cannot change data (a DELETE, INSERT or UPDATE inside a SELECT); use mutate()"
-    functionError(ast, expMod)
+    changeError(ast, isDml, expMod)
 
   //[ Why a function the statement calls isn't allowed, or "". The access
     ! check sees tables by name, so anything that reads data without naming
@@ -214,9 +285,8 @@ section SqlGuard
     !   - functions that read a table by name or run SQL text
     !     (query_to_xml, table_to_xml, ts_stat, …), change session settings
     !     (set_config), or read files or other servers.
-    ! Mirrors admin.db.functionError.
   //]
-  private def functionError(ast: py.Dynamic, expMod: py.Dynamic): String =
+  def functionError(ast: py.Dynamic, expMod: py.Dynamic): String =
     val b = py.module("builtins")
     for t in py.iter(ast.find_all(expMod.Table)) do
       if t.name.asString == "" then
@@ -277,11 +347,6 @@ section SqlGuard
   private def allowedByAll(rules: List[ScopeRule], r: TableRef): Bool =
     !rules.isEmpty && rules.forall(x => x.allows(r))
 
-  private def parse(sql: String, dialect: String): py.Dynamic =
-    val sqlglot = py.module("sqlglot")
-    if dialect == "" then sqlglot.parse_one(sql)
-    else sqlglot.parse_one(sql, read = dialect)
-
   //[ Every Table node in the AST (subqueries, CTE bodies, UNIONs, DML targets)
     ! as written. A name that refers to a CTE in scope where it is used is
     ! skipped: it is not a table.
@@ -301,7 +366,7 @@ section SqlGuard
     ! are (all of them under RECURSIVE). The target of an INSERT, UPDATE or
     ! DELETE is always a table. A CTE in some other subquery hides nothing:
     ! `SELECT * FROM secret WHERE 1 IN (WITH secret AS (…) …)` reads the
-    ! real secret. Mirrors admin.db.isCteRef.
+    ! real secret.
   //]
   private def isCteRef(t: py.Dynamic, expMod: py.Dynamic): Bool =
     if t.db.asString != "" || t.catalog.asString != "" then return false

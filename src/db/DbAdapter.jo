@@ -20,6 +20,7 @@ import harpe.ffi.os
 import harpe.ffi.threading
 import harpe.util.File
 import admin.DataSource
+import sandbox.guard.*
 
 //[ Cloud warehouses that bill while running and auto-suspend when idle.
   ! - The heartbeat never queries these: a SELECT 1 every 10 s opens a new
@@ -69,109 +70,14 @@ def splitCatalogSchema(raw: String): String ~ String =
   if parts.size > 1 then parts[0].trim ~ parts[1].trim
   else "" ~ raw.trim
 
-//[ A table name with the levels its kind has; "" parts mean "the default".
-  ! Server-side twin of the sandbox's sandbox.guard.TableRef.
-//]
-class SqlTableRef(catalog: String, schema: String, name: String)
-  def qualified: String = [catalog, schema, name].select(p => p != "").join(".")
-end
+// Table names (TableRef), where bare names resolve (Namespace), scopes
+// (ScopeRule) and the SQL checks (SqlGuard) are the sandbox's own, in
+// sandbox/runtime/SqlGuard.jo: jo.toml compiles that file into the server.
 
-//[ Where unqualified names resolve, and the dialect SQL is parsed with.
-  ! Server-side twin of the sandbox's sandbox.guard.Namespace.
-//]
-class SqlNamespace(dialect: String, catalog: String, schema: String)
-  def resolve(r: SqlTableRef): SqlTableRef =
-    new SqlTableRef(
-      if r.catalog != "" then r.catalog else catalog,
-      if r.schema  != "" then r.schema  else if inPgCatalog(r) then "pg_catalog" else schema,
-      r.name)
-
-  //[ PostgreSQL searches pg_catalog before the search_path, so a bare pg_*
-    ! name (pg_stats, pg_stat_activity, …) is a catalog relation, not one in
-    ! the default schema: pg_stats shows sample values of every table the
-    ! account can read. Mirrors sandbox.guard.Namespace.resolve.
-  //]
-  private def inPgCatalog(r: SqlTableRef): Bool =
-    dialect == "postgres" && r.schema == "" && r.name.toLower.startsWith("pg_")
-end
-
-def namespaceOf(ds: DataSource): SqlNamespace =
+//[ Where a source's unqualified names resolve, and its SQL dialect. //]
+def namespaceOf(ds: DataSource): Namespace =
   val catalog ~ schema = defaultNamespace(ds)
-  new SqlNamespace(sqlDialect(ds.kind), catalog, schema)
-
-def parseSql(sql: String, dialect: String): py.Dynamic =
-  val sqlglot = py.module("sqlglot")
-  if dialect == "" then sqlglot.parse_one(sql)
-  else sqlglot.parse_one(sql, read = dialect)
-
-//[ Every table a parsed statement references (subqueries, CTE bodies,
-  ! UNIONs), resolved against ns and deduplicated. A name that refers to a
-  ! CTE in scope where it is used is skipped: it is not a table.
-//]
-def referencedTables(ast: py.Dynamic, ns: SqlNamespace): List[SqlTableRef] =
-  val exp = py.module("sqlglot.expressions")
-  var seen: List[String] = []
-  var refs: List[SqlTableRef] = []
-  for t in py.iter(ast.find_all(exp.Table)) do
-    val name    = t.name.asString
-    val schema  = t.db.asString
-    val catalog = t.catalog.asString
-    if name != "" && !isCteRef(t) then
-      val full = ns.resolve(new SqlTableRef(catalog, schema, name))
-      if !seen.contains(full.qualified.toLower) then
-        seen = seen + full.qualified.toLower
-        refs = refs + full
-  refs
-
-//[ Does table node t name a CTE visible where it is used? Only an
-  ! unqualified name can. Walking up from t: a WITH on an enclosing query
-  ! makes its CTEs visible; inside a CTE's own body only the CTEs before it
-  ! are (all of them under RECURSIVE). The target of an INSERT, UPDATE or
-  ! DELETE is always a table. A CTE in some other subquery hides nothing:
-  ! `SELECT * FROM secret WHERE 1 IN (WITH secret AS (…) …)` reads the real
-  ! secret. Mirrors sandbox.guard.SqlGuard.isCteRef.
-//]
-def isCteRef(t: py.Dynamic): Bool =
-  if t.db.asString != "" || t.catalog.asString != "" then return false
-  val b      = py.module("builtins")
-  val exp    = py.module("sqlglot.expressions")
-  val op     = py.module("operator")
-  val name   = t.name.asString.toLower
-  val dmlList = py.list()
-  dmlList.append(exp.Insert)
-  dmlList.append(exp.Update)
-  dmlList.append(exp.Delete)
-  val dml    = b.tuple(dmlList)
-  var child  = t
-  var node   = t.parent
-  while !node.isNone do
-    if b.isinstance(node, exp.With).asBool then
-      val recursive = b.bool(node.args.get("recursive")).asBool
-      var visible = true
-      for cte in py.iter(node.expressions) do
-        if !recursive && op.is_(cte, child).asBool then visible = false
-        if visible && cte.alias.asString.toLower == name then return true
-    else if b.isinstance(node, dml).asBool && op.is_(node.args.get("this"), child).asBool then
-      return false
-    else
-      // sqlglot 30 calls the arg with_; older versions with.
-      val w0 = node.args.get("with_")
-      val w  = if w0.isNone then node.args.get("with") else w0
-      if !w.isNone && !op.is_(w, child).asBool then
-        for cte in py.iter(w.expressions) do
-          if cte.alias.asString.toLower == name then return true
-    child = node
-    node  = node.parent
-  false
-
-//[ Qualified tables sql references, sorted; [] when it does not parse. //]
-def tablesIn(sql: String, ns: SqlNamespace): List[String] =
-  match py.try(parseSql(sql, ns.dialect))
-  case Err(_)  => []
-  case Ok(ast) =>
-    match py.try(referencedTables(ast, ns))
-    case Err(_)  => []
-    case Ok(refs) => refs.map(r => r.qualified).sortBy(n => n)
+  new Namespace(sqlDialect(ds.kind), catalog, schema)
 
 //[ The data source kinds Quarry connects to. A source of another kind (e.g.
   ! Redshift, removed in M5.10) is skipped when sources are loaded.
@@ -224,21 +130,12 @@ class MetaSnapshot(tables: List[TableInfo], columns: Map[String, List[Column]])
   ! Returned by DbPool.schema(dsId) and DbPool.schemas().
 //]
 class DsSchema(id: String, name: String, tables: List[String], columns: Map[String, List[Column]],
-               info: Map[String, TableInfo], refs: Map[String, SqlTableRef])
+               info: Map[String, TableInfo], refs: Map[String, TableRef])
 
 //[ One table of one namespace, as loaded and stored. info.name is bare. //]
 class TableEntry(catalog: String, schema: String, info: TableInfo, columns: List[Column])
-  def ref: SqlTableRef = new SqlTableRef(catalog, schema, info.name)
+  def ref: TableRef = new TableRef(catalog, schema, info.name)
 end
-
-//[ The shortest name for r seen from ns: bare inside it, schema.name when
-  ! only the catalog matches, fully qualified otherwise.
-//]
-def shortName(ns: SqlNamespace, r: SqlTableRef): String =
-  val full = ns.resolve(r)
-  if full.catalog.toLower == ns.catalog.toLower && full.schema.toLower == ns.schema.toLower then full.name
-  else if full.catalog.toLower == ns.catalog.toLower then full.schema + "." + full.name
-  else full.qualified
 
 // ── Scope ───────────────────────────────────────────────────────────────────
 //
@@ -267,8 +164,6 @@ def shortName(ns: SqlNamespace, r: SqlTableRef): String =
 //[ The patterns of a scope string, exclusions included (with their `!`). //]
 def scopePatterns(scope: String): List[String] =
   scope.replace("\n", ",").split(",").map(p => p.trim).select(p => p != "" && p != "!")
-
-def hasWildcard(p: String): Bool = p.contains("*") || p.contains("?")
 
 //[ A Snowflake scope written against a Database field, with that database
   ! added to every bare schema entry (`PUBLIC` → `SALES.PUBLIC`, `!TMP_*` →
@@ -315,75 +210,16 @@ def scopeDefault(scope: String, kind: String): String =
 def scopeOf(schema: String, scope: String): String =
   if scope.trim != "" then scope.trim else schema.trim
 
-//[ System namespaces: only a pattern whose namespace part has no wildcard includes them. //]
-def isSystemNamespace(catalog: String, schema: String): Bool =
-  val s = schema.toLower
-  val c = catalog.toLower
-  s == "information_schema" || s == "pg_catalog" || s.startsWith("pg_toast") ||
-  s == "mysql" || s == "performance_schema" || s == "sys" || s == "system" ||
-  c == "system" || c.startsWith("__databricks")
-
-//[ One glob part against one name part, case-insensitively. A pattern part
-  ! of "" (an unknown default catalog) matches anything.
-//]
-def globMatch(glob: String, value: String): Bool =
-  glob == "" || py.module("fnmatch").fnmatchcase(value.toLower, glob.toLower).asBool
-
-//[ Which tables a source covers: glob triples to include and exclude, with
-  ! every level filled (the default catalog fills patterns that leave it out;
-  ! "" = unknown, matches any; a namespace pattern has table "*").
-  ! The same rule is sent to the sandbox guard (see guestEnv).
-//]
-class ScopeRule(include: List[SqlTableRef], exclude: List[SqlTableRef])
-  //[ May a fully resolved table be used? //]
-  def allows(r: SqlTableRef): Bool =
-    if r.schema == "" || r.name == "" then return false
-    if hasWildcard(r.name) then return allowsWildcard(r)
-    val inc = include.exists(p => nsMatches(p, r.catalog, r.schema) && globMatch(p.name, r.name))
-    inc && !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema) &&
-                                globMatch(p.name, r.name))
-
-  //[ Does the rule cover any table of catalog.schema? (Whether to load it.) //]
-  def allowsNamespace(catalog: String, schema: String): Bool =
-    include.exists(p => nsMatches(p, catalog, schema)) &&
-      !exclude.exists(p => p.name == "*" && globMatch(p.catalog, catalog) && globMatch(p.schema, schema))
-
-  //[ The namespaces inclusions name without wildcards, in order: loaded as
-    ! written, with no listing query. //]
-  def exactNamespaces: List[String ~ String] =
-    var out: List[String ~ String] = []
-    var seen: List[String] = []
-    for p in include if !hasWildcard(p.catalog) && !hasWildcard(p.schema) do
-      val k = p.catalog.toLower + "." + p.schema.toLower
-      if !seen.contains(k) then
-        seen = seen + k
-        out = out + (p.catalog ~ p.schema)
-    out
-
-  //[ Does some inclusion's namespace part have a wildcard? (Then the
-    ! database's namespaces must be listed.) //]
-  def needsListing: Bool = include.exists(p => hasWildcard(p.catalog) || hasWildcard(p.schema))
-
-  //[ A wildcard table (BigQuery's dataset.events_*) reads every table it
-    ! matches, which a name-by-name check can't see: it's allowed only when
-    ! its whole namespace (or that exact wildcard) is covered and nothing in
-    ! the namespace is excluded. Mirrors sandbox.guard.ScopeRule.allowsWildcard.
-  //]
-  private def allowsWildcard(r: SqlTableRef): Bool =
-    include.exists(p => nsMatches(p, r.catalog, r.schema) && (p.name == "*" || p.name.toLower == r.name.toLower)) &&
-      !exclude.exists(p => globMatch(p.catalog, r.catalog) && globMatch(p.schema, r.schema))
-
-  private def nsMatches(p: SqlTableRef, catalog: String, schema: String): Bool =
-    val wild = hasWildcard(p.catalog) || hasWildcard(p.schema)
-    globMatch(p.catalog, catalog) && globMatch(p.schema, schema) &&
-      !(wild && isSystemNamespace(catalog, schema))
-end
+// A source's scope is a sandbox.guard.ScopeRule: glob triples to include and
+// exclude, with every level filled (the default catalog fills patterns that
+// leave it out; "" = unknown, matches any; a namespace pattern has table
+// "*"). The same rule is sent to the sandbox (see guestEnv).
 
 //[ One pattern as a glob triple. dflt fills the catalog (and SQLite's
   ! schema) when the pattern leaves it out. None for a pattern with more
   ! parts than a name can have.
 //]
-private def scopeEntry(p: String, depth: Int, dflt: String ~ String): Option[SqlTableRef] =
+private def scopeEntry(p: String, depth: Int, dflt: String ~ String): Option[TableRef] =
   val defC ~ defS = dflt
   val parts = p.split(".").map(x => x.trim)
   val n = parts.size
@@ -393,11 +229,11 @@ private def scopeEntry(p: String, depth: Int, dflt: String ~ String): Option[Sql
     val table  = parts[n - 1]
     val schema = if n >= 2 then parts[n - 2] else defS
     val cat    = if n >= 3 then parts[n - 3] else defC
-    Some(new SqlTableRef(cat, schema, table))
+    Some(new TableRef(cat, schema, table))
   else
     val schema = parts[n - 1]
     val cat    = if n >= 2 then parts[n - 2] else defC
-    Some(new SqlTableRef(cat, schema, "*"))
+    Some(new TableRef(cat, schema, "*"))
 
 //[ The access rule of a source (see the Scope notes above). //]
 def scopeRule(ds: DataSource): ScopeRule =
@@ -415,8 +251,8 @@ private def parseRule(ds: DataSource, scope: String, withDefault: Bool): ScopeRu
   val dflt = defaultNamespace(ds)
   val defC ~ defS = dflt
   val depth = nameDepth(ds.kind)
-  var include: List[SqlTableRef] = []
-  var exclude: List[SqlTableRef] = []
+  var include: List[TableRef] = []
+  var exclude: List[TableRef] = []
   for p in scopePatterns(scope) do
     if p.startsWith("!") then
       match scopeEntry(p.substring(1, p.size).trim, depth, dflt)
@@ -430,7 +266,7 @@ private def parseRule(ds: DataSource, scope: String, withDefault: Bool): ScopeRu
   if withDefault && defS != "" then
     val named = include.exists(p => !hasWildcard(p.catalog) && !hasWildcard(p.schema) &&
                                     globMatch(p.catalog, defC) && p.schema.toLower == defS.toLower)
-    if !named then include = [new SqlTableRef(defC, defS, "*")] ++ include
+    if !named then include = [new TableRef(defC, defS, "*")] ++ include
   new ScopeRule(include, exclude)
 
 //[ What one user may do on one source: every rule must allow a table (the
@@ -438,7 +274,7 @@ private def parseRule(ds: DataSource, scope: String, withDefault: Bool): ScopeRu
   ! canWrite says whether mutate is allowed on those tables.
 //]
 class AccessRule(rules: List[ScopeRule], canWrite: Bool)
-  def allows(r: SqlTableRef): Bool = !rules.isEmpty && rules.forall(x => x.allows(r))
+  def allows(r: TableRef): Bool = !rules.isEmpty && rules.forall(x => x.allows(r))
   def allowsNamespace(catalog: String, schema: String): Bool =
     !rules.isEmpty && rules.forall(x => x.allowsNamespace(catalog, schema))
 end
@@ -783,7 +619,7 @@ class DbPool(initialDatasources: List[DataSource], metaDsn: String)
       return Err(msg)
     var out: List[TableEntry] = []
     // Table-level patterns and exclusions: keep only what the scope covers.
-    for t in snap.tables if rule.allows(new SqlTableRef(c, s, t.name)) do
+    for t in snap.tables if rule.allows(new TableRef(c, s, t.name)) do
       val info =
         if t.rowCount < 0 && !t.isView && !isWarehouseKind(ds.kind) then
           val n = countRows(conn, s, t.name)
@@ -932,131 +768,36 @@ section DB
     !
     ! Returns None on success or Some(errorMessage) on the first violation.
   //]
-  def validateQuery(sql: String, rule: AccessRule, ns: SqlNamespace): Option[String] =
-    val ast = py.try(parseSql(sql, ns.dialect)) rescue Err(e) =>
+  def validateQuery(sql: String, rule: AccessRule, ns: Namespace): Option[String] =
+    val ast = py.try(SqlGuard.parse(sql, ns.dialect)) rescue Err(e) =>
       return Some("SQL parse error: could not parse the statement \{e.message}")
 
     val kindErr = py.try(readOnlyError(ast)) rescue Err(e) =>
       return Some("Could not validate SQL statement type: \{e.message}")
     if kindErr != "" then return Some(kindErr)
 
-    checkTables(referencedTables(ast, ns), rule)
+    checkTables(SqlGuard.resolvedTables(ast, ns), rule)
 
   //[ Why a parsed statement isn't a read-only query, or "" if it is: a
     ! SELECT, UNION/INTERSECT/EXCEPT or parenthesized query with nothing
-    ! inside that changes data or the session (no `WITH d AS (DELETE …)`,
-    ! no SELECT INTO, no DDL, COPY, SET, …). The sandbox guard applies the
-    ! same rule to query() (sandbox.guard.SqlGuard.statementError).
+    ! inside that changes data or the session, the sandbox's rule for query()
+    ! (SqlGuard.changeError).
   //]
   def readOnlyError(ast: py.Dynamic): String =
-    val b      = py.module("builtins")
     val expMod = py.module("sqlglot.expressions")
-    if !b.isinstance(ast, expMod.Query).asBool then
+    if !py.module("builtins").isinstance(ast, expMod.Query).asBool then
       return "Only SELECT statements are allowed for direct queries"
-    val banned = expressionTypes(["Create", "Drop", "Alter", "TruncateTable", "Command", "Copy",
-      "Pragma", "Set", "Use", "Grant", "Revoke", "Attach", "Detach", "Transaction", "Commit",
-      "Rollback", "Into", "Comment", "Analyze", "Kill", "Install", "LoadData", "Cache", "Uncache",
-      "Refresh", "Merge", "Insert", "Update", "Delete"])
-    for node in py.iter(ast.find_all(banned)) do
-      if b.isinstance(node, expMod.Into).asBool then return "SELECT INTO is not permitted"
-      return "Direct queries are read-only: no INSERT, UPDATE, DELETE, DDL or session statements"
-    functionError(ast)
-
-  //[ Why a function the statement calls isn't allowed, or "". The access
-    ! check sees tables by name, so anything that reads data without naming
-    ! a table would get past it: table functions (FROM remote(…), merge(…),
-    ! dblink(…), read_files(…)) other than a few that make rows from values,
-    ! and functions that read a table by name or run SQL text
-    ! (query_to_xml, table_to_xml, ts_stat, …), change session settings
-    ! (set_config), or read files or other servers.
-    ! Mirrors sandbox.guard.SqlGuard.functionError, with the same lists.
-  //]
-  def functionError(ast: py.Dynamic): String =
-    val b      = py.module("builtins")
-    val expMod = py.module("sqlglot.expressions")
-    for t in py.iter(ast.find_all(expMod.Table)) do
-      if t.name.asString == "" then
-        val src  = t.args.get("this")
-        val name = if b.isinstance(src, expMod.Func).asBool then funcName(src) else ""
-        if !allowedTableFunctions.contains(name) then
-          return "Table functions are not permitted" + (if name != "" then " (" + name + ")" else "") +
-                 ": read tables by name. Allowed: " + allowedTableFunctions.join(", ")
-    for f in py.iter(ast.find_all(expMod.Func)) do
-      val name = funcName(f)
-      val byPrefix = name.startsWith("system$") || name.startsWith("dblink") || name.startsWith("lo_")
-      if deniedFunctions.contains(name) || byPrefix then
-        return "The function " + name + " is not permitted: it reads tables by name, runs SQL text, " +
-               "reads files or other servers, or changes session settings"
-    ""
-
-  private def funcName(f: py.Dynamic): String =
-    val expMod = py.module("sqlglot.expressions")
-    val raw = if py.module("builtins").isinstance(f, expMod.Anonymous).asBool then f.name else f.sql_name()
-    raw.asString.toLower
-
-  //[ Table functions that only make rows from their arguments. //]
-  private def allowedTableFunctions: List[String] = [
-    "generate_series", "exploding_generate_series", "unnest", "explode", "posexplode", "inline",
-    "flatten", "split_to_table", "generator", "range", "numbers", "numbers_mt", "zeros",
-    "json_each", "json_tree", "json_each_text", "jsonb_each", "jsonb_each_text",
-    "json_array_elements", "json_array_elements_text", "jsonb_array_elements", "jsonb_array_elements_text",
-    "json_to_recordset", "jsonb_to_recordset", "regexp_split_to_table", "string_to_table"]
-
-  //[ Functions that read a table by name, run SQL text, change the session,
-    ! or reach files and other servers (PostgreSQL, MySQL, SQLite, ClickHouse,
-    ! BigQuery, Databricks; Snowflake's SYSTEM$, dblink* and lo_* by prefix).
-  //]
-  private def deniedFunctions: List[String] = [
-    "query_to_xml", "query_to_xml_and_xmlschema", "query_to_xmlschema",
-    "table_to_xml", "table_to_xml_and_xmlschema", "table_to_xmlschema",
-    "cursor_to_xml", "cursor_to_xmlschema", "schema_to_xml", "schema_to_xml_and_xmlschema",
-    "schema_to_xmlschema", "database_to_xml", "database_to_xml_and_xmlschema", "database_to_xmlschema",
-    "ts_stat", "ts_rewrite", "set_config", "pg_read_file", "pg_read_binary_file", "pg_ls_dir",
-    "pg_stat_file", "pg_file_write", "pg_logdir_ls", "pg_reload_conf", "pg_terminate_backend",
-    "pg_cancel_backend", "pg_rotate_logfile", "pg_switch_wal",
-    "load_file", "sys_exec", "sys_eval", "load_extension", "readfile", "writefile", "fts3_tokenizer",
-    "remote", "remotesecure", "cluster", "clusterallreplicas", "url", "file", "s3", "s3cluster",
-    "hdfs", "mysql", "postgresql", "jdbc", "odbc", "sqlite", "mongodb", "redis", "merge",
-    "executable", "input", "azureblobstorage", "gcs", "iceberg", "deltalake", "hudi",
-    "external_query", "result_scan", "read_files", "read_kafka", "table_changes", "cloud_files",
-    "http_request", "ai_query", "read_statestore"]
+    SqlGuard.changeError(ast, false, expMod)
 
   //[ True when sql parses (generic dialect) as a read-only query. //]
   def isReadQuery(sql: String): Bool =
-    readOnlyError(parseSql(sql, "")) == ""
+    readOnlyError(SqlGuard.parse(sql, "")) == ""
 
-  //[ The sqlglot expression classes with these names, as a tuple (names an
-    ! older sqlglot lacks are skipped). //]
-  private def expressionTypes(names: List[String]): py.Dynamic =
-    val b      = py.module("builtins")
-    val expMod = py.module("sqlglot.expressions")
-    val out    = py.list()
-    for n in names do
-      if b.hasattr(expMod, n).asBool then out.append(b.getattr(expMod, n))
-    b.tuple(out)
-
-  //[ The access check on resolved references, shared by direct queries and
-    ! the discovery tools; the sandbox guard applies the same rule.
-    !   - _sa_* tables are internal and never accessible
-    !   - a reference with no schema (bare name on a source without a default
-    !     namespace) must be qualified: the guard never guesses where the
-    !     database would resolve it
-    !   - every other reference must be allowed by the access rule (the
-    !     source's scope and the user's grant)
+  //[ The access check on resolved references (SqlGuard.accessError), for
+    ! direct queries and the discovery tools.
   //]
-  def checkTables(used: List[SqlTableRef], rule: AccessRule): Option[String] =
-    val internal = used.select(r => r.name.toLower.startsWith("_sa_"))
-    if !internal.isEmpty then
-      return Some("Access denied: internal tables are not accessible: [" +
-                  internal.map(r => r.qualified).join(", ") + "]")
-    val bare = used.select(r => r.schema == "")
-    if !bare.isEmpty then
-      return Some("Qualify these tables with their schema; this data source has no default schema: [" +
-                  bare.map(r => r.qualified).join(", ") + "]")
-    val blocked = used.select(r => !rule.allows(r))
-    if blocked.isEmpty then None
-    else Some("Access denied: tables outside your access on this data source: [" +
-              blocked.map(r => r.qualified).join(", ") + "]")
+  def checkTables(used: List[TableRef], rule: AccessRule): Option[String] =
+    SqlGuard.accessError(used, rule.rules)
 
   //[ Resolve relative SQLite paths against appHome. //]
   def resolveDsn(appHome: String, raw: String): String =

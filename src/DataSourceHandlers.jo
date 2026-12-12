@@ -21,6 +21,7 @@ import harpe.server.Http.Mime
 import harpe.server.request
 import harpe.server.Response
 import admin.db.*
+import sandbox.guard.*
 
 //[ Cached liveness for one datasource.
   ! failures = consecutive failed checks; drives the heartbeat backoff.
@@ -258,7 +259,7 @@ class DataSourceHandlers(db: DbPool, adminDb: String)
     val ns = namespaceOf(source)
     if DB.validateQuery(sql, rule, ns) is Some(err) then
       return Response.json(py.dict("type" ~ "error", "message" ~ err))
-    val used   = tablesIn(sql, ns).join(",")
+    val used   = SqlGuard.tablesIn(sql, ns).join(",")
 
     val dsName = source.name
     val conn = db.open(dsId) rescue Err(msg) =>
