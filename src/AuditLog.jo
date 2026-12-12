@@ -4,8 +4,9 @@
   !
   ! Two entry points:
   !   logQuery  — log a single execution (called directly from handleDirectQuery)
-  !   logTurn   — scan a completed agent turn's ToolResults for SQL events and
-  !               log each one (called from Session.runTurn after Agent.ask)
+  !   ingest    — log every statement an agent turn's programs ran, which the
+  !               sandbox runtime records in the session's audit.jsonl (called
+  !               from Session.runTurn after every turn, however it ended)
   !
   ! tables_used holds fully qualified names (e.g. samples.tpch.customer): the
   ! sandbox reports the tables its guard resolved; direct queries are resolved
@@ -19,9 +20,8 @@
 
 namespace admin
 
+import harpe.util.File
 import admin.db.DB
-import admin.db.SqlNamespace
-import admin.db.tablesIn
 
 section AuditLog
 
@@ -51,27 +51,28 @@ section AuditLog
     case Err(_) => pass
     conn.close()
 
-  //[ Scan TurnView rows for SQL executions and log each one.
-    !
-    ! Uses steps[i].result (the JSON sidecar dict) rather than raw tool output,
-    ! which may contain LLM narration mixed in with the JSON.
-    ! Rows with no steps or steps with no result are skipped.
+  //[ Move the statements the sandbox recorded in <dataDir>/audit.jsonl
+    ! (Runtime.audit) into the audit log, then remove the file. The file is
+    ! renamed first, so lines a still-running program appends go to a new
+    ! one, picked up next time. A line that isn't valid JSON is skipped.
   //]
-  def logTurn(dsn: String, userId: Int, sessionId: String, rows: py.List): Unit =
-    for row in py.iter(rows) do
-      for step in py.iter(row.get("steps", py.list())) do
-        val result = step.get("result", py.dict())
-        val sql    = result.get("sql", "").asString
-        if sql != "" then
-          val t  = result.get("type", "").asString
-          val ds = result.get("datasource", "").asString
-          // Results from older sandboxes carry no "tables": fall back to the names as written.
-          val reported = result.get("tables", "").asString
-          val tables   = if reported != "" then reported else tablesIn(sql, new SqlNamespace("", "", "")).join(",")
-          if t == "table" then
-            logQuery(dsn, userId, sessionId, ds, sql, tables, result.get("rowCount", 0).asInt, true, "")
-          else if t == "error" then
-            logQuery(dsn, userId, sessionId, ds, sql, tables, 0, false, result.get("message", "").asString)
+  def ingest(dsn: String, userId: Int, sessionId: String, dataDir: String): Unit =
+    val os   = py.module("os")
+    val path = os.path.join(dataDir, "audit.jsonl").asString
+    if !os.path.isfile(path).asBool then return
+    val taken = path + "." + py.module("secrets").token_hex(4).asString
+    os.replace(path, taken)
+    val json = py.module("json")
+    for line in File.read(taken).lines do
+      if line.trim != "" then
+        match py.try(json.loads(line))
+        case Err(_) => pass
+        case Ok(e)  =>
+          logQuery(dsn, userId, sessionId, e.get("datasource", "").asString, e.get("sql", "").asString,
+                   e.get("tables", "").asString, e.get("rows", 0).asInt, e.get("ok", false).asBool,
+                   e.get("error", "").asString)
+    os.remove(taken)
+
 
   // ── private ──────────────────────────────────────────────────────────────
 

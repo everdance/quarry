@@ -96,11 +96,13 @@ section UploadHandler
       val tableName = UploadHandler.tableNameFrom(upload.filename)
       val dbPath    = os.path.join(os.path.abspath(Session.dataDir(id)), "uploads.db")
 
-      match py.try(UploadHandler.parse(upload.path, upload.filename, tableName, dbPath))
+      val parsed = py.try(UploadHandler.parse(upload.path, upload.filename, tableName, dbPath))
+      // The temp file is in SQLite now, or couldn't be read: either way it goes.
+      val _ = py.try(os.unlink(upload.path))
+      match parsed
       case Err(e) =>
         Response.json(py.dict("ok" ~ false, "error" ~ "Parse error: \{e.message}"))
       case Ok(cols ~ rowCount) =>
-        val _ = py.try(os.unlink(upload.path))  // temp file is in SQLite now; clean up
         val colArr = py.list()
         for c in cols do colArr.append(c)
         Response.json: py.dict:

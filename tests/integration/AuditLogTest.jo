@@ -25,30 +25,43 @@ def auditLogSuite(): Unit receives thisSuite =
       checkEquals("datasource", lastDatasource(dsn), "pg_main")
       cleanup(dsn)
 
-    test: "logTurn takes the data source from each step result", () =>
+    test: "ingest logs every statement the sandbox recorded, then removes the file", () =>
       val dsn = freshAdminDb()
-      val result = py.dict("type" ~ "table", "sql" ~ "SELECT * FROM t",
-                           "datasource" ~ "dbx", "rowCount" ~ 3)
-      val step = py.dict("result" ~ result)
-      val row  = py.dict("steps" ~ py.list(step))
-      AuditLog.logTurn(dsn, 1, "s1", py.list(row))
-      checkEquals("datasource", lastDatasource(dsn), "dbx")
+      val dir = py.module("tempfile").mkdtemp().asString
+      val json = py.module("json")
+      val lines =
+        json.dumps(py.dict("datasource" ~ "dbx", "sql" ~ "SELECT * FROM customer",
+                           "tables" ~ "samples.tpch.customer", "rows" ~ 3, "ok" ~ true, "error" ~ "")).asString + "\n" +
+        "not json\n" +
+        json.dumps(py.dict("datasource" ~ "pg", "sql" ~ "DELETE FROM t WHERE id = 1",
+                           "tables" ~ "public.t", "rows" ~ 1, "ok" ~ true, "error" ~ "")).asString + "\n" +
+        json.dumps(py.dict("datasource" ~ "pg", "sql" ~ "SELECT * FROM secret",
+                           "tables" ~ "public.secret", "rows" ~ 0, "ok" ~ false, "error" ~ "Access denied")).asString + "\n"
+      harpe.util.File.write(dir + "/audit.jsonl", lines)
+      AuditLog.ingest(dsn, 1, "s1", dir)
+      val db   = DB.openSqlite(dsn)
+      val rows = db.execute("SELECT datasource, tables_used, row_count, success, op_type, session_id FROM _sa_audit_log ORDER BY id",
+                            py.list()).fetchall()
+      db.close()
+      val left = py.module("os").listdir(dir)
+      py.module("shutil").rmtree(dir)
+      checkEquals("three entries, the bad line skipped", py.module("builtins").len(rows).asInt, 3)
+      checkEquals("first", [rows[0][0].asString, rows[0][1].asString, rows[0][2].asInt.toString], ["dbx", "samples.tpch.customer", "3"])
+      checkEquals("the write", [rows[1][0].asString, rows[1][4].asString], ["pg", "dml"])
+      checkEquals("the refusal failed", rows[2][3].asInt, 0)
+      checkEquals("session", rows[0][5].asString, "s1")
+      checkEquals("file removed", py.module("builtins").len(left).asInt, 0)
       cleanup(dsn)
 
-    test: "logTurn records the qualified tables the sandbox reports", () =>
+    test: "ingest without a file logs nothing", () =>
       val dsn = freshAdminDb()
-      val result = py.dict("type" ~ "table", "sql" ~ "SELECT * FROM customer",
-                           "datasource" ~ "dbx", "tables" ~ "samples.tpch.customer", "rowCount" ~ 3)
-      AuditLog.logTurn(dsn, 1, "s1", py.list(py.dict("steps" ~ py.list(py.dict("result" ~ result)))))
-      checkEquals("tables", lastTables(dsn), "samples.tpch.customer")
-      cleanup(dsn)
-
-    test: "logTurn falls back to the names as written", () =>
-      val dsn = freshAdminDb()
-      val result = py.dict("type" ~ "table", "sql" ~ "SELECT * FROM b JOIN a",
-                           "datasource" ~ "old", "rowCount" ~ 1)
-      AuditLog.logTurn(dsn, 1, "s1", py.list(py.dict("steps" ~ py.list(py.dict("result" ~ result)))))
-      checkEquals("tables", lastTables(dsn), "a,b")
+      val dir = py.module("tempfile").mkdtemp().asString
+      AuditLog.ingest(dsn, 1, "s1", dir)
+      val db = DB.openSqlite(dsn)
+      val n  = db.execute("SELECT COUNT(*) FROM _sa_audit_log", py.list()).fetchall()[0][0].asInt
+      db.close()
+      py.module("shutil").rmtree(dir)
+      checkEquals("nothing", n, 0)
       cleanup(dsn)
 
     test: "failed queries record the data source too", () =>
@@ -102,12 +115,6 @@ private def lastDatasource(dsn: String): String =
   val rows = cur.fetchall()
   db.close()
   check("one entry logged", py.module("builtins").len(rows).asInt == 1)
-  rows[0][0].asString
-
-private def lastTables(dsn: String): String =
-  val db   = DB.openSqlite(dsn)
-  val rows = db.execute("SELECT COALESCE(tables_used, '') FROM _sa_audit_log ORDER BY id DESC LIMIT 1", py.list()).fetchall()
-  db.close()
   rows[0][0].asString
 
 private def cleanup(dsn: String): Unit =

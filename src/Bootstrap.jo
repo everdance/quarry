@@ -46,12 +46,51 @@ section Bootstrap
       py.list(path))
     db.commit()
 
+  //[ User ids are never reused. Chats, uploads, saved queries, grants, the
+    ! audit log and sign-in tokens all key on the id, so a new user given a
+    ! deleted user's id would inherit them all, a signed-in session included.
+    ! Without AUTOINCREMENT, SQLite reuses the highest id once it's deleted:
+    ! an older _sa_users is rebuilt with it. Then the id counter is raised
+    ! past every user id still referenced anywhere, so ids freed before this
+    ! migration aren't handed out either. Runs on every start; cheap.
+  //]
+  def migrateUserIds(db: SqliteConn): Unit =
+    val ddl = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '_sa_users'",
+                         py.list()).fetchall()
+    if ddl.size > 0 && !ddl[0][0].asString.toUpper.contains("AUTOINCREMENT") then
+      val _ = db.execute("""
+        CREATE TABLE _sa_users_new (
+          id            INTEGER PRIMARY KEY AUTOINCREMENT,
+          username      TEXT UNIQUE NOT NULL,
+          password_hash TEXT NOT NULL,
+          role          TEXT NOT NULL DEFAULT 'user'
+        )
+      """, py.list())
+      val _ = db.execute(
+        "INSERT INTO _sa_users_new (id, username, password_hash, role) " +
+        "SELECT id, username, password_hash, role FROM _sa_users", py.list())
+      val _ = db.execute("DROP TABLE _sa_users", py.list())
+      val _ = db.execute("ALTER TABLE _sa_users_new RENAME TO _sa_users", py.list())
+      db.commit()
+    val used = db.execute("""
+      SELECT MAX(m) FROM (
+        SELECT MAX(id) AS m FROM _sa_users
+        UNION ALL SELECT MAX(user_id) FROM _sa_audit_log
+        UNION ALL SELECT MAX(user_id) FROM _sa_saved_queries
+        UNION ALL SELECT MAX(user_id) FROM _sa_user_access
+        UNION ALL SELECT seq FROM sqlite_sequence WHERE name = '_sa_users')
+    """, py.list()).fetchall()[0][0]
+    if !used.isNone then
+      val _ = db.execute("DELETE FROM sqlite_sequence WHERE name = '_sa_users'", py.list())
+      val _ = db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('_sa_users', ?)", py.list(used))
+      db.commit()
+
   // ── private ──────────────────────────────────────────────────────────────
 
   private def setupSchema(db: SqliteConn): Unit =
     val _ = db.execute("""
       CREATE TABLE IF NOT EXISTS _sa_users (
-        id            INTEGER PRIMARY KEY,
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
         username      TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
         role          TEXT NOT NULL DEFAULT 'user'
@@ -122,6 +161,7 @@ section Bootstrap
     MetadataStore.createTables(db)
     migrateRoles(db)
     migrateSnowflakeScopes(db)
+    migrateUserIds(db)
     db.commit()
 
   //[ Migration to two roles and per-source grants (M5.8), run once:

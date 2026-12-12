@@ -54,6 +54,31 @@ def sqlCapSuite(): Unit receives thisSuite =
 // ── SQLite ────────────────────────────────────────────────────────────────────
 
 private def sqliteSuite(): Unit receives thisSuite =
+  suite: "audit", () =>
+    test: "every statement, run or refused, is recorded in audit.jsonl", () =>
+      val path ~ cap = tempCap(["items"], true)
+      seed(path, "CREATE TABLE items (id INTEGER, name TEXT); CREATE TABLE secret (x INTEGER);")
+      val dir = py.module("tempfile").mkdtemp().asString
+      val env = py.module("os").environ
+      val old = env.get("HARPE_DATA_DIR", "").asString
+      env["HARPE_DATA_DIR"] = dir
+      val _ = cap.mutate("INSERT INTO items VALUES (1, 'a')")
+      val _ = cap.mutate("INSERT INTO items VALUES (2, 'b')")
+      val _ = cap.query("SELECT * FROM items")
+      val _ = cap.query("SELECT * FROM secret")
+      env["HARPE_DATA_DIR"] = old
+      val json = py.module("json")
+      var entries: List[py.Dynamic] = []
+      for line in harpe.util.File.read(dir + "/audit.jsonl").lines do
+        if line.trim != "" then entries = entries + json.loads(line)
+      py.module("shutil").rmtree(dir)
+      cleanup(path)
+      checkEquals("four statements, none exported", entries.length, 4)
+      checkEquals("the inserts", [entries[0]["rows"].asInt, entries[1]["rows"].asInt], [1, 1])
+      checkEquals("the select", entries[2]["rows"].asInt, 2)
+      check("the refused read failed", !entries[3]["ok"].asBool && entries[3]["error"].asString != "")
+      checkEquals("datasource", entries[0]["datasource"].asString, "test")
+
   suite: "query()", () =>
     test: "returns rows from an allowed table", () =>
       val path ~ cap = tempCap(["items"], true)

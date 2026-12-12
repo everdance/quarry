@@ -203,7 +203,7 @@ def authSuite(): Unit receives thisSuite =
 
     test: "the last admin is recognised; a second admin lifts it", () =>
       val dsn   = seeded()
-      val api   = new AdminApi(dsn, new DbPool([], ""), _ => pass)
+      val api   = new AdminApi(dsn, new DbPool([], ""), _ => pass, _ => pass)
       val admin = idOf(dsn, "admin")
       val bob   = addUser(dsn, "bob", "user")
       check("only admin", api.isLastAdmin(admin))
@@ -212,6 +212,46 @@ def authSuite(): Unit receives thisSuite =
       exec(dsn, "UPDATE _sa_users SET role = 'admin' WHERE id = ?", py.list(bob))
       check("two admins", !api.isLastAdmin(admin))
       check("two admins (bob)", !api.isLastAdmin(bob))
+      cleanup(dsn.split("///")[1])
+
+    test: "a deleted user's id is never given to a new user", () =>
+      val dsn = seeded()
+      val bob = addUser(dsn, "bob", "user")
+      exec(dsn, "DELETE FROM _sa_users WHERE id = ?", py.list(bob))
+      val carol = addUser(dsn, "carol", "user")
+      check("carol gets a new id", carol > bob)
+      cleanup(dsn.split("///")[1])
+
+    test: "an older users table is migrated; ids still referenced aren't reused", () =>
+      val dsn = tmpDsn()
+      val db  = DB.openSqlite(dsn)
+      // An admin DB from before AUTOINCREMENT, whose user 7 was deleted but
+      // still appears in the audit log.
+      val _ = db.execute("""
+        CREATE TABLE _sa_users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL,
+                                password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user')
+      """, py.list())
+      val _ = db.execute("INSERT INTO _sa_users (id, username, password_hash, role) VALUES (1, 'admin', ?, 'admin')",
+                         py.list(Auth.hashPassword("pass")))
+      db.commit()
+      Bootstrap.ensureAdmin(db, "admin", "pass")
+      val _ = db.execute("INSERT INTO _sa_audit_log (user_id, sql_text) VALUES (7, 'SELECT 1')", py.list())
+      db.commit()
+      Bootstrap.ensureAdmin(db, "admin", "pass")   // the next start
+      db.close()
+      val dave = addUser(dsn, "dave", "user")
+      check("the admin is kept", idOf(dsn, "admin") == 1)
+      check("dave's id is past 7", dave > 7)
+      cleanup(dsn.split("///")[1])
+
+    test: "signOut ends every session of a user (what deleting one does)", () =>
+      val dsn  = seeded()
+      val auth = new Auth(dsn)
+      val bob  = addUser(dsn, "bob", "user")
+      exec(dsn, "UPDATE _sa_users SET password_hash = ? WHERE id = ?", py.list(Auth.hashPassword("bob-pass"), bob))
+      val token = unwrap(auth.login("bob", "bob-pass"))
+      auth.signOut(bob, "")
+      check("signed out", isNone(auth.verify(token)))
       cleanup(dsn.split("///")[1])
 
 // ── helpers ───────────────────────────────────────────────────────────────────

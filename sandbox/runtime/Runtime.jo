@@ -337,12 +337,37 @@ private class SqlCapImpl(
     result
 
   private def runSql(sql: String, isDml: Bool): SqlResult =
-    match SqlGuard.checkIn(sql, isDml, rules, ns)
-    case Some(err) => SqlErr(err)
-    case None =>
-      match py.try(driver.executeSql(sql, isDml))
-      case Err(e)  => SqlErr("Execution error: " + e.message)
-      case Ok(res) => res
+    val result = match SqlGuard.checkIn(sql, isDml, rules, ns)
+      case Some(err) => SqlErr(err)
+      case None =>
+        match py.try(driver.executeSql(sql, isDml))
+        case Err(e)  => SqlErr("Execution error: " + e.message)
+        case Ok(res) => res
+    audit(sql, result)
+    result
+
+  //[ Record every statement, run or refused, in <data dir>/audit.jsonl. The
+    ! server moves the lines into the audit log after the turn (AuditLog.ingest),
+    ! however it ended, so the log doesn't depend on what the program exports.
+    ! The guest program has no file access, so it can't edit them.
+  //]
+  private def audit(sql: String, result: SqlResult): Unit =
+    val dataDir = os.getenv("HARPE_DATA_DIR", "")
+    if dataDir == "" then return
+    val tables = match py.try(SqlGuard.tablesIn(sql, ns).join(","))
+      case Ok(t)  => t
+      case Err(_) => ""
+    val entry = match result
+      case SqlOk(_, _, n) =>
+        py.dict("datasource" ~ id, "sql" ~ sql, "tables" ~ tables, "rows" ~ n, "ok" ~ true, "error" ~ "")
+      case SqlErr(msg) =>
+        py.dict("datasource" ~ id, "sql" ~ sql, "tables" ~ tables, "rows" ~ 0, "ok" ~ false, "error" ~ msg)
+    val _ = py.try(appendLine(os.path.join(dataDir, "audit.jsonl"), py.module("json").dumps(entry).asString))
+
+  private def appendLine(path: String, line: String): Unit =
+    val f = py.module("builtins").open(path, "a")
+    f.write(line + "\n")
+    f.close()
 end
 
 // ── Cap factory ──────────────────────────────────────────────────────────────
