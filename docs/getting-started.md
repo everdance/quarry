@@ -50,12 +50,17 @@ Natively, state lives in `data/` and `logs/` inside the checkout. A variable you
 ## First steps
 
 1. **Ask about the demo data.** A **Demo** data source, a small product catalog in SQLite, is added on the first run. Try "Which categories have the most products?" or "Chart stock by category". Set `QUARRY_DEMO=0` before the first run to skip it.
+
 2. **Browse tables.** The help panel lists each data source's schemas. Search for a table, open it to see its columns, and preview its first rows.
 
     ![The table finder: each source with its schemas and table counts](assets/screenshots/home.png)
+
 3. **Add your own database.** As `admin`, open **Data Sources** from the database icon in the sidebar footer. See [Data sources](data-sources.md) for each kind's fields and the permissions its account needs.
+
 4. **Add users.** Open the **Users** panel. A new user can read every data source but write to none until you say otherwise. See [Users and access](users-and-access.md).
+
 5. **Upload a file.** Drop a CSV or Excel file on the chat, or paste one. It becomes a table you can query with the rest, for that chat only.
+
 6. **Change data.** With write access, ask the agent to update rows, or to copy rows from one source into another. See [Uploads and changing data](uploads-and-writes.md).
 
 ## Checking it's up
