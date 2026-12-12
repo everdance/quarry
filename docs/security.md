@@ -41,7 +41,7 @@ For SQLite, PostgreSQL, MySQL and ClickHouse, `query` and the query editor also 
 
 Snowflake, BigQuery and Databricks have no such session switch, so for them the account's privileges are the only limit below the checks.
 
-**What the checks can't see:** a function that writes, such as a stored procedure called from inside a `SELECT`, parses as a read. On a read-only connection the database still refuses the write; on Snowflake, BigQuery and Databricks, only the account's privileges stop it.
+**What the checks can't see:** a function that writes, such as a stored procedure called from inside a `SELECT`, parses as a read. A read-only connection still refuses the write.
 
 ![The query editor, open on the agent's SQL](assets/screenshots/direct-sql.png)
 
@@ -82,6 +82,6 @@ If query results must not leave your network, use a provider and model you're al
 - **Serve it over HTTPS.** Quarry itself speaks plain HTTP. Beyond your own machine, put it behind a reverse proxy that terminates TLS, such as Caddy, nginx or a cloud load balancer.
 - **Protect `admin.db`.** Data source passwords, tokens and service-account keys are stored in it in plain text. In Docker it's in the `/data` volume. Restrict access to the volume and to its backups.
 - **Use least-privilege database accounts,** read-only where you don't need writes. For Snowflake, BigQuery and Databricks this is the only database-side limit.
-- **Choose a strong `ADMIN_PASSWORD`.** Natively, the server listens only on `127.0.0.1` by default; the Docker image listens on all interfaces.
+- **Choose a strong `ADMIN_PASSWORD`.** The `admin` account can read every source. The Docker image listens on all interfaces; natively, the server listens only on `127.0.0.1` by default.
 
 Found a security problem? See [SECURITY.md](https://github.com/everdance/quarry/blob/main/SECURITY.md) for how to report it privately.

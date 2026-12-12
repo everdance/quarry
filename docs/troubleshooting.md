@@ -16,7 +16,7 @@ A variable in `.env` or the environment has a value Quarry can't use. The messag
 
 **I can't sign in as `admin`.** `ADMIN_PASSWORD` is only read on the first run; after that, the password is whatever it was last changed to in the app. Another admin can set a new one in the **Users** panel. If there's no other admin, the only way back in is to start over, which deletes all users, data sources and grants: stop Quarry and run `make reset` (or delete `data/admin.db`), or in Docker remove the `quarry-data` volume. Then start it again with the password you want.
 
-**The port is in use.** Set `QUARRY_PORT` in `.env`. With Docker, change the left side of the port mapping instead (`"9000:8765"`).
+**The port is in use.** Natively, set `QUARRY_PORT` in `.env`. With Docker, leave `QUARRY_PORT` alone and change the left side of the port mapping (`"9000:8765"`).
 
 **`jo: command not found`, or Java errors (native).** Run `make doctor`: it says what's missing and how to install it. Jo needs Java 17 or later, and its installer puts `jo` in `~/.local/bin`, which must be on your `PATH`.
 
@@ -32,13 +32,13 @@ A variable in `.env` or the environment has a value Quarry can't use. The messag
 
 **Snowflake: "Name the database in each Snowflake scope entry".** Snowflake entries are `DATABASE.SCHEMA`, e.g. `SNOWFLAKE_SAMPLE_DATA.TPCH_SF1`.
 
-**Snowflake: a PAT is rejected,** or "network policy is required". By default, Snowflake accepts a programmatic access token only from a user under a network policy. Attach a policy that allows Quarry's address. See [Data sources](data-sources.md#snowflake).
+**Snowflake: a PAT is rejected, or "network policy is required".** By default, Snowflake accepts a programmatic access token only from a user under a network policy. Attach a policy that allows Quarry's address. See [Data sources](data-sources.md#snowflake).
 
 **Snowflake: tables are missing, or "object does not exist or not authorized".** Quarry uses the user's default role. Check that role's grants, or change it with `ALTER USER … SET DEFAULT_ROLE`.
 
 **Databricks: the first query is very slow.** The SQL warehouse was stopped and is starting. Later queries are fast until it stops again.
 
-**BigQuery: "Access Denied" or "User does not have bigquery.jobs.create".** The service account needs **BigQuery Job User** on the billing project, as well as **Data Viewer** on the datasets.
+**BigQuery: "Access Denied" or "User does not have bigquery.jobs.create".** The service account needs **BigQuery Job User** on the billing project, as well as **BigQuery Data Viewer** on the datasets.
 
 **BigQuery works in the table finder but not in chat.** The source has no key, and the server found credentials through `GOOGLE_APPLICATION_CREDENTIALS`, which the sandbox doesn't see. Paste the service-account key into the source instead.
 

@@ -47,7 +47,7 @@ For OpenRouter, `QUARRY_MODEL` is required. Use OpenRouter's model ID, such as `
 | Variable | Default | Meaning |
 |---|---|---|
 | `QUARRY_HOST` | `127.0.0.1` (image: `0.0.0.0`) | Address to listen on |
-| `QUARRY_PORT` | `8765` | Port to listen on |
+| `QUARRY_PORT` | `8765` | Port to listen on. In Docker, leave it and change the published port instead (`"9000:8765"`) |
 | `QUARRY_MAX_DISPLAY_ROWS` | `200` | Rows shown in a result table. A longer result gets a CSV download |
 | `QUARRY_MAX_EXPORT_ROWS` | `0` | Rows written to that CSV (`0` = all) |
 | `QUARRY_LLM_SAMPLE_ROWS` | `50` | Rows of a long result sent back to the LLM, with per-column statistics |

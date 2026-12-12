@@ -44,7 +44,7 @@ Read it on the docs site, **<https://everdance.github.io/quarry/>**, or in [`doc
 
 - [Getting started](docs/getting-started.md): Docker, native install, first steps
 - [Configuration](docs/configuration.md): the LLM, settings, where state lives
-- [Data sources](docs/data-sources.md): each kind's fields, scope syntax, the permissions to grant
+- [Data sources](docs/data-sources.md): each database's fields, scope syntax, the permissions to grant
 - [Uploads and changing data](docs/uploads-and-writes.md): CSV and Excel files, updates, copying between sources
 - [Users and access](docs/users-and-access.md): roles, grants, the audit log
 - [Security and privacy](docs/security.md): the sandbox, the SQL checks, what the LLM provider sees

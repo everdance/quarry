@@ -42,4 +42,4 @@ The server is written in Jo and compiled to Python, built on the Harpe framework
 
 Sandboxing generated Python is hard: `import`, `exec` and attribute tricks give many ways out, and real isolation usually means a container per run. Here the guest program is Jo, compiled against an interface that only offers `SqlCap`. If the interface doesn't offer something, the program can't refer to it, so the boundary is checked before anything runs. The SQL checks are a second, independent layer on top.
 
-A program, rather than a single SQL string, lets the agent loop, combine results from several sources, and run several statements in one step. Direct SQL from the query editor is a single statement, so it skips the sandbox, under the same access checks.
+A program, rather than a single SQL string, lets the agent loop, combine results from several sources, and run several statements in one step. Direct SQL from the query editor is a single statement, so it runs without the sandbox, under the same access checks.

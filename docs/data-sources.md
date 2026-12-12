@@ -23,6 +23,22 @@ Names have as many levels as the database has: `schema` on PostgreSQL, `database
 
 The scope is the outer limit for everyone, admins included. [User grants](users-and-access.md) can narrow it per user, never widen it.
 
+## Status and testing
+
+Each source shows its status in the panel: connected, checking, or the connection error. **Test** reconnects and reloads the source's schema. The help panel hides sources that aren't connected.
+
+## Query timeouts
+
+**Query timeout (seconds)** stops any query that runs longer, whether the agent or the query editor ran it (0 = no limit). PostgreSQL, MySQL, ClickHouse, Snowflake and BigQuery enforce it. On Databricks, set a statement timeout on the SQL warehouse instead (**Edit → Advanced options**). SQLite has no timeout.
+
+## Browsing a source
+
+Everyone can browse what they have access to in the help panel: search tables and columns, open a table to see its columns, and preview its first rows in the data pane. In a schema or a table, **↻** resyncs that schema from the database, picking up tables added, dropped or changed since the last scan (see [Schema metadata](configuration.md#schema-metadata)).
+
+![A Databricks table's columns, with its first rows previewed](assets/screenshots/finder-table.png)
+
+The sections below give each database's fields and the privileges its account needs.
+
 ## SQLite
 
 | Field | |
@@ -108,17 +124,3 @@ A stopped warehouse starts on the first query, which can take a minute or two.
 The service account needs **BigQuery Job User** on the billing project and **BigQuery Data Viewer** on the datasets; for writes, **BigQuery Data Editor** instead of Data Viewer.
 
 Each source has its own key, so different sources can use different accounts. A source without a key uses Application Default Credentials: on a laptop, `gcloud auth application-default login`; on Google Cloud, the instance's service account. `GOOGLE_APPLICATION_CREDENTIALS` isn't used, because the agent's queries run in a sandbox that doesn't see the server's environment. To use a particular key, paste it in the form.
-
-## Browsing a source
-
-Everyone can browse what they have access to in the help panel: search tables and columns, open a table to see its columns, and preview its first rows in the data pane. In a schema or a table, **↻** resyncs that schema from the database, picking up tables added, dropped or changed since the last scan (see [Schema metadata](configuration.md#schema-metadata)).
-
-![A Databricks table's columns, with its first rows previewed](assets/screenshots/finder-table.png)
-
-## Status and testing
-
-Each source shows its status in the panel: connected, checking, or the connection error. **Test** reconnects and reloads the source's schema. The help panel hides sources that aren't connected.
-
-## Query timeouts
-
-**Query timeout (seconds)** stops any query that runs longer, whether the agent or the query editor ran it (0 = no limit). PostgreSQL, MySQL, ClickHouse, Snowflake and BigQuery enforce it. On Databricks, set a statement timeout on the SQL warehouse instead (**Edit → Advanced options**). SQLite has no timeout.
