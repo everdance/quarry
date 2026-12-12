@@ -86,19 +86,9 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit, onUserDeleted: 
     val userId = body.get("id", 0).asInt
     if userId == 0 then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
-    else if isLastAdmin(userId) then
+    else if !unlessLastAdmin(userId, db => deleteUserRows(db, userId)) then
       Response.complete(Status.Conflict, Mime.Json, "{\"error\":\"Cannot delete the last admin\"}")
     else
-      val db   = DB.openSqlite(dsn)
-      val args = py.list()
-      args.append(userId)
-      // One transaction: grants gone but the user kept would mean full read.
-      val _ = db.execute("BEGIN IMMEDIATE", py.list())
-      val _ = db.execute("DELETE FROM _sa_users WHERE id = ?", args)
-      val _ = db.execute("DELETE FROM _sa_user_access WHERE user_id = ?", args)
-      val _ = db.execute("DELETE FROM _sa_saved_queries WHERE user_id = ?", args)
-      val _ = db.execute("COMMIT", py.list())
-      db.close()
       // Their tokens would otherwise stay valid in memory until they expire.
       onUserDeleted(userId)
       Response.json(py.dict("ok" ~ true))
@@ -111,16 +101,14 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit, onUserDeleted: 
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"id required\"}")
     else if role != "user" && role != "admin" then
       Response.complete(Status.BadRequest, Mime.Json, "{\"error\":\"role must be user or admin\"}")
-    else if role != "admin" && isLastAdmin(userId) then
+    else if role == "admin" then
+      val db = DB.openSqlite(dsn)
+      val _ = db.execute("UPDATE _sa_users SET role = ? WHERE id = ?", py.list(role, userId))
+      db.close()
+      Response.json(py.dict("ok" ~ true))
+    else if !unlessLastAdmin(userId, db => setUserRole(db, userId, role)) then
       Response.complete(Status.Conflict, Mime.Json, "{\"error\":\"Cannot demote the last admin\"}")
     else
-      val db   = DB.openSqlite(dsn)
-      val args = py.list()
-      args.append(role)
-      args.append(userId)
-      val _ = db.execute("UPDATE _sa_users SET role = ? WHERE id = ?", args)
-      db.commit()
-      db.close()
       Response.json(py.dict("ok" ~ true))
 
   //[ True if the user is the only admin. Deleting or demoting them would
@@ -128,11 +116,49 @@ class AdminApi(dsn: String, db: DbPool, onSaved: String => Unit, onUserDeleted: 
   //]
   def isLastAdmin(userId: Int): Bool =
     val db = DB.openSqlite(dsn)
+    val last = lastAdminIn(db, userId)
+    db.close()
+    last
+
+  //[ Run change on admin.db in one transaction, unless userId is the only
+    ! admin; false (and nothing changed) if so. The check runs inside the
+    ! transaction, which holds the write lock: two admins removing each other
+    ! at once can't both pass it and leave no admin. A change that fails is
+    ! rolled back whole.
+  //]
+  private def unlessLastAdmin(userId: Int, change: SqliteConn => Unit): Bool =
+    val db = DB.openSqlite(dsn)
+    val _ = db.execute("BEGIN IMMEDIATE", py.list())
+    match py.try(changeUnlessLast(db, userId, change))
+    case Ok(done) =>
+      val _ = db.execute(if done then "COMMIT" else "ROLLBACK", py.list())
+      db.close()
+      done
+    case Err(e) =>
+      val _ = py.try(db.execute("ROLLBACK", py.list()))
+      db.close()
+      abort(e.message)
+
+  private def changeUnlessLast(db: SqliteConn, userId: Int, change: SqliteConn => Unit): Bool =
+    if lastAdminIn(db, userId) then return false
+    change(db)
+    true
+
+  private def lastAdminIn(db: SqliteConn, userId: Int): Bool =
     val row = db.execute(
       "SELECT COUNT(*), COALESCE(SUM(CASE WHEN id = ? THEN 1 ELSE 0 END), 0) FROM _sa_users WHERE role = 'admin'",
       py.list(userId)).fetchone()
-    db.close()
     row[0].asInt == 1 && row[1].asInt == 1
+
+  // Run in one transaction (unlessLastAdmin): grants gone but the user kept
+  // would mean full read.
+  private def deleteUserRows(db: SqliteConn, userId: Int): Unit =
+    val _ = db.execute("DELETE FROM _sa_users WHERE id = ?", py.list(userId))
+    val _ = db.execute("DELETE FROM _sa_user_access WHERE user_id = ?", py.list(userId))
+    val _ = db.execute("DELETE FROM _sa_saved_queries WHERE user_id = ?", py.list(userId))
+
+  private def setUserRole(db: SqliteConn, userId: Int, role: String): Unit =
+    val _ = db.execute("UPDATE _sa_users SET role = ? WHERE id = ?", py.list(role, userId))
 
   //[ POST /admin/users/access — set one user's grant on one source.
     ! Body: { id: Int, ds_id: String, access: "none"|"full"|"limited",

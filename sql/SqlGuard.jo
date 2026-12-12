@@ -49,12 +49,18 @@ class Namespace(dialect: String, catalog: String, schema: String)
   private def inPgCatalog(r: TableRef): Bool =
     dialect == "postgres" && r.schema == "" && r.name.toLower.startsWith("pg_")
 
-  //[ The shortest name that resolves to r from this namespace. //]
+  //[ The shortest name that resolves back to r from this namespace: bare,
+    ! schema.name, or fully qualified. A bare name has to resolve to r
+    ! itself: on PostgreSQL public.pg_orders stays qualified, since a bare
+    ! pg_orders resolves to pg_catalog.
+  //]
   def shortName(r: TableRef): String =
     val full = resolve(r)
-    if full.catalog.toLower == catalog.toLower && full.schema.toLower == schema.toLower then full.name
-    else if full.catalog.toLower == catalog.toLower then full.schema + "." + full.name
+    if sameTable(resolve(new TableRef("", "", full.name)), full) then full.name
+    else if sameTable(resolve(new TableRef("", full.schema, full.name)), full) then full.schema + "." + full.name
     else full.qualified
+
+  private def sameTable(a: TableRef, b: TableRef): Bool = a.qualified.toLower == b.qualified.toLower
 end
 
 //[ Which tables a capability may touch: glob triples (`*`, `?`) to include

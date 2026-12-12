@@ -26,7 +26,7 @@ Vue, Chart.js and markdown-it aren't committed; their versions are pinned at the
 | Command | Covers | Needs |
 |---|---|---|
 | `jo exec unit` | Server logic: names, rate limiter, uploads | Nothing |
-| `jo exec test-sandbox` | The SQL guard and the sandbox's scope rules | Nothing |
+| `jo exec test-sandbox` | The SQL checks and scope rules (`sql/`), and the source settings the sandbox reads | Nothing |
 | `jo exec test-integration` | Adapters, catalog, access, auth, bootstrap, configuration | SQLite always; other databases when configured |
 | `jo exec test-sandbox-integration` | The sandbox drivers against real databases | Same |
 
@@ -55,10 +55,13 @@ src/                 the server (Jo)
   Catalog.jo         schema search and describe
   AdminApi.jo        users, grants, data sources
   db/                one adapter per kind of database, plus the schema cache
+sql/                 shared by the server and the sandbox: the SQL checks,
+                     connecting to each database, the source settings
+                     handed to the sandbox
 sandbox/
   API.jo             the interface generated programs compile against
   Task.jo            the guest template
-  runtime/           SQL guard and drivers (trusted)
+  runtime/           the drivers and the runtime that runs them (trusted)
   tests/             sandbox tests
 assets/              the web app (Vue 3, no build step)
 AGENT.md, skills/    what the LLM is told, and the notes it can read
@@ -73,11 +76,12 @@ docs/                this documentation
 
 A new kind of database touches both sides of the sandbox:
 
-1. **Server adapter** (`src/db/<Kind>Db.jo`): implement `DbAdapter` (connect, query, schema loading, namespaces, ping). Then add the kind to `supportedKinds`, `DB.connect` and the name model in `src/db/DbAdapter.jo`: how many levels its names have, and its default namespace.
-2. **Sandbox driver** (`sandbox/runtime/<Kind>Driver.jo`): implement `Driver` and wire it into `Runtime.jo`.
-3. **Form** (`assets/components/DatasourcesModal.js`): which fields the kind shows.
-4. **Tests:** add the kind to the adapter and driver contract tests (`tests/integration/AdapterContractTest.jo`, `sandbox/tests/integration/DriverContractTest.jo`), with a local fake if there's one.
-5. **Docs:** a section in [Data sources](data-sources.md), including the permissions its account needs.
+1. **Connecting** (`sql/Connect.jo`): a function that opens a connection from plain values, read-only where the database has a session switch for it, with the query timeout. Both sides below call it.
+2. **Server adapter** (`src/db/<Kind>Db.jo`): implement `DbAdapter` (query, schema loading, namespaces, ping). Then add the kind to `supportedKinds`, `DB.connect` and the name model in `src/db/DbAdapter.jo`: how many levels its names have, and its default namespace.
+3. **Sandbox driver** (`sandbox/runtime/<Kind>Driver.jo`): implement `Driver` and wire it into `Runtime.jo`.
+4. **Form** (`assets/components/DatasourcesModal.js`): which fields the kind shows.
+5. **Tests:** add the kind to the adapter and driver contract tests (`tests/integration/AdapterContractTest.jo`, `sandbox/tests/integration/DriverContractTest.jo`), with a local fake if there's one.
+6. **Docs:** a section in [Data sources](data-sources.md), including the permissions its account needs.
 
 ## Documentation
 

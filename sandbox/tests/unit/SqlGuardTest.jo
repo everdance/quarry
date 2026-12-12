@@ -404,6 +404,15 @@ def sqlGuardSuite(): Unit receives thisSuite =
         checkEquals("other schema", ns.shortName(new TableRef("samples", "nyctaxi", "trips")), "nyctaxi.trips")
         checkEquals("other catalog", ns.shortName(new TableRef("main", "x", "t")), "main.x.t")
 
+      test: "a pg_ table outside pg_catalog keeps its schema, and that name passes", () =>
+        val ns = new Namespace("postgres", "app", "public")
+        val name = ns.shortName(new TableRef("app", "public", "pg_orders"))
+        checkEquals("qualified", name, "public.pg_orders")
+        checkEquals("ordinary table", ns.shortName(new TableRef("app", "public", "orders")), "orders")
+        val rule = new ScopeRule([new TableRef("app", "public", "*")], [])
+        check("passes", isNone(SqlGuard.checkIn("SELECT * FROM " + name, false, [rule], ns)))
+        check("bare refused", isSome(SqlGuard.checkIn("SELECT * FROM pg_orders", false, [rule], ns)))
+
 // ── helpers ───────────────────────────────────────────────────────────────────
 
 private def isSome(o: Option[String]): Bool =
