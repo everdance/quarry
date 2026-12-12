@@ -74,6 +74,7 @@ def deployConfigSuite(): Unit receives thisSuite =
       val plain = Config.load()
       val _ = [setEnv("QUARRY_HOST", "0.0.0.0"), setEnv("QUARRY_PORT", "9000"),
                setEnv("QUARRY_MODEL", "m2"), setEnv("QUARRY_PROVIDER", "Anthropic"),
+               setEnv("ANTHROPIC_API_KEY", "sk-ant"),
                setEnv("QUARRY_MAX_DISPLAY_ROWS", "500"), setEnv("QUARRY_MAX_EXPORT_ROWS", "10000"),
                setEnv("QUARRY_LLM_SAMPLE_ROWS", "20")]
       val c = Config.load()

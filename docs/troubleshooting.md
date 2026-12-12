@@ -11,7 +11,10 @@ No LLM key reached the server. Set the key for your provider in `.env`.
 **`Note: config.yml is no longer read`**
 Quarry is now configured by environment variables only. Move what you changed in `config.yml` into `.env` (`provider` → `QUARRY_PROVIDER`, `model` → `QUARRY_MODEL`, `server.port` → `QUARRY_PORT`; see [Configuration](configuration.md)), then delete the file.
 
-**`Config: … is not a number` or `Config: unknown QUARRY_PROVIDER`**
+**`Error: Config: QUARRY_PROVIDER is anthropic, but ANTHROPIC_API_KEY is not set`**
+`QUARRY_PROVIDER` names a provider whose key is missing. Set that key in `.env`, or remove `QUARRY_PROVIDER` to use the provider whose key is set.
+
+**`Error: Config: … is not a number` or `Error: Config: unknown QUARRY_PROVIDER`**
 A variable in `.env` or the environment has a value Quarry can't use. The message names it.
 
 **I can't sign in as `admin`.** `ADMIN_PASSWORD` is only read on the first run; after that, the password is whatever it was last changed to in the app. Another admin can set a new one in the **Users** panel. If there's no other admin, the only way back in is to start over, which deletes all users, data sources and grants: stop Quarry and run `make reset` (or delete `data/admin.db`), or in Docker remove the `quarry-data` volume. Then start it again with the password you want.

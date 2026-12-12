@@ -75,14 +75,18 @@ section Config
     "anthropic"  ~ "ANTHROPIC_API_KEY",
     "openrouter" ~ "OPENROUTER_API_KEY"]
 
-  //[ QUARRY_PROVIDER if set (it must be a known one), else the first provider
-    ! whose key is set, else "".
+  //[ QUARRY_PROVIDER if set (it must be a known one, and its key must be
+    ! set), else the first provider whose key is set, else "".
   //]
   def resolveProvider(): String =
     val named = envOr("QUARRY_PROVIDER", "").toLower
     if named != "" then
-      if !providerKeys.exists(p => p.fst == named) then
+      match providerKeys.find(p => p.fst == named)
+      case None =>
         abort("Config: unknown QUARRY_PROVIDER '" + named + "'. Expected: openai, anthropic or openrouter")
+      case Some(_ ~ keyVar) =>
+        if envOr(keyVar, "") == "" then
+          abort("Config: QUARRY_PROVIDER is " + named + ", but " + keyVar + " is not set. Set it in .env")
       return named
     for name ~ keyVar in providerKeys do
       if envOr(keyVar, "") != "" then return name
