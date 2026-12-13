@@ -39,6 +39,17 @@ flowchart LR
 
 The server is written in Jo and compiled to Python, built on the Harpe framework, which provides the agent loop, the tools, `runCode` and the web server pieces. Database drivers are the usual Python ones.
 
+## Where state lives
+
+| | Native | Docker |
+|---|---|---|
+| Users, data sources and credentials, grants, audit log, saved queries, cached schemas | `data/admin.db` | `/data/admin.db` |
+| A chat's uploads and exported results | `data/<session id>/` | `/data/<session id>/` |
+| Chat transcripts | `logs/sessions/<user>/` | `/data/logs/sessions/<user>/` |
+| The Demo data source | `data/demo.db` | `/data/demo.db` |
+
+[`QUARRY_DATA_DIR`](configuration.md#server-config) puts all of it, logs included, under one directory; the image sets it to `/data`. `admin.db` holds data source credentials in plain text: see [Running it safely](security.md#running-it-safely).
+
 ## Why a compiled sandbox
 
 Sandboxing generated Python is hard: `import`, `exec` and attribute tricks give many ways out, and real isolation usually means a container per run. Here the guest program is Jo, compiled against an interface that only offers `SqlCap`. If the interface doesn't offer something, the program can't refer to it, so the boundary is checked before anything runs. The SQL checks are a second, independent layer on top.

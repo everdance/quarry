@@ -14,7 +14,7 @@ Open <http://localhost:8765> and sign in as `admin` with the `ADMIN_PASSWORD` yo
 
 The first run creates the `admin` account, so it won't start without `ADMIN_PASSWORD`. Later runs ignore the variable: to change the password, click your name in the sidebar footer.
 
-Everything Quarry stores lives in the `quarry-data` volume, mounted at `/data`: users, data sources and their credentials, chats, uploads and logs. Back up the volume, and keep it private.
+Everything Quarry stores lives in the `quarry-data` volume, mounted at `/data`: users, data sources and their credentials, chats, uploads and logs ([what goes where](architecture.md#where-state-lives)). Back up the volume, and keep it private.
 
 ### Without the repository
 
@@ -45,7 +45,7 @@ make dev                  # checks the toolchain, downloads the browser librarie
 
 `make dev` runs `make doctor` first, which checks Python, the installed packages, Java, Jo, `sqlite3` and `curl`, and prints the fix for anything missing. The browser libraries (Vue, Chart.js, markdown-it) are pinned in the `Makefile` and downloaded once; `make vendor` downloads them again when a pin changes.
 
-Natively, state lives in `data/` and `logs/` in the checkout, and a variable you export overrides the same one in `.env`.
+Natively, state lives in `data/` and `logs/` in the checkout ([what goes where](architecture.md#where-state-lives)), and a variable you export overrides the same one in `.env`.
 
 ## First steps
 
