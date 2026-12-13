@@ -1,6 +1,6 @@
 # Getting started
 
-You need an API key for an LLM provider: OpenAI, Anthropic or OpenRouter. Quarry uses whichever provider's key you set. To pick a model, or a provider when several keys are set, see [Configuration](configuration.md#the-llm).
+You need an API key for an LLM provider: OpenAI, Anthropic or OpenRouter. Quarry uses whichever provider's key you set. To pick a model, or a provider when several keys are set, see [Configuration](configuration.md#llm-config).
 
 ## With Docker
 
@@ -29,7 +29,7 @@ Images are tagged `latest`, `X.Y` and `X.Y.Z`. [CHANGELOG.md](https://github.com
 
 ## Natively
 
-Run Quarry natively to work on it, or to do without Docker. You need:
+To run Quarry natively, you need:
 
 - Python 3.12 or later;
 - Java 17 or later (the Jo compiler runs on the JVM);
@@ -59,6 +59,6 @@ Natively, state lives in `data/` and `logs/` in the checkout, and a variable you
 
 4. **Add users.** Open the **Users** panel. A new user can read every data source and write to none, until you change their access. See [Users and access](users-and-access.md).
 
-5. **Upload a file.** Drop a CSV or Excel file on the chat, or paste one. It becomes a table you can query alongside your databases, in that chat only.
+5. **Upload a file.** Drop a CSV or Excel file on the chat. It becomes a table in the chat you can query alongside your databases.
 
 6. **Change data.** With write access, ask the agent to update rows, or to copy rows from one source into another. See [Uploads and changing data](uploads-and-writes.md).

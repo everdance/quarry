@@ -1,11 +1,11 @@
 # Configuration
 
-Quarry is configured in two places:
+Quarry's configuration resides in two places:
 
 | Where | What |
 |---|---|
 | Environment variables, usually in `.env` | The LLM and its key, the listen address, result limits, the first admin password |
-| The app's **Data Sources** and **Users** panels | Data sources, their credentials, users and their access; stored in `admin.db`, effective immediately |
+| The app's **Data Sources** and **Users** panels | Data sources, their credentials, users and their access are stored in `admin.db`, effective immediately |
 
 There is no config file: the same variables work natively and in Docker.
 
@@ -23,7 +23,7 @@ ADMIN_PASSWORD=change-me
 
 Changes take effect when Quarry restarts.
 
-## The LLM
+## LLM Config
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -42,7 +42,7 @@ If more than one key is set, `QUARRY_PROVIDER` decides which service Quarry talk
 
 For OpenRouter, `QUARRY_MODEL` is required. Use OpenRouter's model ID, such as `anthropic/…` or `openai/…`.
 
-## Server and results
+## Server Config
 
 | Variable | Default | Meaning |
 |---|---|---|
