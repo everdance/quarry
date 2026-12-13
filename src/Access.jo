@@ -15,6 +15,7 @@
 namespace admin
 
 import admin.db.*
+import sql.*
 
 section Access
 

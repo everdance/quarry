@@ -10,7 +10,7 @@
   !
   ! tables_used holds fully qualified names (e.g. samples.tpch.customer): the
   ! sandbox reports the tables its guard resolved; direct queries are resolved
-  ! by the caller with admin.db.tablesIn against the source's namespace.
+  ! by the caller with SqlGuard.tablesIn against the source's namespace.
   !
   ! Each call opens and closes its own SQLite connection (same pattern as AdminApi)
   ! to avoid sharing connections across threads.

@@ -7,6 +7,15 @@ platform = "python"
 src = ["API.jo"]
 depth = 1
 
+# sql: the SQL checks, connecting to each database, and the source settings
+# (../sql/). Shared with the server: ../jo.toml declares the same module.
+[module.sql]
+kind = "lib"
+platform = "python"
+enable-ffi = true
+src = ["../sql/"]
+depth = 1
+
 # runtime: SqlCapImpl + main entry. Has FFI for sqlglot and sqlite3.
 [module.runtime]
 kind = "lib"
@@ -15,7 +24,7 @@ enable-ffi = true
 src = ["runtime/"]
 depth = 2
 
-modules = ["api"]
+modules = ["api", "sql"]
 packages = [
   { name = "harpe", version = "0.14" },
 ]

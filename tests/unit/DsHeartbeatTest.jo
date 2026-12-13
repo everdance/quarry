@@ -44,17 +44,17 @@ def databricksSchemaSuite(): Unit receives thisSuite =
   suite: "Databricks schema field", () =>
 
     test: "catalog.schema splits into both parts", () =>
-      val cat ~ sch = admin.db.splitCatalogSchema("main.default")
+      val cat ~ sch = sql.splitCatalogSchema("main.default")
       check("catalog", cat == "main")
       check("schema",  sch == "default")
 
     test: "bare schema has no catalog", () =>
-      val cat ~ sch = admin.db.splitCatalogSchema("default")
+      val cat ~ sch = sql.splitCatalogSchema("default")
       check("catalog", cat == "")
       check("schema",  sch == "default")
 
     test: "blank parts are trimmed", () =>
-      val cat ~ sch = admin.db.splitCatalogSchema(" main . sales ")
+      val cat ~ sch = sql.splitCatalogSchema(" main . sales ")
       check("catalog", cat == "main")
       check("schema",  sch == "sales")
 

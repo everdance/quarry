@@ -20,32 +20,15 @@
 namespace admin.db
 
 import admin.DataSource
+import sql.*
 
-//[ readOnly: the client runs with readonly=2, so ClickHouse refuses a write
-  ! the guard missed (the server only reads; DB.connect). A user whose
-  ! profile is already readonly=1 may not change the setting; only that
-  ! refusal (which names "readonly") retries without it, as the sandbox's
-  ! ClickhouseDriver does.
+//[ readOnly: ClickHouse itself refuses a write the guard missed (the server
+  ! only reads; DB.connect). See Connect.clickhouse.
 //]
 class ClickhouseAdapter(ds: DataSource, readOnly: Bool = false)
   private val defaultDatabase = ds.database
-  private val client   =
-    if readOnly then
-      match py.try(openClient(true))
-      case Ok(c)  => c
-      case Err(e) =>
-        if !e.message.toLower.contains("readonly") then abort(e.message)
-        openClient(false)
-    else openClient(false)
-
-  private def openClient(ro: Bool): py.Dynamic =
-    val port     = if ds.port != 0 then ds.port else 8123
-    val settings = py.dict()
-    if ds.queryTimeout > 0 then settings.set("max_execution_time", ds.queryTimeout)
-    if ro then settings.set("readonly", 2)
-    py.module("clickhouse_connect").get_client(host=ds.host, port=port, username=ds.user,
-                                               password=ds.password, database=ds.database,
-                                               settings=settings)
+  private val client   = Connect.clickhouse(ds.host, ds.port, ds.user, ds.password, ds.database,
+                                            readOnly, ds.queryTimeout)
   view DbAdapter
 
   def query(sql: String, params: py.List): Result[QueryResult, String] =

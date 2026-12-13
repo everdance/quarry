@@ -25,6 +25,7 @@ import harpe.ffi.threading
 import harpe.util.Process
 import harpe.Agent
 import admin.db.*
+import sql.*
 import harpe.logging.logger
 import harpe.Model
 import harpe.Model.Message
@@ -265,70 +266,24 @@ class SessionHandlers(
 
   //[ Environment variables handed to every guest program for this user. //]
   private def guestEnv(dataDir: String, user: UserAuth): Map[String, String] =
-    val dsArr = py.list()
     // Every source the user can access, loaded metadata or not: access is
     // decided by the rules (source scope ∩ user grant), not by which tables
     // happen to be cached.
+    var specs: List[SourceSpec] = []
     for ds ~ rule in Access.sources(db, user) do
-      val catalog ~ schema = defaultNamespace(ds)
-      dsArr.append(py.dict:
-        "id"            ~ ds.id
-        "kind"          ~ ds.kind
-        "dsn"           ~ ds.dsn
-        "host"          ~ ds.host
-        "port"          ~ ds.port
-        "user"          ~ ds.user
-        "password"      ~ ds.password
-        "database"      ~ ds.database
-        "schema"        ~ ds.schema
-        "warehouse"     ~ ds.warehouse
-        "http_path"     ~ ds.httpPath
-        "scope"           ~ scopeJson(rule.rules)
-        "dialect"         ~ sqlDialect(ds.kind)
-        "default_catalog" ~ catalog
-        "default_schema"  ~ schema
-        "can_write"     ~ rule.canWrite
-        "query_timeout" ~ ds.queryTimeout)
-    // Always inject the session-scoped uploads datasource: every table of
-    // the session's uploads.db.
-    dsArr.append(py.dict:
-      "id"            ~ "__uploads__"
-      "kind"          ~ "sqlite"
-      "dsn"           ~ ("sqlite:///" + os.path.join(dataDir, "uploads.db"))
-      "host"          ~ ""
-      "port"          ~ 0
-      "user"          ~ ""
-      "password"      ~ ""
-      "database"      ~ ""
-      "schema"        ~ ""
-      "warehouse"     ~ ""
-      "http_path"     ~ ""
-      "scope"           ~ scopeJson([uploadsScope])
-      "dialect"         ~ "sqlite"
-      "default_catalog" ~ ""
-      "default_schema"  ~ "main"
-      "can_write"     ~ true
-      "query_timeout" ~ 0)
+      specs = specs + new SourceSpec(ds.id, ds.kind, ds.dsn, ds.host, ds.port, ds.user, ds.password,
+        ds.database, ds.schema, ds.warehouse, ds.httpPath, rule.rules, namespaceOf(ds),
+        rule.canWrite, ds.queryTimeout)
+    // Always add the session's uploads: every table of its uploads.db.
+    specs = specs + new SourceSpec("__uploads__", "sqlite",
+      "sqlite:///" + os.path.join(dataDir, "uploads.db"), "", 0, "", "", "", "", "", "",
+      [uploadsScope], new Namespace("sqlite", "", "main"), true, 0)
     Map(
       "HARPE_DATA_DIR"         ~ dataDir,
-      "HARPE_DATASOURCES"      ~ json.dumps(dsArr),
+      "HARPE_DATASOURCES"      ~ SourceSpec.listToJson(specs),
       "HARPE_MAX_DISPLAY_ROWS" ~ config.maxDisplayRows.toString,
       "HARPE_MAX_EXPORT_ROWS"  ~ config.maxExportRows.toString,
       "HARPE_LLM_SAMPLE_ROWS"  ~ config.llmSampleRows.toString)
-
-  //[ Access rules as the sandbox reads them: a list of
-    ! {"include": [[catalog, schema, table], ...], "exclude": [...]}, all of
-    ! which must allow a table.
-  //]
-  private def scopeJson(rules: List[ScopeRule]): py.List =
-    val out = py.list()
-    for rule in rules do
-      val inc = py.list()
-      for r in rule.include do inc.append(py.list(r.catalog, r.schema, r.name))
-      val exc = py.list()
-      for r in rule.exclude do exc.append(py.list(r.catalog, r.schema, r.name))
-      out.append(py.dict("include" ~ inc, "exclude" ~ exc))
-    out
 
   // The schema block for a chat's first turn: the datasource listing plus
   // any uploaded tables.
@@ -393,7 +348,7 @@ class SessionHandlers(
       if s.tables.length > TABLE_CAP || totalCols > COL_CAP then
         // Overview: schemas with table counts, in the order tables sort
         // (default schema first).
-        val ns = source.map(d => namespaceOf(d)).getOrElse(new SqlNamespace("", "", ""))
+        val ns = source.map(d => namespaceOf(d)).getOrElse(new Namespace("", "", ""))
         var names: List[String] = []
         var counts: Map[String, Int] = Map()
         for tbl in s.tables do

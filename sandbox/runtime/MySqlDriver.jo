@@ -13,6 +13,7 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sql.*
 
 class MySqlDriver(host: String, port: Int, user: String, password: String, database: String, timeoutSecs: Int)
   view Driver
@@ -46,15 +47,8 @@ class MySqlDriver(host: String, port: Int, user: String, password: String, datab
   // readOnly: query() runs its statements in read-only transactions, so the
   // database itself refuses a write the guard missed.
   private def connect(readOnly: Bool): py.Dynamic =
-    val mysql = py.module("mysql.connector")
-    val p     = if port != 0 then port else 3306
-    match py.try(mysql.connect(host=host, user=user, password=password, database=database, port=p))
+    match py.try(Connect.mysql(host, port, user, password, database, readOnly, timeoutSecs))
     case Err(e)   => abort("MySqlDriver: cannot connect: " + e.message)
-    case Ok(conn) =>
-      val cur = conn.cursor()
-      if readOnly then cur.execute("SET SESSION TRANSACTION READ ONLY")
-      if timeoutSecs > 0 then
-        cur.execute("SET SESSION MAX_EXECUTION_TIME = " + (timeoutSecs * 1000).toString)
-      conn
+    case Ok(conn) => conn
 
 end

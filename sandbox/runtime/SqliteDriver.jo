@@ -9,8 +9,9 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sql.*
 
-class SqliteDriver(path: String, timeoutSecs: Int)
+class SqliteDriver(path: String)
   view Driver
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
@@ -40,10 +41,6 @@ class SqliteDriver(path: String, timeoutSecs: Int)
 
   // readOnly: query() opens the file read-only, so SQLite itself refuses a
   // write the guard missed.
-  private def connect(readOnly: Bool): py.Dynamic =
-    if readOnly then
-      val target = "file:" + py.module("urllib.parse").quote(path).asString + "?mode=ro"
-      py.module("sqlite3").connect(target, uri = true)
-    else py.module("sqlite3").connect(path)
+  private def connect(readOnly: Bool): py.Dynamic = Connect.sqlite(path, readOnly, false)
 
 end

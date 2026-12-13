@@ -24,18 +24,13 @@
 namespace admin.db
 
 import admin.DataSource
+import sql.*
 
-// Set the session catalog/schema so information_schema and unqualified
-// table names resolve against the configured location.
+// The session opens in the configured catalog/schema so information_schema
+// and unqualified table names resolve there.
 private def connectDatabricks(ds: DataSource): py.Dynamic =
   val catalog ~ schema = splitCatalogSchema(ds.schema)
-  val sql = py.module("databricks.sql")
-  if catalog != "" then
-    sql.connect(server_hostname=ds.host, http_path=ds.httpPath,
-                access_token=ds.password, catalog=catalog, schema=schema)
-  else
-    sql.connect(server_hostname=ds.host, http_path=ds.httpPath,
-                access_token=ds.password, schema=schema)
+  Connect.databricks(ds.host, ds.httpPath, ds.password, catalog, schema)
 
 class DatabricksAdapter(ds: DataSource)
   private val conn = connectDatabricks(ds)

@@ -20,16 +20,17 @@ namespace admin
 
 import harpe.ffi.os
 import admin.db.*
+import sql.*
 
 //[ One source as discovery sees it: where bare names resolve, what the user
   ! may touch, and the tables known so far. live = read per call (uploads);
   ! warehouse = metadata queries bill warehouse time.
 //]
-class CatalogSource(id: String, name: String, kind: String, scope: String, ns: SqlNamespace,
+class CatalogSource(id: String, name: String, kind: String, scope: String, ns: Namespace,
                     rule: AccessRule, tables: List[TableEntry], live: Bool, warehouse: Bool)
 
   //[ A table's name in the shortest form the guard accepts on this source. //]
-  def nameOf(e: TableEntry): String = shortName(ns, e.ref)
+  def nameOf(e: TableEntry): String = ns.shortName(e.ref)
 
   //[ A schema's name: bare in the default catalog, else catalog.schema. //]
   def namespaceOf(e: TableEntry): String = namespaceName(ns, e.catalog, e.schema)
@@ -56,7 +57,7 @@ class SearchResult(hits: List[SearchHit], total: Int)
 class Described(asked: String, entry: Option[TableEntry], error: String)
 
 //[ The uploads datasource's rule: every table of the session's uploads.db. //]
-def uploadsScope: ScopeRule = new ScopeRule([new SqlTableRef("", "main", "*")], [])
+def uploadsScope: ScopeRule = new ScopeRule([new TableRef("", "main", "*")], [])
 
 class Catalog(db: DbPool, user: UserAuth, uploadsPath: String)
 
@@ -216,7 +217,7 @@ class Catalog(db: DbPool, user: UserAuth, uploadsPath: String)
 
   //[ The session's uploads, read live (they change during a chat). //]
   private def uploads(): CatalogSource =
-    val ns = new SqlNamespace("sqlite", "", "main")
+    val ns = new Namespace("sqlite", "", "main")
     var tables: List[TableEntry] = []
     if os.path.isfile(uploadsPath) then
       val uds = new DataSource(
@@ -238,20 +239,20 @@ class Catalog(db: DbPool, user: UserAuth, uploadsPath: String)
 end
 
 //[ A schema as discovery shows it: bare in the default catalog, else catalog.schema. //]
-def namespaceName(ns: SqlNamespace, catalog: String, schema: String): String =
+def namespaceName(ns: Namespace, catalog: String, schema: String): String =
   if catalog == "" || catalog.toLower == ns.catalog.toLower then schema else catalog + "." + schema
 
 //[ "tpch" (in the default catalog) or "samples.tpch" as catalog ~ schema. //]
-def parseNamespace(ns: SqlNamespace, text: String): String ~ String =
+def parseNamespace(ns: Namespace, text: String): String ~ String =
   val parts = text.trim.split(".").map(p => p.trim)
   if parts.size >= 2 then parts[parts.size - 2] ~ parts[parts.size - 1] else ns.catalog ~ parts[0]
 
 //[ A table name as written (bare, schema.table, catalog.schema.table). //]
-def parseName(text: String): SqlTableRef =
+def parseName(text: String): TableRef =
   val parts = text.trim.split(".").map(p => p.trim.replace("`", "").replace("\"", ""))
-  if parts.size >= 3 then new SqlTableRef(parts[parts.size - 3], parts[parts.size - 2], parts[parts.size - 1])
-  else if parts.size == 2 then new SqlTableRef("", parts[0], parts[1])
-  else new SqlTableRef("", "", parts[0])
+  if parts.size >= 3 then new TableRef(parts[parts.size - 3], parts[parts.size - 2], parts[parts.size - 1])
+  else if parts.size == 2 then new TableRef("", parts[0], parts[1])
+  else new TableRef("", "", parts[0])
 
 //[ A name filter as a glob: a plain substring matches anywhere. //]
 def globOf(filter: String): String =
@@ -264,5 +265,5 @@ private def sameCatalog(a: String, b: String): Bool = a == "" || b == "" || a.to
 private def sameNamespace(e: TableEntry, catalog: String, schema: String): Bool =
   sameCatalog(e.catalog, catalog) && e.schema.toLower == schema.toLower
 
-private def sameTable(e: TableEntry, r: SqlTableRef): Bool =
+private def sameTable(e: TableEntry, r: TableRef): Bool =
   sameNamespace(e, r.catalog, r.schema) && e.info.name.toLower == r.name.toLower

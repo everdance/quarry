@@ -31,6 +31,7 @@
 namespace admin.db
 
 import admin.DataSource
+import sql.*
 
 class BigqueryAdapter(ds: DataSource)
   private val project = ds.host        // billing project: jobs run here
@@ -42,13 +43,8 @@ class BigqueryAdapter(ds: DataSource)
   private val dataset: String =
     val _ ~ d = defaultNamespace(ds)
     d
-  private val bq      = py.module("google.cloud.bigquery")
-  private val jobCfg  =
-    val cfg = bq.QueryJobConfig()
-    if dataset != "" then cfg.default_dataset = defaultProject + "." + dataset
-    if ds.queryTimeout > 0 then cfg.job_timeout_ms = ds.queryTimeout * 1000
-    cfg
-  private val client  = bigqueryClient(project, ds.password)
+  private val jobCfg  = Connect.bigqueryJobConfig(defaultProject, dataset, ds.queryTimeout)
+  private val client  = Connect.bigquery(project, ds.password)
 
   view DbAdapter
 
@@ -152,17 +148,6 @@ class BigqueryAdapter(ds: DataSource)
     "`" + name.replace("`", "``") + "`"
 end
 
-
-//[ A BigQuery client billing `project`: credentials from the service-account
-  ! key JSON, or Application Default Credentials when it is "".
-//]
-def bigqueryClient(project: String, keyJson: String): py.Dynamic =
-  val bq = py.module("google.cloud.bigquery")
-  if keyJson.trim == "" then bq.Client(project=project)
-  else
-    val info  = py.module("json").loads(keyJson)
-    val creds = py.module("google.oauth2.service_account").Credentials.from_service_account_info(info)
-    bq.Client(project=project, credentials=creds)
 
 //[ Why `keyJson` is not a usable service-account key, or "" if it is. //]
 def bigqueryKeyError(keyJson: String): String =

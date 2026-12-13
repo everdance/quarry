@@ -1,0 +1,50 @@
+//[ SourceSpecTest.jo
+  !
+  ! The source settings the server hands the sandbox (HARPE_DATASOURCES)
+  ! read back as they were written.
+//]
+
+namespace sandbox.tests.unit.SourceSpecTest
+
+import jtest.thisSuite
+import jtest.suite
+import jtest.test
+import jtest.check
+import jtest.checkEquals
+import sql.SourceSpec
+import sql.TableRef
+import sql.Namespace
+import sql.ScopeRule
+
+def sourceSpecSuite(): Unit receives thisSuite =
+  suite: "SourceSpec", () =>
+    test: "a list reads back as it was written", () =>
+      val rule = new ScopeRule([new TableRef("app", "public", "*")], [new TableRef("app", "public", "salaries")])
+      val grant = new ScopeRule([new TableRef("app", "public", "orders")], [])
+      val pg = new SourceSpec("pg", "postgres", "", "db.local", 5433, "quarry", "pw", "app", "public",
+                              "", "", [rule, grant], new Namespace("postgres", "app", "public"), true, 30)
+      val up = new SourceSpec("__uploads__", "sqlite", "sqlite:////tmp/u.db", "", 0, "", "", "", "", "", "",
+                              [ScopeRule.tables("main", ["t"])], new Namespace("sqlite", "", "main"), false, 0)
+      val back = SourceSpec.listFromJson(SourceSpec.listToJson([pg, up]))
+      checkEquals("count", back.size, 2)
+      val p = back[0]
+      checkEquals("connect", [p.id, p.kind, p.host, p.user, p.password, p.database, p.schema],
+                  ["pg", "postgres", "db.local", "quarry", "pw", "app", "public"])
+      checkEquals("port", p.port, 5433)
+      checkEquals("timeout", p.queryTimeout, 30)
+      check("can write", p.canWrite)
+      checkEquals("namespace", [p.ns.dialect, p.ns.catalog, p.ns.schema], ["postgres", "app", "public"])
+      checkEquals("rules", p.rules.size, 2)
+      check("scope allows", p.rules[0].allows(new TableRef("app", "public", "orders")))
+      check("scope excludes", !p.rules[0].allows(new TableRef("app", "public", "salaries")))
+      check("grant narrows", !p.rules[1].allows(new TableRef("app", "public", "items")))
+      checkEquals("uploads dsn", back[1].dsn, "sqlite:////tmp/u.db")
+      check("uploads read-only", !back[1].canWrite)
+
+    test: "a malformed scope allows nothing", () =>
+      val text = "[{\"id\": \"x\", \"kind\": \"sqlite\", \"dsn\": \"\", \"host\": \"\", \"port\": 0, " +
+                 "\"user\": \"\", \"password\": \"\", \"database\": \"\", \"schema\": \"\", " +
+                 "\"warehouse\": \"\", \"http_path\": \"\", \"scope\": \"oops\", \"dialect\": \"sqlite\", " +
+                 "\"default_catalog\": \"\", \"default_schema\": \"main\", \"can_write\": false, " +
+                 "\"query_timeout\": 0}]"
+      checkEquals("no rules", SourceSpec.listFromJson(text)[0].rules.size, 0)

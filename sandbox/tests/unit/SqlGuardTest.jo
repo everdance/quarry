@@ -11,10 +11,10 @@ import jtest.suite
 import jtest.test
 import jtest.check
 import jtest.checkEquals
-import sandbox.guard.SqlGuard
-import sandbox.guard.TableRef
-import sandbox.guard.Namespace
-import sandbox.guard.ScopeRule
+import sql.SqlGuard
+import sql.TableRef
+import sql.Namespace
+import sql.ScopeRule
 
 def sqlGuardSuite(): Unit receives thisSuite =
   val tables = ["users", "orders", "products"]
@@ -196,6 +196,76 @@ def sqlGuardSuite(): Unit receives thisSuite =
         check("cte source", isNone(SqlGuard.check(
           "WITH x AS (SELECT id FROM users) INSERT INTO orders (id) SELECT id FROM x", true, tables)))
 
+    suite: "functions that read data without naming a table", () =>
+      val only = (dialect: String, schema: String) =>
+        [new ScopeRule([new TableRef("", schema, "items")], [])] ~ new Namespace(dialect, "", schema)
+
+      test: "table functions that reach other tables or servers are refused", () =>
+        val chRules ~ ch = only("clickhouse", "default")
+        for sql in ["SELECT * FROM remote('127.0.0.1', hr.salaries)",
+                    "SELECT * FROM merge('hr', '^sal')",
+                    "SELECT * FROM url('http://169.254.169.254/', CSV)",
+                    "SELECT * FROM file('/etc/passwd', 'LineAsString')",
+                    "SELECT * FROM items WHERE id IN (SELECT id FROM remote('h', hr.salaries))"] do
+          check(sql, isSome(SqlGuard.checkIn(sql, false, chRules, ch)))
+        val pgRules ~ pg = only("postgres", "public")
+        check("dblink", isSome(SqlGuard.checkIn(
+          "SELECT * FROM dblink('dbname=x', 'select * from salaries') AS t(a text)", false, pgRules, pg)))
+
+      test: "functions that read a table by name or run SQL text are refused", () =>
+        val pgRules ~ pg = only("postgres", "public")
+        for sql in ["SELECT query_to_xml('select * from salaries', true, true, '')",
+                    "SELECT table_to_xml('salaries', true, false, '')",
+                    "SELECT * FROM items WHERE ts_stat('select * from salaries') IS NOT NULL",
+                    "SELECT set_config('search_path', 'hr', false)",
+                    "SELECT pg_read_file('/etc/passwd')"] do
+          check(sql, isSome(SqlGuard.checkIn(sql, false, pgRules, pg)))
+        val pgDml = SqlGuard.checkIn(
+          "INSERT INTO items SELECT 1 WHERE query_to_xml('select 1', true, true, '') IS NOT NULL", true, pgRules, pg)
+        check("in a write too", isSome(pgDml))
+
+      test: "ordinary functions and value-making table functions pass", () =>
+        val pgRules ~ pg = only("postgres", "public")
+        for sql in ["SELECT count(*), upper('a'), coalesce(NULL, 1), now() FROM items",
+                    "SELECT * FROM generate_series(1, 3)",
+                    "SELECT * FROM items, jsonb_each('{}'::jsonb)",
+                    "SELECT * FROM unnest(ARRAY[1, 2])"] do
+          check(sql, isNone(SqlGuard.checkIn(sql, false, pgRules, pg)))
+        val chRules ~ ch = only("clickhouse", "default")
+        check("numbers", isNone(SqlGuard.checkIn("SELECT * FROM numbers(10)", false, chRules, ch)))
+        val sfRules ~ sf = only("snowflake", "public")
+        check("flatten", isNone(SqlGuard.checkIn(
+          "SELECT f.value FROM items, LATERAL FLATTEN(input => items.tags) f", false, sfRules, sf)))
+        val sqRules ~ sq = only("sqlite", "main")
+        check("json_each", isNone(SqlGuard.checkIn("SELECT * FROM items, json_each(items.tags)", false, sqRules, sq)))
+
+    suite: "PostgreSQL's catalog", () =>
+      val ns   = new Namespace("postgres", "", "public")
+      val most = [new ScopeRule([new TableRef("", "public", "*")], [new TableRef("", "public", "salaries")])]
+
+      test: "a bare pg_* name is pg_catalog, outside the scope", () =>
+        check("pg_stats", isSome(SqlGuard.checkIn(
+          "SELECT most_common_vals FROM pg_stats WHERE tablename = 'salaries'", false, most, ns)))
+        check("pg_stat_activity", isSome(SqlGuard.checkIn("SELECT query FROM pg_stat_activity", false, most, ns)))
+        check("other tables pass", isNone(SqlGuard.checkIn("SELECT * FROM items", false, most, ns)))
+        check("a public pg_ table, qualified", isNone(SqlGuard.checkIn("SELECT * FROM public.pg_notes", false, most, ns)))
+
+    suite: "BigQuery wildcard tables", () =>
+      val ns = new Namespace("bigquery", "proj", "ds")
+
+      test: "a wildcard can't reach a table the scope excludes", () =>
+        val excl = [new ScopeRule([new TableRef("proj", "ds", "*")], [new TableRef("proj", "ds", "events_secret")])]
+        check("refused", isSome(SqlGuard.checkIn(
+          "SELECT * FROM ds.events_* WHERE _TABLE_SUFFIX = 'secret'", false, excl, ns)))
+
+      test: "a wildcard needs the whole dataset, or that exact wildcard", () =>
+        val whole = [new ScopeRule([new TableRef("proj", "ds", "*")], [])]
+        check("whole dataset", isNone(SqlGuard.checkIn("SELECT * FROM ds.events_*", false, whole, ns)))
+        val some = [new ScopeRule([new TableRef("proj", "ds", "events_2024")], [])]
+        check("one table isn't enough", isSome(SqlGuard.checkIn("SELECT * FROM ds.events_*", false, some, ns)))
+        val same = [new ScopeRule([new TableRef("proj", "ds", "events_*")], [])]
+        check("the same wildcard", isNone(SqlGuard.checkIn("SELECT * FROM ds.events_*", false, same, ns)))
+
     suite: "qualified names (Databricks, samples.tpch)", () =>
       val ns  = new Namespace("databricks", "samples", "tpch")
       val dbx = new ScopeRule([new TableRef("samples", "tpch", "customer"), new TableRef("samples", "tpch", "orders")], [])
@@ -319,6 +389,11 @@ def sqlGuardSuite(): Unit receives thisSuite =
             "WITH x AS (SELECT * FROM orders) SELECT * FROM x JOIN customer JOIN tpch.orders", ns),
           ["samples.tpch.customer", "samples.tpch.orders"])
 
+      test: "a table spelled two ways is listed once", () =>
+        val ns = new Namespace("postgres", "", "public")
+        checkEquals("once", SqlGuard.tablesIn("SELECT * FROM Orders JOIN public.orders USING (id)", ns),
+                    ["public.Orders"])
+
       test: "unparseable SQL gives no tables", () =>
         checkEquals("empty", SqlGuard.tablesIn("SELECT FROM WHERE FROM", new Namespace("", "", "")), [])
 
@@ -328,6 +403,15 @@ def sqlGuardSuite(): Unit receives thisSuite =
         checkEquals("same ns",      ns.shortName(new TableRef("samples", "tpch", "orders")), "orders")
         checkEquals("other schema", ns.shortName(new TableRef("samples", "nyctaxi", "trips")), "nyctaxi.trips")
         checkEquals("other catalog", ns.shortName(new TableRef("main", "x", "t")), "main.x.t")
+
+      test: "a pg_ table outside pg_catalog keeps its schema, and that name passes", () =>
+        val ns = new Namespace("postgres", "app", "public")
+        val name = ns.shortName(new TableRef("app", "public", "pg_orders"))
+        checkEquals("qualified", name, "public.pg_orders")
+        checkEquals("ordinary table", ns.shortName(new TableRef("app", "public", "orders")), "orders")
+        val rule = new ScopeRule([new TableRef("app", "public", "*")], [])
+        check("passes", isNone(SqlGuard.checkIn("SELECT * FROM " + name, false, [rule], ns)))
+        check("bare refused", isSome(SqlGuard.checkIn("SELECT * FROM pg_orders", false, [rule], ns)))
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

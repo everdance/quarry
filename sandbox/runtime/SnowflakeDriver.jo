@@ -17,6 +17,7 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sql.*
 
 class SnowflakeDriver(account: String, user: String, password: String, database: String, warehouse: String, schema: String, timeoutSecs: Int)
   view Driver
@@ -47,24 +48,8 @@ class SnowflakeDriver(account: String, user: String, password: String, database:
   // ── private ─────────────────────────────────────────────────────────────────
 
   private def connect(): py.Dynamic =
-    val sf = py.module("snowflake.connector")
-    // database/schema only set the session default for bare names; "" = none.
-    // No async queries here, so closing always logs out (and connector 5.x
-    // warns unless that's said explicitly).
-    val attempt =
-      if database != "" then
-        py.try(sf.connect(user=user, password=password, account=account,
-                          database=database, schema=schema, warehouse=warehouse,
-                          enable_server_session_keep_alive_auto_detection=false))
-      else
-        py.try(sf.connect(user=user, password=password, account=account, warehouse=warehouse,
-                          enable_server_session_keep_alive_auto_detection=false))
-    match attempt
+    match py.try(Connect.snowflake(account, user, password, database, schema, warehouse, timeoutSecs))
     case Err(e)   => abort("SnowflakeDriver: cannot connect: " + e.message)
-    case Ok(conn) =>
-      if timeoutSecs > 0 then
-        val cur = conn.cursor()
-        cur.execute("ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = " + timeoutSecs.toString)
-      conn
+    case Ok(conn) => conn
 
 end

@@ -58,20 +58,15 @@ section Bootstrap
     val ddl = db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = '_sa_users'",
                          py.list()).fetchall()
     if ddl.size > 0 && !ddl[0][0].asString.toUpper.contains("AUTOINCREMENT") then
-      val _ = db.execute("""
-        CREATE TABLE _sa_users_new (
-          id            INTEGER PRIMARY KEY AUTOINCREMENT,
-          username      TEXT UNIQUE NOT NULL,
-          password_hash TEXT NOT NULL,
-          role          TEXT NOT NULL DEFAULT 'user'
-        )
-      """, py.list())
-      val _ = db.execute(
-        "INSERT INTO _sa_users_new (id, username, password_hash, role) " +
-        "SELECT id, username, password_hash, role FROM _sa_users", py.list())
-      val _ = db.execute("DROP TABLE _sa_users", py.list())
-      val _ = db.execute("ALTER TABLE _sa_users_new RENAME TO _sa_users", py.list())
-      db.commit()
+      // One transaction (the connection autocommits otherwise): a crash
+      // between the DROP and the RENAME must not leave no users table.
+      val _ = db.execute("BEGIN IMMEDIATE", py.list())
+      match py.try(rebuildUsers(db))
+      case Ok(_)  =>
+        val _ = db.execute("COMMIT", py.list())
+      case Err(e) =>
+        val _ = py.try(db.execute("ROLLBACK", py.list()))
+        abort("Migrating the users table failed: " + e.message)
     val used = db.execute("""
       SELECT MAX(m) FROM (
         SELECT MAX(id) AS m FROM _sa_users
@@ -84,6 +79,21 @@ section Bootstrap
       val _ = db.execute("DELETE FROM sqlite_sequence WHERE name = '_sa_users'", py.list())
       val _ = db.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('_sa_users', ?)", py.list(used))
       db.commit()
+
+  private def rebuildUsers(db: SqliteConn): Unit =
+    val _ = db.execute("""
+      CREATE TABLE _sa_users_new (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        username      TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        role          TEXT NOT NULL DEFAULT 'user'
+      )
+    """, py.list())
+    val _ = db.execute(
+      "INSERT INTO _sa_users_new (id, username, password_hash, role) " +
+      "SELECT id, username, password_hash, role FROM _sa_users", py.list())
+    val _ = db.execute("DROP TABLE _sa_users", py.list())
+    val _ = db.execute("ALTER TABLE _sa_users_new RENAME TO _sa_users", py.list())
 
   // ── private ──────────────────────────────────────────────────────────────
 

@@ -5,8 +5,8 @@
   ! host:     Databricks workspace hostname (e.g. my-workspace.azuredatabricks.net)
   ! httpPath: SQL Warehouse HTTP path (e.g. /sql/1.0/warehouses/my_warehouse_id)
   ! token:    Databricks personal access token
-  ! schema:   catalog.schema or schema (e.g. "main.default" or "default").
-  !           If schema contains a dot the first segment is the catalog name.
+  ! catalog, schema: where the session opens, so bare names resolve there;
+  !           "" parts are left to the warehouse.
   !
   ! Opens a fresh connection per operation and closes it immediately after,
   ! keeping the privilege boundary tight within the sandbox.
@@ -21,8 +21,9 @@
 namespace sandbox.runtime
 
 import sandbox.api.*
+import sql.*
 
-class DatabricksDriver(host: String, httpPath: String, token: String, schema: String, timeoutSecs: Int)
+class DatabricksDriver(host: String, httpPath: String, token: String, catalog: String, schema: String)
   view Driver
 
   def executeSql(sql: String, isDml: Bool): SqlResult =
@@ -51,29 +52,8 @@ class DatabricksDriver(host: String, httpPath: String, token: String, schema: St
 
   // ── private ─────────────────────────────────────────────────────────────────
 
-  // catalog ~ schema from the schema field ("samples.tpch" or "tpch").
-  private def splitLocation(): String ~ String =
-    val parts = schema.split(".")
-    if parts.size > 1 then parts[0].trim ~ parts[1].trim
-    else "" ~ schema.trim
-
-  // Open the session in the configured catalog/schema so unqualified table
-  // names resolve there (not in the workspace default, e.g. workspace.default).
-  // An empty token would make the connector fall back to browser OAuth.
   private def connect(): py.Dynamic =
-    if token == "" then abort("DatabricksDriver: access token is not set")
-    val dbsql = py.module("databricks.sql")
-    val catalog ~ dbSchema = splitLocation()
-    val opened =
-      if catalog != "" then
-        py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token,
-                             catalog=catalog, schema=dbSchema))
-      else if dbSchema != "" then
-        py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token,
-                             schema=dbSchema))
-      else
-        py.try(dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token))
-    match opened
+    match py.try(Connect.databricks(host, httpPath, token, catalog, schema))
     case Err(e)   => abort("DatabricksDriver: cannot connect: " + e.message)
     case Ok(conn) => conn
 

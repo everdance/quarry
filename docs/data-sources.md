@@ -33,11 +33,19 @@ Each source shows its status in the panel: connected, checking, or the connectio
 
 ## Browsing a source
 
-Everyone can browse what they have access to in the help panel: search tables and columns, open a table to see its columns, and preview its first rows in the data pane. In a schema or a table, **↻** resyncs that schema from the database, picking up tables added, dropped or changed since the last scan (see [Schema metadata](configuration.md#schema-metadata)).
+Everyone can browse what they have access to in the help panel: search tables and columns, open a table to see its columns, and preview its first rows in the data pane. In a schema or a table, **↻** resyncs that schema from the database, picking up tables added, dropped or changed since the last scan (see [Schema metadata](#schema-metadata)).
 
 ![A Databricks table's columns, with its first rows previewed](assets/screenshots/finder-table.png)
 
-The sections below give each database's fields and the privileges its account needs.
+## Schema metadata
+
+Quarry keeps each data source's tables, columns, comments and row counts in `admin.db`. When Quarry restarts, it scans PostgreSQL, MySQL, ClickHouse and SQLite sources again. Warehouses (Snowflake, Databricks, BigQuery) are served from the stored schema, because a scan costs warehouse time; they're scanned again only when an admin saves or tests the source, or when someone resyncs a schema.
+
+To pick up tables or columns changed since the last scan, open the schema or a table in the help panel and press **↻** (resync). That reloads the schema and replaces what was stored for it: new tables appear, and dropped ones disappear. Anyone who can see the schema can resync it. To resync a whole source, an admin presses **Test** in **Data Sources**.
+
+The agent can still find a table that isn't cached yet: its discovery tools look it up live.
+
+The rest of this page gives each database's fields and the privileges its account needs.
 
 ## SQLite
 

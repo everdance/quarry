@@ -1,0 +1,150 @@
+//[ Connect.jo
+  !
+  ! Opening a connection to each kind of database, shared by the sandbox's
+  ! drivers (sandbox/runtime/*Driver.jo, a connection per statement) and the
+  ! server's adapters (src/db/*Db.jo, kept open). Each function takes plain
+  ! values and returns the driver's own connection or client; a failure
+  ! raises, and the caller says which side it came from.
+  !
+  ! readOnly asks the database itself to refuse writes, below the SQL checks:
+  ! the agent's query() and everything the server runs use it. Snowflake,
+  ! BigQuery and Databricks have no such session switch.
+  !
+  ! timeoutSecs > 0 limits each statement where the database supports it.
+//]
+
+namespace sql
+
+//[ A stored default ("catalog.schema" or "schema") as catalog ~ schema;
+  ! catalog is "" when absent.
+//]
+def splitCatalogSchema(raw: String): String ~ String =
+  val parts = raw.split(".")
+  if parts.size > 1 then parts[0].trim ~ parts[1].trim
+  else "" ~ raw.trim
+
+section Connect
+
+  //[ A SQLite file. readOnly opens it with mode=ro. autocommit: each
+    ! statement commits on its own (the server's adapter); otherwise the
+    ! caller commits.
+  //]
+  def sqlite(path: String, readOnly: Bool, autocommit: Bool): py.Dynamic =
+    val sqlite3 = py.module("sqlite3")
+    if readOnly then
+      val target = "file:" + py.module("urllib.parse").quote(path).asString + "?mode=ro"
+      if autocommit then sqlite3.connect(target, uri = true, autocommit = true)
+      else sqlite3.connect(target, uri = true)
+    else if autocommit then sqlite3.connect(path, autocommit = true)
+    else sqlite3.connect(path)
+
+  //[ A PostgreSQL connection (psycopg2) whose bare names resolve in schema.
+    ! readOnly makes every transaction read-only.
+  //]
+  def postgres(host: String, port: Int, user: String, password: String, database: String,
+               schema: String, readOnly: Bool, timeoutSecs: Int): py.Dynamic =
+    val conn = py.module("psycopg2").connect(host=host, user=user, password=password,
+                                             dbname=database, port=if port != 0 then port else 5432)
+    if readOnly then conn.set_session(readonly = true)
+    val cur = conn.cursor()
+    // Bare names must resolve where the SQL checks assume (the Namespace).
+    cur.execute("SET search_path TO \"" + schema.replace("\"", "\"\"") + "\"")
+    if timeoutSecs > 0 then cur.execute("SET statement_timeout = " + (timeoutSecs * 1000).toString)
+    conn.commit()
+    conn
+
+  //[ A MySQL connection (mysql-connector-python). readOnly makes the
+    ! session's transactions read-only.
+  //]
+  def mysql(host: String, port: Int, user: String, password: String, database: String,
+            readOnly: Bool, timeoutSecs: Int): py.Dynamic =
+    val conn = py.module("mysql.connector").connect(host=host, user=user, password=password,
+                                                    database=database, port=if port != 0 then port else 3306)
+    val cur = conn.cursor()
+    if readOnly then cur.execute("SET SESSION TRANSACTION READ ONLY")
+    if timeoutSecs > 0 then cur.execute("SET SESSION max_execution_time = " + (timeoutSecs * 1000).toString)
+    conn
+
+  //[ A ClickHouse client (clickhouse-connect). readOnly runs it with
+    ! readonly=2: ClickHouse refuses writes, and 2 (not 1) still lets the
+    ! client send settings such as max_execution_time. A user whose profile
+    ! is already readonly=1 may not change the setting; only that refusal
+    ! (which names "readonly") retries without it, since such a user can't
+    ! write anyway. Any other failure (auth, network) raises, never answered
+    ! with a writable client.
+  //]
+  def clickhouse(host: String, port: Int, user: String, password: String, database: String,
+                 readOnly: Bool, timeoutSecs: Int): py.Dynamic =
+    if !readOnly then return clickhouseClient(host, port, user, password, database, false, timeoutSecs)
+    match py.try(clickhouseClient(host, port, user, password, database, true, timeoutSecs))
+    case Ok(c)  => c
+    case Err(e) =>
+      if !e.message.toLower.contains("readonly") then abort(e.message)
+      clickhouseClient(host, port, user, password, database, false, timeoutSecs)
+
+  //[ A Snowflake connection. database and schema only set the session's
+    ! default for bare names; database "" sets none.
+  //]
+  def snowflake(account: String, user: String, password: String, database: String, schema: String,
+                warehouse: String, timeoutSecs: Int): py.Dynamic =
+    val sf = py.module("snowflake.connector")
+    // No async queries here, so closing always logs out (and connector 5.x
+    // warns unless that's said explicitly).
+    val conn =
+      if database != "" then
+        sf.connect(user=user, password=password, account=account, database=database, schema=schema,
+                   warehouse=warehouse, enable_server_session_keep_alive_auto_detection=false)
+      else
+        sf.connect(user=user, password=password, account=account, warehouse=warehouse,
+                   enable_server_session_keep_alive_auto_detection=false)
+    if timeoutSecs > 0 then
+      conn.cursor().execute("ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = " + timeoutSecs.toString)
+    conn
+
+  //[ A BigQuery client billing `project`: credentials from the
+    ! service-account key JSON, or Application Default Credentials when it
+    ! is "".
+  //]
+  def bigquery(project: String, keyJson: String): py.Dynamic =
+    val bq = py.module("google.cloud.bigquery")
+    if keyJson.trim == "" then bq.Client(project=project)
+    else
+      val info  = py.module("json").loads(keyJson)
+      val creds = py.module("google.oauth2.service_account").Credentials.from_service_account_info(info)
+      bq.Client(project=project, credentials=creds)
+
+  //[ The job settings every BigQuery query runs with: bare names resolve in
+    ! defaultProject.dataset (when dataset is set), and timeoutSecs limits
+    ! the job.
+  //]
+  def bigqueryJobConfig(defaultProject: String, dataset: String, timeoutSecs: Int): py.Dynamic =
+    val cfg = py.module("google.cloud.bigquery").QueryJobConfig()
+    if dataset != "" then cfg.default_dataset = defaultProject + "." + dataset
+    if timeoutSecs > 0 then cfg.job_timeout_ms = timeoutSecs * 1000
+    cfg
+
+  //[ A Databricks SQL warehouse connection, opened in catalog.schema so
+    ! bare names resolve there (not in the workspace default). "" parts are
+    ! left to the warehouse. The connector has no statement timeout; it's set
+    ! on the warehouse.
+  //]
+  def databricks(host: String, httpPath: String, token: String, catalog: String, schema: String): py.Dynamic =
+    // An empty token would make the connector fall back to browser OAuth.
+    if token == "" then abort("the access token is not set")
+    val dbsql = py.module("databricks.sql")
+    if catalog != "" then
+      dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token,
+                    catalog=catalog, schema=schema)
+    else if schema != "" then
+      dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token, schema=schema)
+    else dbsql.connect(server_hostname=host, http_path=httpPath, access_token=token)
+
+  private def clickhouseClient(host: String, port: Int, user: String, password: String, database: String,
+                               readOnly: Bool, timeoutSecs: Int): py.Dynamic =
+    val settings = py.dict()
+    if timeoutSecs > 0 then settings.set("max_execution_time", timeoutSecs)
+    if readOnly then settings.set("readonly", 2)
+    py.module("clickhouse_connect").get_client(host=host, port=if port != 0 then port else 8123,
+                                               username=user, password=password, database=database,
+                                               settings=settings)
+end
