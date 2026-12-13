@@ -4,7 +4,7 @@ The release workflow uses the section for a tag's version as that release's note
 
 ## Unreleased
 
-## 0.2.0
+## 0.1.1
 
 ### Security
 - Functions can no longer read tables outside the user's access. The SQL checks saw tables only by name, so a table function or a function given a table name or SQL text got past them: on ClickHouse `SELECT * FROM remote('127.0.0.1', hr.salaries)` or `merge('hr', '^sal')`, on PostgreSQL `SELECT table_to_xml('salaries', …)` or `query_to_xml('select * from salaries', …)`, all on read-only connections. Table functions other than a few that make rows from values are now refused, as are functions that take a table name or SQL text, change session settings, or reach files and other servers. This affected the agent's programs and the query editor.
