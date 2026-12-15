@@ -21,6 +21,7 @@ import admin.db.DB
 import admin.db.bigqueryKeyError
 import sql.Connect
 import harpe.util.File
+import harpe.util.Clock
 
 def deployConfigSuite(): Unit receives thisSuite =
   suite: "Deploy config", () =>
@@ -63,6 +64,28 @@ def deployConfigSuite(): Unit receives thisSuite =
         check("others don't", !Session.ownedBy("20260101T000000-bbbb", 1))
         check("unknown id", !Session.ownedBy("20260101T000000-cccc", 1))
         check("traversal", !Session.ownedBy("../20260101T000000-aaaa", 1))
+      restoreEnv("QUARRY_DATA_DIR", old)
+      py.module("shutil").rmtree(tmp)
+
+    test: "the chat list puts the most recently active chat first", () =>
+      val tmp = py.module("tempfile").mkdtemp().asString
+      val old = setEnv("QUARRY_DATA_DIR", tmp)
+      with appHome = tmp in
+        // Oldest chat, but its last message is the newest of the three.
+        writeTranscript("20260101T000000-aaaa", 3,
+          ["2026-01-01T00:00:00Z", "2026-01-05T00:00:00Z"])
+        writeTranscript("20260102T000000-bbbb", 3, ["2026-01-02T00:00:00Z"])
+        writeTranscript("20260103T000000-cccc", 3,
+          ["2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z"])
+        // Same last-message time as cccc: the newer chat comes first.
+        writeTranscript("20260103T120000-dddd", 3, ["2026-01-04T00:00:00Z"])
+        val metas = Session.list(3)
+        checkEquals("order", metas.map(m => m.id),
+          ["20260101T000000-aaaa", "20260103T120000-dddd",
+           "20260103T000000-cccc", "20260102T000000-bbbb"])
+        checkEquals("time is the last message's", metas.map(m => m.time),
+          ["2026-01-05T00:00:00Z", "2026-01-04T00:00:00Z", "2026-01-04T00:00:00Z",
+           "2026-01-02T00:00:00Z"].map(t => Clock.fromRfc3339(t)))
       restoreEnv("QUARRY_DATA_DIR", old)
       py.module("shutil").rmtree(tmp)
 
@@ -224,3 +247,13 @@ private def tempDir(): String =
 
 private def removeTree(dir: String): Unit =
   val _ = py.try(py.module("shutil").rmtree(dir))
+
+//[ A transcript for session id of userId: one request entry per time. //]
+private def writeTranscript(id: String, userId: Int, times: List[String]): Unit receives appHome =
+  val path = Session.sessionPath(id, userId)
+  File.ensureDir(py.module("os").path.dirname(path).asString)
+  File.write(path, times.map(t => requestLine(t)).join("\n") + "\n")
+
+private def requestLine(time: String): String =
+  val head = "{\"time\": \"" + time + "\", \"event\": \"harpe.turn.request\", "
+  head + "\"fields\": {\"data\": {\"text\": \"hi\"}}, \"context\": []}"

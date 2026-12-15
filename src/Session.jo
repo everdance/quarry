@@ -248,7 +248,8 @@ section Session
         val name = nameDyn.asString
         if name.endsWith(".jsonl") then
           metas = metas + readMeta(os.path.join(dir, name), name.substring(0, name.size - 6))
-    metas.sortBy(m => m.id).reverse
+    // Most recently active first; the id (creation time) breaks ties.
+    metas.sortBy(m => m.id).sortBy(m => m.time).reverse
 
   private def titleFromText(text: String): String =
     val words = text.trim.split(" ").select(w => w.trim != "")
@@ -261,10 +262,12 @@ section Session
         i = i + 1
       taken.join(" ") + "\u{2026}"
 
+  //[ A chat's title (from its first request) and the time of its last
+    ! transcript entry, which orders the chat list.
+  //]
   private def readMeta(path: String, id: String): SessionMeta =
-    var title       = ""
-    var startTime   = 0.0
-    var sawFirst    = false
+    var title    = ""
+    var lastTime = ""
 
     for line in File.read(path).lines do
       val s = line.trim
@@ -274,13 +277,13 @@ section Session
         case Ok(v)  => Some(v.cast[py.Dict])
         case Err(_) => None
       if parsed is Some(d) then
-        if !sawFirst then
-          startTime = Clock.fromRfc3339(d.get("time", "").asString)
-          sawFirst  = true
+        val t = d.get("time", "").asString
+        if t != "" then lastTime = t
         if d.get("event", "").asString == Journal.requestEvent then
           val data = d.get("fields", py.dict()).get("data", py.dict())
           if title == "" then title = titleFromText(TurnView.requestText(Value.fromJson(data)))
 
-    new SessionMeta(id, if title == "" then "New chat" else title, startTime, [])
+    val time = if lastTime == "" then 0.0 else Clock.fromRfc3339(lastTime)
+    new SessionMeta(id, if title == "" then "New chat" else title, time, [])
 
 end
