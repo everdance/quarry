@@ -4,6 +4,9 @@ The release workflow uses the section for a tag's version as that release's note
 
 ## Unreleased
 
+### Changed
+- Upgraded to Jo 0.15 and Harpe 0.16 (and jtest 0.3). A native setup needs Jo 0.15: `curl -sSf https://jo-lang.org/install.sh | JO_VERSION=0.15.0 sh`; `make doctor` checks for it.
+
 ## 0.1.1
 
 ### Security

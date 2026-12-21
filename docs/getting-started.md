@@ -33,7 +33,7 @@ To run Quarry natively, you need:
 
 - Python 3.12 or later;
 - Java 17 or later (the Jo compiler runs on the JVM);
-- [Jo](https://jo-lang.org) 0.14: `curl -sSf https://jo-lang.org/install.sh | JO_VERSION=0.14.3 sh`;
+- [Jo](https://jo-lang.org) 0.15: `curl -sSf https://jo-lang.org/install.sh | JO_VERSION=0.15.0 sh`;
 - `sqlite3` and `curl`.
 
 ```bash

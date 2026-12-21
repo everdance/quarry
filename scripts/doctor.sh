@@ -2,8 +2,8 @@
 # make doctor: check what a native run needs, and say how to fix each miss.
 # Exits 1 if anything required is missing.
 
-JO_WANT=0.14
-JO_INSTALL="curl -sSf https://jo-lang.org/install.sh | JO_VERSION=0.14.3 sh"
+JO_WANT=0.15
+JO_INSTALL="curl -sSf https://jo-lang.org/install.sh | JO_VERSION=0.15.0 sh"
 
 fails=0
 ok()   { printf '  ok    %-8s %s\n' "$1" "$2"; }
@@ -42,7 +42,7 @@ else
   miss java "not found" "install a JDK or JRE 17+, e.g. Temurin 17"
 fi
 
-# Jo 0.14.x
+# Jo 0.15.x
 if command -v jo >/dev/null 2>&1; then
   jov=$(jo --version 2>/dev/null | head -1)
   case "$jov" in

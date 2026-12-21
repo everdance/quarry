@@ -1,4 +1,4 @@
-jo = "0.14"
+jo = "0.15"
 
 # api: the sandbox contract — the entry point signature the LLM implements.
 [module.api]
@@ -26,7 +26,7 @@ depth = 2
 
 modules = ["api", "sql"]
 packages = [
-  { name = "harpe", version = "0.14" },
+  { name = "harpe", version = "0.16" },
 ]
 
 # guest: the LLM-generated program. Sees only caps + api interfaces, no FFI.
