@@ -24,7 +24,7 @@ ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 # ── build: Jo install and compile, native to the build machine ──────────────
 FROM --platform=$BUILDPLATFORM ${PYTHON_IMAGE} AS build
 
-ARG JO_VERSION=0.14.3
+ARG JO_VERSION=0.15.0
 
 # bookworm: the last Debian release with OpenJDK 17.
 RUN apt-get update \

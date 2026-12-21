@@ -82,7 +82,7 @@ class ChatServer(brain: Model, home: String, adminDb: String, config: AppConfig)
   private val runTool: RunCodeTool =
     // Harpe requires approvalDeadline; Quarry's sandbox never requests an
     // approval (see WebInteract), so it never applies.
-    RunCodeTool(os.path.join(home, "sandbox"), approvalDeadline = 610)
+    RunCodeTool(os.path.join(home, "sandbox"), module = "guest", approvalDeadline = 610)
 
   private val version         = Version.read(home)
   private val authRoutes      = new AuthRoutes(auth, version)
